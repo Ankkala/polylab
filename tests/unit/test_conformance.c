@@ -131,8 +131,72 @@ static int check_bakes(int print) {
     return bad;
 }
 
+/* tests/conformance/materials.txt: "HASH  PATH" lines pin a material's every channel at its
+ * reference grid: FNV-1a 64 over the binary32 values (little-endian bytes), channels in order. */
+static int check_materials(int print) {
+    FILE *f = fopen("tests/conformance/materials.txt", "r");
+    char line[1200];
+    int total = 0, bad = 0;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        char hash[64], path[1024], got[17];
+        size_t len, q, n;
+        char *src, err[300];
+        plob_mat *m;
+        plob_mat_info info;
+        plob_mat_eval *e;
+        plob_host host = dir_host();
+        uint64_t h = 0xcbf29ce484222325ULL;
+        int k, nc;
+        if (line[0] == '#' || sscanf(line, "%63s %1023s", hash, path) != 2) continue;
+        total++;
+        src = slurp(path, &len);
+        if (!src) {
+            printf("MISSING  %s\n", path);
+            bad++;
+            continue;
+        }
+        m = plob_mat_load(src, len, path);
+        free(src);
+        info = plob_mat_get_info(m);
+        e = plob_mat_ok(m) ? plob_mat_begin(m, info.ref_width, info.ref_height, (1u << PLOB_CH_COUNT) - 1, &host, err, sizeof err) : NULL;
+        if (!e) {
+            printf("ERROR    %s (material)\n", path);
+            bad++;
+            plob_mat_free(m);
+            continue;
+        }
+        plob_mat_run(e);
+        for (k = 0; k < PLOB_CH_COUNT; k++) {
+            const float *v = plob_mat_channel(e, k, &nc);
+            n = (size_t)info.ref_width * (size_t)info.ref_height * (size_t)nc;
+            for (q = 0; q < n; q++) {
+                uint32_t b;
+                memcpy(&b, &v[q], 4);
+                h = (h ^ (b & 0xff)) * 0x100000001b3ULL;
+                h = (h ^ ((b >> 8) & 0xff)) * 0x100000001b3ULL;
+                h = (h ^ ((b >> 16) & 0xff)) * 0x100000001b3ULL;
+                h = (h ^ (b >> 24)) * 0x100000001b3ULL;
+            }
+        }
+        for (k = 0; k < 16; k++) got[k] = "0123456789abcdef"[(h >> (60 - 4 * k)) & 15];
+        got[16] = 0;
+        if (print) printf("%s  %s\n", got, path);
+        else if (strcmp(got, hash) != 0) {
+            printf("MISMATCH %s material: expected %s, got %s\n", path, hash, got);
+            bad++;
+        }
+        plob_mat_end(e);
+        plob_mat_free(m);
+    }
+    fclose(f);
+    if (!print) printf("materials: %d/%d files match\n", total - bad, total);
+    return bad;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--print-bakes")) return check_bakes(1);
+    if (argc > 1 && !strcmp(argv[1], "--print-materials")) return check_materials(1);
     FILE *f = fopen("tests/conformance/expected.txt", "r");
     char line[1200];
     int total = 0, bad = 0;
@@ -174,5 +238,6 @@ int main(int argc, char **argv) {
     fclose(f);
     printf("conformance: %d/%d files match\n", total - bad, total);
     bad += check_bakes(0);
+    bad += check_materials(0);
     return bad != 0 || total == 0;
 }

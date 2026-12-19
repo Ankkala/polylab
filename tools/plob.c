@@ -9,6 +9,8 @@
  *   plob export FILE -o OUT     .obj or .glb, with textures
  *   plob uv FILE [opts]         UV layout sheet: textures, face UVs, pixel rulers
  *   plob bake FILE [opts]       compute the file's bakes into out/bake/ (tools/paths.c)
+ *   plob mat check|export|hash|render  material files (.plobmat): diagnostics, channel maps, hashes,
+ *                               a contact sheet (tools/matview.c)
  *   plob ops [NAME]             the operations and their options
  *   plob watch FILE [opts]      re-render whenever the file changes
  */
@@ -328,6 +330,18 @@ static int usage(void) {
             "  dump FILE [--at STEP]      canonical text dump of the mesh\n"
             "  export FILE -o OUT [--zup] .obj (with .mtl) or .glb (binary glTF, textures embedded); the\n"
             "                             exported objects; Y up unless --zup\n"
+            "  mat check FILE...          a material file (.plobmat): diagnostics, channels, params, nodes\n"
+            "  mat export FILE [-r N | --size WxH] [--node NAME] [-o DIR]\n"
+            "                             its channel maps at the reference grid (or N texels on the long\n"
+            "                             side) to DIR/NAME.CHANNEL.png (default DIR: out/mat); --node: one let\n"
+            "  mat hash FILE...           the hash of a material's channels (conformance)\n"
+            "  mat render FILE [-o OUT.png] [--node NAME] [--param NAME=VALUE]... [--size WxH] [-r N]\n"
+            "                             contact sheet (out/mat/NAME.png): a cube, a sphere under sun and sky,\n"
+            "                             2 x 2 tiles, raking light, a floor to the horizon and the maps, at\n"
+            "                             world scale; --node shows a `let` (to out/mat/NAME.node.LET.png);\n"
+            "                             --param sets a parameter (a number, true, false or r,g,b); --size\n"
+            "                             is the cell size (480x400); -r caps the evaluated grid's long side\n"
+            "                             (1024)\n"
             "  ops [NAME]                 the operations and their options\n"
             "  watch FILE [render options] re-render on every change\n");
     return 2;
@@ -346,6 +360,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "export")) return cmd_export(argc - 2, argv + 2);
     if (!strcmp(argv[1], "uv")) return cmd_uv(argc - 2, argv + 2);
     if (!strcmp(argv[1], "bake")) return cmd_bake(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "mat")) return cmd_mat(argc - 2, argv + 2);
     return usage();
 }
 

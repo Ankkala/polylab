@@ -293,6 +293,90 @@ typedef struct plob_dependency {
 PLOB_API int plob_result_dependency_count(const plob_result *r);
 PLOB_API plob_dependency plob_result_dependency(const plob_result *r, int i);
 
+/* ------------------------------------------------------------------ materials
+ *
+ * A material file (`plobmat 0.1`, spec/materials.md) is a graph of image operations over one tile
+ * of a tiling PBR material. Loading checks it and builds the graph; evaluating it at a resolution
+ * gives the channel images, deterministically. Evaluation is staged so the host can spread rows
+ * over its threads, as with bakes. */
+
+typedef struct plob_mat plob_mat;
+typedef struct plob_mat_eval plob_mat_eval;
+
+PLOB_API plob_mat *plob_mat_load(const char *source, size_t len, const char *filename);
+PLOB_API void plob_mat_free(plob_mat *m);
+PLOB_API int plob_mat_ok(const plob_mat *m);
+PLOB_API int plob_mat_diag_count(const plob_mat *m);
+PLOB_API const plob_diag *plob_mat_diag(const plob_mat *m, int i);
+PLOB_API const char *const *plob_mat_supported_versions(void);
+
+typedef struct plob_mat_info {
+    const char *name;
+    double tile[2];            /* meters: the tile is tile[0] wide (x, u) and tile[1] high (y, v) */
+    double texel;              /* reference texel size, meters */
+    int ref_width, ref_height; /* the reference grid: round(tile / texel) */
+    double height[2];          /* the height range the height channel is written over, meters */
+} plob_mat_info;
+PLOB_API plob_mat_info plob_mat_get_info(const plob_mat *m);
+
+/* Parameters (`param`): numbers, switches (0/1) and colors. Setting one rebuilds the graph. */
+typedef struct plob_mat_param {
+    const char *name;
+    int ncomp;                 /* 1, or 3 for a color */
+    int is_switch;             /* true/false */
+    double value[3];
+    int has_range;
+    double range[2];
+    int overridden;            /* set by plob_mat_set_param, not the file's value */
+} plob_mat_param;
+PLOB_API int plob_mat_param_count(const plob_mat *m);
+PLOB_API plob_mat_param plob_mat_param_get(const plob_mat *m, int i);
+PLOB_API int plob_mat_set_param(plob_mat *m, const char *name, const double *value, int n, char *err, size_t errlen);
+
+/* Image files the material uses (spec/files.md), in text order. */
+PLOB_API int plob_mat_reference_count(const plob_mat *m);
+PLOB_API plob_reference plob_mat_reference(const plob_mat *m, int i);
+
+typedef enum plob_channel {
+    PLOB_CH_BASECOLOR, PLOB_CH_NORMAL, PLOB_CH_HEIGHT, PLOB_CH_ROUGHNESS, PLOB_CH_METALLIC, PLOB_CH_AO,
+    PLOB_CH_EMISSION, PLOB_CH_OPACITY, PLOB_CH_CLEARCOAT, PLOB_CH_CLEARCOAT_ROUGHNESS, PLOB_CH_ANISOTROPY,
+    PLOB_CH_ANISOTROPY_DIRECTION, PLOB_CH_COUNT,
+    PLOB_CH_NODE = PLOB_CH_COUNT       /* plob_mat_begin_node: the named node */
+} plob_channel;
+PLOB_API const char *plob_channel_name(int ch);        /* "baseColor", ... */
+PLOB_API int plob_channel_components(int ch);          /* 3, 3, 1, ... */
+PLOB_API int plob_mat_channel_given(const plob_mat *m, int ch); /* output explicitly (else its default) */
+
+/* Names of the material's `let`s that are fields, and of the fields in records (`b.height` for
+ * `let b = pattern.bricks(...)`), in text order, for previews of any node. */
+PLOB_API int plob_mat_node_count(const plob_mat *m);
+PLOB_API const char *plob_mat_node_name(const plob_mat *m, int i);
+
+/* Evaluate on a w x h grid the channels in `channels` (bit 1 << PLOB_CH_*). A host is needed only
+ * for materials that use image files. NULL on failure, with a message. */
+PLOB_API plob_mat_eval *plob_mat_begin(const plob_mat *m, int w, int h, uint32_t channels, const plob_host *host, char *err,
+                                       size_t errlen);
+/* Evaluate the field of one `let` instead (read it as PLOB_CH_NODE). */
+PLOB_API plob_mat_eval *plob_mat_begin_node(const plob_mat *m, const char *let_name, int w, int h, const plob_host *host,
+                                            char *err, size_t errlen);
+/* Stages run in order. For each: plob_mat_stage_begin once (any thread, but not concurrently with
+ * anything else), then plob_mat_rows for disjoint row ranges, from any number of threads at
+ * once, covering 0 .. h-1. A stage that isn't parallel must get all its rows in one call. */
+PLOB_API int plob_mat_stage_count(const plob_mat_eval *e);
+PLOB_API int plob_mat_stage_parallel(const plob_mat_eval *e, int stage);
+PLOB_API void plob_mat_stage_begin(plob_mat_eval *e, int stage);
+PLOB_API void plob_mat_rows(plob_mat_eval *e, int stage, int y0, int y1);
+/* Everything on the calling thread. */
+PLOB_API void plob_mat_run(plob_mat_eval *e);
+/* After the last stage: the binary32 values of a channel (or the node), components interleaved,
+ * rows top to bottom; NULL if it wasn't asked for. */
+PLOB_API const float *plob_mat_channel(const plob_mat_eval *e, int ch, int *ncomp);
+/* The channel written as the spec says (spec/materials.md, Outputs): bits 8 or 16, components
+ * interleaved (out holds w * h * components values of uint8_t or uint16_t). */
+PLOB_API void plob_mat_encode(const plob_mat_eval *e, int ch, int bits, void *out);
+PLOB_API size_t plob_mat_peak_bytes(const plob_mat_eval *e); /* the most memory held at once */
+PLOB_API void plob_mat_end(plob_mat_eval *e);
+
 /* ------------------------------------------------------------------ images
  *
  * The library's PNG decoder (spec/files.md), used for referenced images and available to hosts:

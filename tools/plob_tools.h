@@ -21,6 +21,13 @@ int cmd_watch(int argc, char **argv);
 int cmd_export(int argc, char **argv);
 int cmd_uv(int argc, char **argv);
 int cmd_bake(int argc, char **argv);
+int cmd_mat(int argc, char **argv);
+/* evaluate every stage of a material, rows spread over nthreads (matcmd.c) */
+void mat_eval_threads(plob_mat_eval *e, int h, int nthreads);
+plob_mat *mat_load_file(const char *path, int print_diags); /* NULL if unreadable; diagnostics to stderr */
+int mat_cpus(void);                                         /* processors online (1 on Windows) */
+double mat_seconds(void);                                   /* a monotonic clock */
+int mat_render(int argc, char **argv);                      /* plob mat render (matview.c) */
 
 /* textures.c: a model's textures and their pixels, from the files paths.h names (file textures
  * relative to the model, baked ones in out/bake/ or bake_dir). */

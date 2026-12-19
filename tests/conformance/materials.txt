@@ -1,0 +1,7 @@
+# Materials: FNV-1a 64 of every channel's binary32 values at the reference grid (spec/materials.md).
+# Regenerate: build/test_conformance --print-materials > (keep these lines)
+d5c5091553a04136  tests/conformance/materials/bricks.plobmat
+943f00efee5b5a45  tests/conformance/materials/image.plobmat
+2ab475243c61dfa6  tests/conformance/materials/nodes.plobmat
+86caeb6813c6aa28  models/materials/concrete.plobmat
+14d614cc4bfc2a23  models/materials/red_brick.plobmat

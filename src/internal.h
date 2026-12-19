@@ -289,8 +289,25 @@ enum {
 /* ------------------------------------------------------------------ values and the program */
 
 typedef enum vkind {
-    V_NONE, V_NUM, V_BOOL, V_STR, V_LIST, V_REC, V_FUNC, V_BUILTIN, V_ELEM, V_METHOD
+    V_NONE, V_NUM, V_BOOL, V_STR, V_LIST, V_REC, V_FUNC, V_BUILTIN, V_ELEM, V_METHOD,
+    V_FIELD               /* material files: a node of the field graph (mat.c) */
 } vkind;
+
+/* A node of a material's field graph (spec/materials.md, mat.c). */
+typedef struct fnode {
+    int op;               /* FN_* (mat.c) */
+    int nc;               /* components: 1 gray, 2 vector, 3 color */
+    int raster;           /* lives on the evaluation grid: needs neighbours, or derived from one */
+    int nin;
+    struct fnode *in[4];
+    double p[8];          /* numeric parameters */
+    int ip[6];            /* whole-number parameters */
+    const double *table;  /* curve points, gradient colors */
+    int ntable;
+    const char *str;      /* image path */
+    int line, col;
+    int uid;              /* index among the instance's nodes (mat.c) */
+} fnode;
 
 struct expr;
 struct env;
@@ -316,6 +333,7 @@ typedef struct value {
         int builtin;
         struct { int kind, idx; } el;
         struct { int kind, idx, method; } me;
+        fnode *f;
     } u;
 } value;
 
@@ -359,7 +377,11 @@ typedef struct arg {
     int line, col;
 } arg;
 
-typedef enum skind { S_LET, S_OP } skind;
+typedef enum skind {
+    S_LET, S_OP,
+    S_PARAM,              /* param name = value, options: name, init, args */
+    S_MAT                 /* a material file's `graph` or `output`: name, args */
+} skind;
 
 typedef struct stmt {
     skind k;
@@ -381,6 +403,7 @@ typedef struct program {
     const char *src;
     size_t srclen;
     char version[16];
+    int kind;             /* PL_PROG_MODEL or PL_PROG_MATERIAL */
     int nstmts;
     stmt **stmts;
     int nsteps;
@@ -595,7 +618,9 @@ PLOB_INTERNAL void pl_clear_groups(pl_ctx *c);
 
 /* ------------------------------------------------------------------ front end */
 
+enum { PL_PROG_MODEL, PL_PROG_MATERIAL };
 PLOB_INTERNAL program *pl_parse(const char *src, size_t len, const char *filename);
+PLOB_INTERNAL program *pl_parse_kind(const char *src, size_t len, const char *filename, int kind);
 PLOB_INTERNAL void prog_diag(program *p, int severity, const char *code, int line, int col, const char *fmt, ...) PL_PRINTF(6, 7);
 PLOB_INTERNAL void pl_bind_program(program *p); /* evaluate lets and op arguments */
 
@@ -610,7 +635,23 @@ typedef struct pl_eval {
     volatile int err_line, err_col;
     const char *volatile err_code;
     int depth;
+    void *mat;            /* a material being instantiated (mat.c), or NULL */
 } pl_eval;
+
+/* Fail the evaluation (longjmp to E->jb) with a message and an error code (NULL: "type"). */
+PLOB_INTERNAL void pl_eval_error(pl_eval *E, int line, int col, const char *code, const char *fmt, ...) PL_NORETURN PL_PRINTF(5, 6);
+/* Evaluate with E->jb set here: 0 on failure (message in E->err, position in E->err_line/col). */
+PLOB_INTERNAL int pl_eval_guarded(pl_eval *E, const struct expr *e, struct env *scope, value *out);
+/* What is wrong with a path to another file (spec/files.md), or NULL (eval.c). */
+PLOB_INTERNAL const char *pl_path_problem(const char *s);
+/* Material files (mat.c): field values in expressions */
+PLOB_INTERNAL value pl_field_binop(pl_eval *E, int op, value a, value b, int line, int col);
+PLOB_INTERNAL value pl_field_neg(pl_eval *E, value a, int line, int col);
+PLOB_INTERNAL value pl_field_builtin(pl_eval *E, const char *name, const value *a, int n, int line, int col);
+PLOB_INTERNAL value pl_field_member(pl_eval *E, value f, const char *name, int line, int col);
+/* A call of a material node (noise.fbm, mix, ...): 1 and the value, or 0 if `e` isn't one. */
+PLOB_INTERNAL int pl_mat_call(pl_eval *E, const struct expr *e, struct env *scope, value *out);
+PLOB_INTERNAL int pl_mat_name(pl_eval *E, const char *name, value *out);
 
 PLOB_INTERNAL value pl_eval_expr(pl_eval *E, const expr *e, env *scope);
 PLOB_INTERNAL value pl_call(pl_eval *E, value fn, const value *args, int nargs, int line, int col);

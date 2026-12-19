@@ -566,19 +566,22 @@ static void chunk(buf *b, const char *type, const uint8_t *data, size_t n) {
 }
 
 /* 8-bit RGB (ch 3) or RGBA (ch 4) pixels, rows top to bottom. */
-static int encode_px(const uint8_t *px, int w, int h, int ch, uint8_t **out, size_t *out_len) {
+/* px: rows of w * ch samples, 1 byte each, or 2 (big-endian) when bits is 16; ch 1 gray, 2 gray +
+ * alpha, 3 RGB, 4 RGBA */
+static int encode_px_bits(const uint8_t *px, int w, int h, int ch, int bits, uint8_t **out, size_t *out_len) {
     static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    size_t stride, y, x, bpp = (size_t)ch;
+    size_t stride, y, x, bpp = (size_t)ch * (bits == 16 ? 2 : 1);
     uint8_t *filt = NULL, *cand = NULL;
     buf z = {0}, png = {0};
     uint8_t ihdr[13];
     int f;
 
-    if (!px || w <= 0 || h <= 0 || !out || !out_len || (ch != 3 && ch != 4)) return -1;
+    if (!px || w <= 0 || h <= 0 || !out || !out_len || ch < 1 || ch > 4 || (bits != 8 && bits != 16)) return -1;
     *out = NULL;
     *out_len = 0;
     crc_init();
     stride = (size_t)w * bpp;
+    (void)0;
     filt = (uint8_t *)malloc((stride + 1) * (size_t)h);
     cand = (uint8_t *)malloc(stride * 5);
     if (!filt || !cand) goto fail;
@@ -636,8 +639,8 @@ static int encode_px(const uint8_t *px, int w, int h, int ch, uint8_t **out, siz
     ihdr[5] = (uint8_t)(h >> 16);
     ihdr[6] = (uint8_t)(h >> 8);
     ihdr[7] = (uint8_t)h;
-    ihdr[8] = 8;  /* bit depth */
-    ihdr[9] = ch == 4 ? 6 : 2; /* RGBA or RGB */
+    ihdr[8] = (uint8_t)bits;
+    ihdr[9] = ch == 4 ? 6 : ch == 3 ? 2 : ch == 2 ? 4 : 0; /* RGBA, RGB, gray + alpha, gray */
     ihdr[10] = 0; /* deflate */
     ihdr[11] = 0; /* adaptive filtering */
     ihdr[12] = 0; /* no interlace */
@@ -660,6 +663,14 @@ fail:
     free(z.p);
     free(png.p);
     return -1;
+}
+
+static int encode_px(const uint8_t *px, int w, int h, int ch, uint8_t **out, size_t *out_len) {
+    return encode_px_bits(px, w, h, ch, 8, out, out_len);
+}
+
+int rn_png_encode_px(const uint8_t *px, int w, int h, int channels, int bits, uint8_t **out, size_t *out_len) {
+    return encode_px_bits(px, w, h, channels, bits, out, out_len);
 }
 
 int rn_png_encode(const rn_image *img, uint8_t **out, size_t *out_len) {
@@ -690,6 +701,13 @@ int rn_png_write(const char *path, const rn_image *img) {
     uint8_t *data;
     size_t n;
     if (rn_png_encode(img, &data, &n) != 0) return -1;
+    return write_bytes(path, data, n);
+}
+
+int rn_png_write_px(const char *path, const uint8_t *px, int w, int h, int channels, int bits) {
+    uint8_t *data;
+    size_t n;
+    if (encode_px_bits(px, w, h, channels, bits, &data, &n) != 0) return -1;
     return write_bytes(path, data, n);
 }
 

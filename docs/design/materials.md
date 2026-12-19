@@ -1,7 +1,11 @@
 # Design: a text language for materials
 
-Status: **proposal**, revised after review. Nothing here is implemented or specified yet. When a
-part is built, its rules move into `spec/` and the reasons into `DESIGN.md`. File references
+Status: **in progress.** The language core (step 3 of the plan) is built and specified in
+[spec/materials.md](../../spec/materials.md), which is normative where the two differ. Built
+differently from this proposal: `warp` takes `dx:` and `dy:` (two gray fields) rather than `by:`;
+bricks have an `offset:` (0.5 running bond, 0 stack bond) but no Flemish bond yet; `image` has no
+`size:` yet; raster reads are bilinear, without mip filtering. The rest of this document is still
+a proposal. When a part is built, its rules move into `spec/` and the reasons into `DESIGN.md`. File references
 (models using materials, materials using images and other materials) are designed in
 [references.md](references.md).
 
@@ -76,8 +80,8 @@ down, like UVs), and repeats across its edges. Every node keeps that seamless:
 
 **Two kinds of fields.** The kind is part of the type, because it decides how a field is sampled.
 
-- **Continuous** fields are functions of position: noises, patterns, gradients, `field(p => ...)`,
-  and arithmetic on continuous fields. They can be evaluated exactly at any point.
+- **Continuous** fields are functions of position: noises, patterns, gradients, the coordinate
+  fields, and arithmetic on continuous fields. They can be evaluated exactly at any point.
 - **Raster** fields come from nodes that need neighbors: blur, normal and AO from height, distance,
   slope blur, edges, flood fill (one random value per enclosed region, as Substance does),
   curvature, images. They exist on the evaluation grid, and anything derived from a raster field
@@ -100,9 +104,13 @@ the start, and the conformance suite pins a non-square tile.
 - Exports and previews may evaluate at any other resolution. Different resolutions give different
   images of the same material, converging as resolution grows; each is deterministic.
 
-**Escape hatch**: `field(p => ...)` evaluates an expression per texel, with `p` the position in
-meters; `sample(f, p)` reads another field at any point (filtered as above for raster fields).
-This replaces materialab's hand-written GLSL for anything the node set doesn't cover.
+**Escape hatch**: the **coordinate fields** `pos.x` and `pos.y` (meters) and per-texel arithmetic
+and built-ins on fields express anything a per-texel formula would (`sind(pos.x / 0.2 * 360)`), and
+`sample(f, x, y)` reads a field at other positions given as fields (filtered as above for raster
+fields). This replaces materialab's hand-written GLSL for anything the node set doesn't cover.
+(A per-texel lambda, `field(p => ...)`, was dropped after measuring: the language's evaluator
+costs about 1.2 µs a call, 20 s per node at 4K on one thread, while field arithmetic is a plain
+loop per operation.)
 
 **Statements** of a material file: the version line, `graph name, tile:, texel:, height:`
 (first), `param`, `let`, and one `output`. (`graph`, not `material`: in a model,
@@ -127,8 +135,7 @@ The model language needs these extensions, to be scoped in `spec/syntax.md` and
 5. **Comparisons** on fields give gray fields of 0 and 1. `and`, `or` and `not` are not defined on
    fields (they short-circuit on numbers); use `min`, `max` and `1 - x` for masks.
 6. **Colors**: `rgb('#9b4a36')` converts an sRGB hex color to linear; a 3-list is a linear color.
-7. **Lambdas run per texel** in `field(p => ...)`, with `p` a 2-vector; inside, fields are read
-   with `sample`.
+7. **Coordinate fields** `pos.x`, `pos.y`, and `sample(f, x, y)` with field arguments.
 
 ## Nodes
 
@@ -147,7 +154,7 @@ rest follow as the test set needs them.
 | conversions | **`normal.fromHeight`**, **`ao.fromHeight`**, `height.fromNormal` |
 | random | **`random(id, seed:)`** (a value per id, for per-brick or per-plank variation) |
 | inputs | **`image(path, space:)`**, `material(path, params:)`, `blend.materials(a, b, mask:, height:)` |
-| escape | **`field(p => ...)`**, **`sample(f, p)`** |
+| escape | **`pos.x`**, **`pos.y`** (coordinate fields), **`sample(f, x, y)`** |
 
 **Keeping the tile.** `transform` may offset freely, rotate by 180 degrees (by 90 or 270 only on a
 square tile) and scale by whole numbers; `tile` repeats a whole number of times. Anything else
@@ -242,7 +249,7 @@ everything a bake reads must come from the files:
   results. Field arithmetic is then plain IEEE binary32: `+ - * /` and `sqrt` computed in binary64
   and rounded to binary32 equal the binary32 operation on binary32 operands (binary64 has more than
   2 x 24 + 2 bits, so the double rounding is harmless), which allows float SIMD.
-- Inside a built-in node and inside a `field(p => ...)` body, arithmetic is binary64 with the
+- Inside a built-in node, arithmetic is binary64 with the
   elementary functions of `spec/numerics.md`, rounded once at the result. Noises use specified
   integer hashing.
 - binary32 is enough: a height of a few centimeters in meters resolves to about 1e-9 m. Ids (per
@@ -251,11 +258,11 @@ everything a bake reads must come from the files:
   continuous chains are evaluated in row bands without storing whole images, but the brick example
   at 4K still holds several full fields at its widest point: around a gigabyte. 2K is a quarter of
   that.
-- **Speed is unmeasured.** "A few dozen nodes at 4K in seconds" is a target, not a fact: the
-  software elementary functions and a tree-walking evaluator for `field(p => ...)` (16.7 M calls
-  per node at 4K) work against it. Before the precision rules are fixed, prototype `noise.fbm`,
-  `pattern.bricks`, and normal and AO from height at 4K, and measure. `field` bodies may need to be
-  compiled to a small instruction list rather than walked.
+- **Measured** (prototype, Apple M-series, 4096 x 4096, binary64 inside, binary32 stored): running
+  bricks + 5-octave gradient-noise fBm + Worley cells in one pass, 0.13 s on 16 threads (1.5 s on
+  one); normal from height 0.007 s; AO from height (8 directions, doubling steps) 0.16 s. The
+  x86-64 build gives bit-identical fields. So the precision rules stand, and a few dozen nodes at
+  4K take seconds.
 - Tools cache evaluated nodes by content (the node and its inputs), so changing a late node
   re-evaluates only what depends on it.
 - A GPU preview is possible for interactive sliders in Studio, but it isn't normative: the images
@@ -293,7 +300,7 @@ a material evaluator.
 
 ## Tools
 
-- `plob mat render FILE` writes a contact sheet for agents and reviewers, after materialab's nine
+- `plob mat render FILE` (built, tools/matview.c) writes a contact sheet for agents and reviewers, after materialab's nine
   views: a lit cube, a sphere under sun and sky, a 2 x 2 tiled flat view (seams and repetition),
   raking light at close range (relief), a grazing view to the horizon (mips and gloss), and the raw
   maps. `--node NAME` shows any intermediate node, the way `plob render --at` shows any step.
@@ -319,9 +326,9 @@ a deterministic CPU reference; TypeScript in the browser gives way to the C libr
 1. **References foundation** ([references.md](references.md)): resolve and fetch, ids, path rules,
    the library's PNG decoder (16 bit, interlaced), dependency listing, diagnostics with files. File
    textures move onto it.
-2. **Prototype and measure**: `noise.fbm`, `pattern.bricks`, normal and AO from height at 4K; settle
-   the precision rules and the `field` evaluator on the numbers.
-3. **The material language core**: the language changes, fields and kinds, the staged evaluator,
+2. **Prototype and measure** (done): fBm, bricks, cells, normal and AO at 4K; the precision rules
+   stand, and per-texel lambdas gave way to coordinate fields.
+3. **The material language core** (built): the language changes, fields and kinds, the staged evaluator,
    the first 25 nodes, outputs and parameters, `spec/materials.md`, conformance hashes (including a
    non-square tile). The renderer's normal mapping, GGX and environment; `plob mat render` and
    `export`. Rebuild materialab's red brick and concrete.
@@ -345,5 +352,6 @@ a deterministic CPU reference; TypeScript in the browser gives way to the C libr
 ## Open questions
 
 1. The node set beyond the first 25: driven by rebuilding materialab's test set.
-2. Whether `field` bodies should be restricted (no calls of raster nodes inside) so they can be
-   compiled to straight-line code.
+2. Whether chains of per-texel operations should be fused (evaluated texel by texel without
+   storing each intermediate field) to save memory at 4K; the per-operation rounding keeps that
+   bit-identical.

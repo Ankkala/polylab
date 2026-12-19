@@ -142,6 +142,28 @@ write the images. The tools do this for our own workflow.
   they are build outputs of the `.plob`, like a compiled binary of its source, so they stay out of
   version control and can't go stale there.
 
+## Materials
+
+A material file (`.plobmat`, spec/materials.md) is a tiling PBR material as a node graph, written
+as `let`s in the model language: text that diffs and reviews, in place of materialab's GLSL. The
+library evaluates it on the CPU, so every consumer gets the same maps.
+
+- **binary32 between operations.** Every node rounds its result to binary32, texel by texel. Maps
+  end up in 8 or 16 bits, so binary32 is plenty, it halves memory at 4K, and because each value is
+  defined per operation, an engine may fuse, reorder or tile the work and still match bit for
+  bit. Inside a node the arithmetic is binary64 with our own functions, as in models.
+- **Seamless by construction.** Generators fit a whole number of cells into the tile (sizes round
+  to fit), lattices wrap, raster reads wrap, and `transform` and `tile` only allow what keeps the
+  repeat. No seam fixing afterwards.
+- **Coordinate fields, not lambdas.** `pos.x`, `pos.y` and `sample` cover what a per-texel lambda
+  would: calling the expression evaluator per texel measured about 1.2 µs, minutes at 4K.
+- **The host drives the evaluation.** Evaluation is staged (one node per stage, inputs first); a
+  stage's rows are independent, so the host spreads them over its own threads, and buffers are
+  freed when no later stage reads them. The library has no threads and reads no files: images
+  come through the same resolver as model textures.
+- **Its own version line** (`plobmat 0.1`), so materials and models can change at different
+  paces, and **one material per file**, so a file is the unit a model refers to.
+
 ## Planned
 
 Designs that are agreed in direction but not built yet live in `docs/design/`, as proposals:
@@ -150,9 +172,8 @@ Designs that are agreed in direction but not built yet live in `docs/design/`, a
   as editable geometry or place them as instances (props in a scene), models use material files,
   materials use images. The library still reads no files: the host supplies referenced bytes
   through a resolver, and the library decodes images itself so results stay deterministic.
-- [materials.md](docs/design/materials.md): a text language for PBR materials, a node graph
-  written as `let`s in the same language as models, evaluated deterministically by the library at
-  any resolution. The successor of polylab v1's materialab.
+- [materials.md](docs/design/materials.md): the material language (its core is built, above),
+  then models that use materials, materials inside materials, and the Studio material view.
 
 The scope behind them: in principle, anything that can be modeled in Blender (modeling, not
 animation or rendering) should eventually be expressible, with workflows built as they are

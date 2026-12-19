@@ -115,6 +115,10 @@ int rn_png_encode(const rn_image *img, uint8_t **out, size_t *out_len); /* *out 
 int rn_png_write(const char *path, const rn_image *img);
 int rn_png_encode_rgba(const rn_rgba *img, uint8_t **out, size_t *out_len);
 int rn_png_write_rgba(const char *path, const rn_rgba *img);
+/* Any of gray, gray + alpha, RGB, RGBA (channels 1..4), 8 or 16 bits per sample; 16-bit samples
+ * are given big-endian, as PNG stores them. */
+int rn_png_encode_px(const uint8_t *px, int w, int h, int channels, int bits, uint8_t **out, size_t *out_len);
+int rn_png_write_px(const char *path, const uint8_t *px, int w, int h, int channels, int bits);
 
 /* PNG decoding to RGBA8 (png_read.c, on the library's decoder): every PNG, any bit depth,
  * interlaced or not. Returns 0, or -1 with a one-line reason in err. out->rgba is malloc'd; free

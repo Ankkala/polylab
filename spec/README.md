@@ -21,6 +21,7 @@ will be the first one frozen.
 | [output.md](output.md) | the result: triangulation, shading normals, the canonical serialization and its hash |
 | [bake.md](bake.md) | baking: how a source object is rendered onto owner faces' UVs into a texture, deterministically |
 | [files.md](files.md) | the files a model uses: references and path rules, resolving, decoding images, color spaces, the build hash |
+| [materials.md](materials.md) | material files (plobmat): a tiling PBR material as a graph of image operations, evaluated to binary32 channel images |
 | [numerics.md](numerics.md) | binary64 arithmetic, the elementary functions, number literals, the random number generator |
 
 ## Conformance
@@ -43,13 +44,15 @@ Diagnostic messages, warnings and info notes don't affect conformance. Their cod
 steps they are attributed to are specified, so tools can rely on them, but their wording isn't.
 
 `tests/conformance/` holds the conformance suite: model files and the hash each one must give
-(`expected.txt`). For the 0.x drafts, the reference engine in this repository together with that
+(`expected.txt`), and material files with the hash of their channels (`materials.txt`). For the 0.x drafts, the reference engine in this repository together with that
 suite is normative wherever these documents leave a detail of arithmetic or ordering open. Every
 such gap is a defect in the spec, to be closed before 1.0.
 
 ## Versioning
 
 - The first statement of a file is its version line, `plob3d MAJOR.MINOR` (e.g. `plob3d 0.1`).
+  Material files have their own versions, `plobmat MAJOR.MINOR` ([materials.md](materials.md)),
+  listed by `plob_mat_supported_versions()`.
 - The engine interprets the file by exactly that version of this specification. A version
   string is an identifier. No version promises compatibility with another, and any change to
   the result of any file means a new version.

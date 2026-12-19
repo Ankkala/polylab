@@ -31,6 +31,9 @@ every platform.
   markers (attachment points).
 - **`plob`**, the command-line tool for agents: check a file, render a contact sheet with the
   selection highlighted, list steps, export OBJ/glTF, print the conformance hash.
+- **Materials** (`.plobmat`) describe tiling PBR materials as text node graphs: noise, patterns,
+  levels, blends, warps, blurs, normal and AO from height. They evaluate to the same channel
+  images on every platform ([`spec/materials.md`](spec/materials.md)).
 - **Polylab Studio** (`plob-studio`) is a desktop viewer. It lists the steps on the left, shows
   the model after any step with that step's selection, and reloads whenever the file changes.
 
@@ -58,6 +61,9 @@ plob watch models/tank.plob           # re-render on every save (of the model or
 plob export models/tank.plob -o tank.glb   # or .obj; Y-up, textures embedded, markers as glTF nodes
 plob ops [name]                       # the vocabulary: every operation and its options
 plob hash models/*.plob               # canonical result hashes
+plob mat check models/materials/red_brick.plobmat    # a material: diagnostics, channels, params, nodes
+plob mat render models/materials/red_brick.plobmat   # out/mat/red_brick.png: cube, sphere, tiles, raking light, maps
+plob mat export models/materials/red_brick.plobmat   # its maps: out/mat/red_brick.baseColor.png, ...
 ```
 
 The workflow for an agent: write steps up to a selection, `plob render`, look at what's red,

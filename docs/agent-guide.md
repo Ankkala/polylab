@@ -199,6 +199,65 @@ These are the commands you check textured work with.
 - In **Polylab Studio**, `T` toggles textures and `O` shows or hides the other objects (ghosted).
   Textures reload when their files change, so a re-bake shows up by itself.
 
+## Materials
+
+A `.plobmat` file is a tiling PBR material written as a node graph, one `let` per node. Its fields
+are images over one tile, in meters, evaluated by `plob mat` into channel maps (the whole language
+is in spec/materials.md; examples in `models/materials/`):
+
+```
+plobmat 0.1
+graph 'red_brick', tile: [2, 1.2], texel: 0.001, height: [-0.006, 0.012]
+param age = 0.3, range: [0, 1]                    # users of the file can override params
+
+let b      = pattern.bricks(columns: 8, rows: 16, mortar: 0.01, bevel: 0.004)
+let tone   = gradient(random(b.id, seed: 2), [rgb('#6b2d22'), rgb('#9b4a36'), rgb('#7a3426')])
+let grime  = levels(noise.fbm(size: 0.4, seed: 4), lo: 0.45, hi: 0.8) * age
+let height = b.height * 0.012
+
+output baseColor: mix(mix(tone, rgb('#8a8478'), b.mortar), rgb('#3b3a33'), grime * 0.6),
+       height: height, roughness: mix(0.82, 0.95, b.mortar),
+       ao: ao.fromHeight(height, radius: 0.02)
+```
+
+- **Fields** are gray (1 component), vectors (2) or colors (3, linear: write sRGB colors as
+  `rgb('#hex')`). Arithmetic, `min`, `max`, `clamp`, `lerp`, `abs`, `pow`, `sind`... work on them
+  per texel; `a < b` gives a 0/1 mask. `pos.x`, `pos.y` are the coordinates in meters.
+- **Generators** take `size:` in meters and repeat seamlessly: `noise.value`, `noise.perlin`,
+  `noise.fbm` (`octaves:`, `gain:`), `noise.white`, `noise.cells` (a record: `.distance`, `.edge`,
+  `.id`), `pattern.bricks`, `pattern.tiles`, `pattern.planks` (records: `.height`, `.mortar`,
+  `.edge`, `.id`, `.x`, `.y`), `pattern.gradient`. **Give every generator its own seed**; two of
+  one kind with one seed make the same pattern (the `seed` warning).
+- **Per-piece variation**: `random(b.id, seed: s)` gives each brick, tile or cell its own value
+  in 0..1; feed it to `gradient(t, [colors])` or use it as an offset.
+- **Shaping**: `levels(f, lo:, hi:, gamma:, outLo:, outHi:)` remaps (a threshold is a narrow
+  `lo..hi`), `curve(f, [[x, y], ...])`, `mix(a, b, t)`, `blend(a, b, mode: 'overlay')`, `invert`.
+- **Space**: `warp(f, dx:, dy:, amount:)` displaces by two gray fields (0.5 is no move),
+  `tile(f, [nx, ny])` repeats f nx by ny times in the tile (squeeze noise across to make
+  streaks), `transform(f, offset:, rotate: 90, scale: 2)`, `sample(f, x, y)`.
+- **Height is in meters**, written over the graph's `height: [lo, hi]` range: keep it inside.
+  The normal map comes from the height unless you output one. `blur(f, radius)`,
+  `normal.fromHeight(h, strength:)` and `ao.fromHeight(h, radius:)` work on the texel grid.
+- **`image('scan.png', space: 'srgb')`** brings in a picture, stretched over the tile.
+
+The loop: `plob mat check FILE` (diagnostics, the channels, params and nodes), then
+**`plob mat render FILE`**, which writes `out/mat/NAME.png`: the material at its real size on a
+1 m cube and a 1 m sphere, 2 x 2 tiles (seams and repetition), 30 cm of wall under raking light
+(relief, normal direction), a floor to the horizon (gloss, filtering), and the maps. Look at it,
+adjust, repeat. Things to check:
+
+- **Scale**: count bricks or planks across the 1 m cube; the header gives the tile size.
+- **Relief direction**: everything is lit from the upper left, so raised edges facing up and left
+  are bright. If the bevels look inverted, the height is negated.
+- **Seams**: the tiles panel dashes the tile edges; nothing should line up with them.
+- **Albedo**: the tiles panel shows base color under flat light; real materials stay roughly in
+  sRGB 0.2..0.95 (charcoal 0.2, brick 0.35..0.6, concrete 0.5..0.7, fresh snow 0.95).
+
+`--node NAME` shows one `let` (or a generator's output, `b.mortar`) instead, the way
+`plob render --at` shows one step; `--param age=0.9` tries a parameter value without editing the
+file. `plob mat export FILE` writes the maps (`out/mat/NAME.CHANNEL.png`, `-r 2048` for a size),
+and `plob mat hash` prints the hash the conformance suite pins.
+
 ## Diagnostics you'll meet
 
 | code | meaning, and what to do |

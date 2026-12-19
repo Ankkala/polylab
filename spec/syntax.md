@@ -53,7 +53,7 @@ comparison  = sum [ ( "<" | "<=" | ">" | ">=" | "==" | "!=" ) sum ] ;   (* no ch
 sum         = product { ( "+" | "-" ) product } ;
 product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "-" | "+" ) unary | postfix ;
-postfix     = primary { "(" [ items ] ")" | "[" expr "]" | "." name } ;
+postfix     = primary { "(" [ arguments ] ")" | "[" expr "]" | "." name } ;   (* named arguments: material nodes only *)
 primary     = number | string | "true" | "false" | name
             | "(" expr ")" | "[" [ items ] "]" | "{" [ fields ] "}" ;
 items       = expr { "," expr } [ "," ] ;
@@ -72,6 +72,9 @@ in an operation.
 The first statement, after any blank or comment lines, must be `plob3d` followed by the version
 number. Its source text is compared exactly with the versions the engine implements: `0.1` and
 `0.10` are different versions. A missing or unknown version is the error `version`.
+
+A material file starts with `plobmat` and its own version instead, and has the statements of
+[materials.md](materials.md) (`graph`, `param`, `let`, `output`) in place of operations.
 
 ## Words left out on purpose
 

@@ -1,0 +1,42 @@
+plobmat 0.1
+# Conformance: every node and operator at least once, on a small grid.
+graph 'nodes', tile: [1, 0.75], texel: 0.0125, height: [-1, 1]
+param tint = [0.8, 0.5, 0.2]
+param flip = true
+
+let v      = noise.value(size: 0.1, seed: 1)
+let p      = noise.perlin(size: 0.2, seed: 2)
+let f      = noise.fbm(size: 0.25, octaves: 4, gain: 0.6, seed: 3)
+let c      = noise.cells(size: 0.15, jitter: 0.8, seed: 4)
+let w      = noise.white(size: 0.05, seed: 5)
+let t      = pattern.tiles(columns: 4, rows: 3, gap: 0.01, bevel: 0.02)
+let pl     = pattern.planks(rows: 5, length: 0.3, gap: 0.004, bevel: 0.003, seed: 6)
+let g      = pattern.gradient('y', profile: 'triangle')
+let lv     = levels(f, lo: 0.2, hi: 0.8, gamma: 1.6, outLo: 0.1, outHi: 0.9)
+let cv     = curve(p, [[0, 0], [0.3, 0.6], [0.7, 0.4], [1, 1]])
+let col    = gradient(c.distance, [[0.1, 0.1, 0.2], tint, [1, 1, 1]])
+let bl     = blend(col, [v, p, w], mode: 'overlay', opacity: 0.7)
+let modes  = blend(v, p, mode: 'screen') + blend(v, p, mode: 'difference') - blend(v, p, mode: 'darken')
+let wp     = warp(f, dx: p, dy: v, amount: 0.05)
+let tr     = transform(t.height, offset: [0.1, 0.05], rotate: 180, scale: 2)
+let tl     = tile(c.edge, [2, 3])
+let sp     = sample(f, pos.x * 2, pos.y + 0.1)
+let bu     = blur(t.height, 0.02)
+let math   = abs(p - 0.5) + sqrt(v) + floor(f * 4) / 4 + sind(pos.x * 360) * cosd(pos.y * 360) + pow(v, 2) + atan2d(p - 0.5, v - 0.5) / 360 + min(v, p, f) + max(v, p) + clamp(f, 0.3, 0.6) + lerp(v, p, 0.25) + exp(v) + log(p + 1) + hypot(v, p) + (f % 0.3) - sign(p - 0.5) + round(v * 3) + trunc(p * 2) + ceil(w) + asind(v) / 90 + acosd(p) / 180 + atand(f) / 45 + tand(v * 30)
+let mask   = (v > 0.5) * (p < 0.6) + (f >= 0.4) * (w <= 0.3)
+let packed = color(v, p, f).g + vector(lv, cv).x + invert(g)
+let h0     = t.height * 0.3 + pl.height * 0.2 + bu * 0.1 + tr * 0.1 + wp * 0.1 + tl * 0.05 + sp * 0.05
+let h      = mix(-h0, h0, flip)
+
+output baseColor: bl * (0.5 + 0.5 * mask),
+       height: h,
+       normal: normal.fromHeight(h, strength: 0.05),
+       roughness: clamp(math / 20 + modes * 0.1 + packed * 0.05, 0, 1),
+       metallic: random(c.id, seed: 7),
+       ao: ao.fromHeight(h, radius: 0.05),
+       emission: [0.1, 0.05, 0] * g,
+       opacity: 1 - c.edge * 0.5,
+       clearcoat: pl.mortar,
+       clearcoatRoughness: pl.x,
+       anisotropy: pl.y,
+       anisotropyDirection: vector(t.x * 2 - 1, t.y * 2 - 1)

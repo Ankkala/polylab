@@ -29,6 +29,7 @@ const char *pl_vkind_name(vkind k) {
     case V_BUILTIN: return "built-in function";
     case V_ELEM: return "element";
     case V_METHOD: return "method";
+    case V_FIELD: return "field";
     }
     return "?";
 }
@@ -162,8 +163,11 @@ static int is_numlist(value v) {
 
 static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, int col) {
     double x, y;
+    int ai;
     if (n < builtins[b].minargs || n > builtins[b].maxargs)
         eerr(E, line, col, "%s takes %s", builtins[b].name, builtins[b].sig);
+    for (ai = 0; ai < n; ai++)
+        if (a[ai].k == V_FIELD) return pl_field_builtin(E, builtins[b].name, a, n, line, col);
     switch (b) {
     case B_MIN:
     case B_MAX: {
@@ -446,6 +450,10 @@ static value lookup(pl_eval *E, env *scope, const char *name, int line, int col)
         return v;
     }
     if (!strcmp(name, "PI")) return vnum(3.141592653589793);
+    if (E->mat) {
+        value v;
+        if (pl_mat_name(E, name, &v)) return v;
+    }
     E->err_code = "unknown-name";
     for (i = 0; wrong_names[i].name; i++)
         if (!strcmp(wrong_names[i].name, name)) eerr(E, line, col, "unknown name '%s': %s", name, wrong_names[i].hint);
@@ -509,6 +517,7 @@ static value eval_binary(pl_eval *E, const expr *e, env *scope) {
     }
     a = pl_eval_expr(E, e->a, scope);
     b = pl_eval_expr(E, e->b, scope);
+    if (a.k == V_FIELD || b.k == V_FIELD) return pl_field_binop(E, op, a, b, e->line, e->col);
     switch (op) {
     case TK_EQ: return vbool(values_equal(E, a, b, e->line, e->col));
     case TK_NE: return vbool(!values_equal(E, a, b, e->line, e->col));
@@ -602,6 +611,7 @@ value pl_eval_expr(pl_eval *E, const expr *e, env *scope) {
     case E_MEMBER: {
         value obj = pl_eval_expr(E, e->a, scope);
         if (obj.k == V_ELEM) return elem_member(E, obj, e->str, e->line, e->col);
+        if (obj.k == V_FIELD) return pl_field_member(E, obj, e->str, e->line, e->col);
         if (obj.k == V_REC) {
             int i;
             for (i = 0; i < obj.u.r->n; i++)
@@ -625,10 +635,17 @@ value pl_eval_expr(pl_eval *E, const expr *e, env *scope) {
         return obj.u.l->items[(int)i];
     }
     case E_CALL: {
-        value fn = pl_eval_expr(E, e->a, scope);
-        value args[64];
+        value fn, args[64];
         int i;
+        if (E->mat) {
+            value r;
+            if (pl_mat_call(E, e, scope, &r)) return r;
+        }
+        fn = pl_eval_expr(E, e->a, scope);
         if (e->n > 64) eerr(E, e->line, e->col, "too many arguments");
+        if (e->keys)
+            for (i = 0; i < e->n; i++)
+                if (e->keys[i]) eerr(E, e->items[i]->line, e->items[i]->col, "this function takes no named argument '%s'", e->keys[i]);
         for (i = 0; i < e->n; i++) args[i] = pl_eval_expr(E, e->items[i], scope);
         return pl_call(E, fn, args, e->n, e->line, e->col);
     }
@@ -639,6 +656,7 @@ value pl_eval_expr(pl_eval *E, const expr *e, env *scope) {
             return vbool(!a.u.b);
         }
         if (a.k == V_NUM) return vnum(e->op == TK_MINUS ? finite_or_fail(E, -a.u.n, e->line, e->col) : a.u.n);
+        if (a.k == V_FIELD) return e->op == TK_MINUS ? pl_field_neg(E, a, e->line, e->col) : a;
         if (is_numlist(a)) {
             value r = vlist_of(E->A, a.u.l->n);
             int i;
@@ -660,6 +678,26 @@ value pl_eval_expr(pl_eval *E, const expr *e, env *scope) {
     }
     }
     eerr(E, e->line, e->col, "internal: bad expression");
+}
+
+void pl_eval_error(pl_eval *E, int line, int col, const char *code, const char *fmt, ...) {
+    va_list ap;
+    E->err_code = code ? code : E->err_code ? E->err_code : "type";
+    va_start(ap, fmt);
+    vsnprintf(E->err, 1024, fmt, ap);
+    va_end(ap);
+    E->err_line = line;
+    E->err_col = col;
+    longjmp(*E->jb, 1);
+}
+
+int pl_eval_guarded(pl_eval *E, const expr *e, env *scope, value *out) {
+    jmp_buf jb;
+    E->jb = &jb;
+    E->err_code = NULL;
+    if (setjmp(jb) != 0) return 0;
+    *out = pl_eval_expr(E, e, scope);
+    return 1;
 }
 
 /* Run a one-argument predicate on an element; the answer must be a boolean. */
@@ -916,7 +954,7 @@ static int guarded_eval(pl_eval *E, const expr *e, env *scope, value *out) {
 
 /* Evaluate every `let` and every operation argument, and type-check the arguments. */
 /* What is wrong with a path to another file (spec/files.md), or NULL. */
-static const char *path_problem(const char *s) {
+const char *pl_path_problem(const char *s) {
     const char *seg = s, *q;
     if (!*s) return "is empty";
     if (*s == '/') return "is absolute: paths are relative to the file";
@@ -944,7 +982,7 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
                   "known from its text", d->name);
         return;
     }
-    if ((why = path_problem(path)) != NULL) {
+    if ((why = pl_path_problem(path)) != NULL) {
         prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "the path '%s' %s", path, why);
         return;
     }

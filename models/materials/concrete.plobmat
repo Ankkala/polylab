@@ -1,0 +1,40 @@
+plobmat 0.1
+# Cast-in-place concrete: two formwork panels of 0.9 m x 1.8 m, each with six tie holes, plus
+# mottling, sand, bugholes, rain streaks and stains.
+graph 'concrete', tile: [1.8, 1.8], texel: 0.0015, height: [-0.014, 0.003]
+param color = rgb('#a19e98')
+param stains = 0.3, range: [0, 1]
+param streaks = 0.3, range: [0, 1]
+param bugholes = 0.25, range: [0, 1]
+param seed = 1
+
+# panels and the grid of tie holes: two across and three up per panel
+let panel  = pattern.tiles(columns: 2, rows: 1, gap: 0.002)
+let ties   = pattern.tiles(columns: 4, rows: 3, gap: 0)
+let tie_d  = hypot((ties.x - 0.5) * 0.45, (ties.y - 0.5) * 0.6)
+let cone   = 1 - levels(tie_d, lo: 0.0125, hi: 0.0135)
+let plug   = 1 - levels(tie_d, lo: 0.0055, hi: 0.0062)
+
+# the surface
+let mottle = noise.fbm(size: 0.3, octaves: 5, seed: seed)
+let sand   = noise.white(size: 0.0015, seed: seed + 1)
+let pits   = noise.fbm(size: 0.012, octaves: 3, seed: seed + 8)
+let bh     = noise.cells(size: 0.05, seed: seed + 2)
+let holes  = (random(bh.id, seed: seed + 3) < bugholes) * (1 - levels(bh.distance, lo: 0.05, hi: 0.09))
+let pour   = random(panel.id, seed: seed + 4) - 0.5
+
+# weathering: streaks are noise squeezed across, so they run down
+let streak = levels(tile(noise.fbm(size: 0.9, octaves: 3, seed: seed + 5), [16, 1]), lo: 0.55, hi: 0.8)
+let stain  = levels(noise.fbm(size: 0.6, octaves: 5, seed: seed + 6), lo: 0.5, hi: 0.8)
+
+let height = noise.fbm(size: 0.5, octaves: 4, seed: seed + 7) * 0.0006 + mottle * 0.0003 + pits * 0.0008 + sand * 0.00005 +
+             pour * 0.0008 + panel.mortar * 0.0005 - holes * 0.002 - cone * mix(0.008, 0.012, plug)
+
+let base   = color * (0.9 + 0.6 * (mottle - 0.5)) * (0.92 + 0.16 * sand) * (0.96 + 0.08 * pits) * (1 + pour * 0.12)
+let weathered = base * (1 - stains * 0.2 * stain) * (1 - streaks * 0.25 * streak) * (1 - 0.18 * panel.mortar)
+let surface = mix(mix(weathered, weathered * 0.6, cone), [0.12, 0.12, 0.125], plug)
+
+output baseColor: surface * (1 - holes * 0.4),
+       height: height,
+       roughness: 0.82 + 0.06 * (sand - 0.5) - plug * 0.3,
+       ao: ao.fromHeight(height, radius: 0.015)

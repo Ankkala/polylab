@@ -13,6 +13,7 @@ typedef struct tok {
 } tok;
 
 static const char *const supported_versions[] = {"0.1", NULL};
+static const char *const supported_mat_versions[] = {"0.1", NULL};
 
 const char *const *plob_supported_versions(void) { return supported_versions; }
 
@@ -381,10 +382,37 @@ static expr *parse_postfix(parser *P) {
     for (;;) {
         const tok *t = peek(P);
         if (t->t == TK_LP) {
-            expr *c = mk(P, E_CALL, t);
+            expr *c = mk(P, E_CALL, t), *tmp[64];
+            const char *keys[64];
+            int n = 0, named = 0, i;
+            char b[64];
             next(P);
             c->a = e;
-            c->items = parse_items(P, TK_RP, &c->n);
+            while (peek(P)->t != TK_RP) { /* positional arguments, then `name: value` */
+                const tok *at = peek(P);
+                if (n == 64) perr(P, at, "too many arguments (64 at most)");
+                keys[n] = NULL;
+                if (at->t == TK_ID && peekn(P, 1)->t == TK_COLON) {
+                    keys[n] = tok_str(P, at);
+                    for (i = 0; i < n; i++)
+                        if (keys[i] && !strcmp(keys[i], keys[n])) perr(P, at, "'%s' given twice", keys[n]);
+                    next(P);
+                    next(P);
+                    named = 1;
+                } else if (named) perr(P, at, "positional arguments come before named ones");
+                tmp[n++] = parse_expr(P);
+                if (peek(P)->t == TK_COMMA) next(P);
+                else break;
+            }
+            if (peek(P)->t != TK_RP) perr(P, peek(P), "expected ',' or ')', found %s", tok_desc(peek(P), b, sizeof b));
+            next(P);
+            c->n = n;
+            c->items = PL_NEW(&P->p->arena, expr *, n + 1);
+            memcpy(c->items, tmp, sizeof(expr *) * (size_t)n);
+            if (named) {
+                c->keys = PL_NEW(&P->p->arena, const char *, n + 1);
+                memcpy((void *)c->keys, keys, sizeof(char *) * (size_t)n);
+            }
             e = c;
         } else if (t->t == TK_LB) {
             expr *c = mk(P, E_INDEX, t);
@@ -603,10 +631,84 @@ static const char *suggest_op(const char *name) {
     return best <= 3 ? out : NULL;
 }
 
+/* `name: value, ...` up to the end of the line (positional values first). */
+static void parse_args(parser *P, stmt *s) {
+    arg args[64];
+    int nargs = 0, seen_named = 0, i;
+    char b[64];
+    while (peek(P)->t != TK_NL && peek(P)->t != TK_EOF) {
+        const tok *at = peek(P);
+        arg *a;
+        if (nargs == 64) perr(P, at, "too many arguments");
+        a = &args[nargs++];
+        a->line = at->line;
+        a->col = at->col;
+        if (at->t == TK_ID && peekn(P, 1)->t == TK_COLON) {
+            a->name = tok_str(P, at);
+            next(P);
+            next(P);
+            seen_named = 1;
+            for (i = 0; i < nargs - 1; i++)
+                if (args[i].name && !strcmp(args[i].name, a->name)) perr(P, at, "option '%s' given twice", a->name);
+        } else {
+            a->name = NULL;
+            if (seen_named) perr(P, at, "positional arguments come before named options");
+        }
+        a->e = parse_expr(P);
+        if (peek(P)->t == TK_COMMA) {
+            next(P);
+            if (peek(P)->t == TK_NL || peek(P)->t == TK_EOF) break;
+            continue;
+        }
+        if (peek(P)->t != TK_NL && peek(P)->t != TK_EOF)
+            perr(P, peek(P), "expected ',' or the end of the line, found %s", tok_desc(peek(P), b, sizeof b));
+    }
+    s->nargs = nargs;
+    s->args = PL_NEW(&P->p->arena, arg, nargs + 1);
+    memcpy(s->args, args, sizeof(arg) * (size_t)nargs);
+}
+
+/* A material file's statements other than `let`: `param name = value, options`, `graph ...`,
+ * `output ...` (spec/materials.md). */
+static int parse_mat_stmt(parser *P, stmt ***stmts, int *n, int *cap) {
+    const tok *t = peek(P);
+    char b[64];
+    stmt *s;
+    int is_param = t->len == 5 && !memcmp(t->s, "param", 5);
+    if (!is_param && !(t->len == 5 && !memcmp(t->s, "graph", 5)) && !(t->len == 6 && !memcmp(t->s, "output", 6))) return 0;
+    s = PL_NEW(&P->p->arena, stmt, 1);
+    s->k = is_param ? S_PARAM : S_MAT;
+    s->line = t->line;
+    s->col = t->col;
+    next(P);
+    if (is_param) {
+        const tok *name = peek(P);
+        if (name->t != TK_ID) perr(P, name, "expected a name after `param`, found %s", tok_desc(name, b, sizeof b));
+        next(P);
+        expect(P, TK_ASSIGN, "'=' after the parameter's name");
+        s->name = tok_str(P, name);
+        s->init = parse_expr(P);
+        if (peek(P)->t == TK_COMMA) next(P);
+    } else s->name = t->len == 5 ? "graph" : "output";
+    parse_args(P, s);
+    s->end_line = P->t[P->i > 0 ? P->i - 1 : 0].line;
+    PL_RESERVE(stmt *, *stmts, *cap, *n + 1);
+    (*stmts)[(*n)++] = s;
+    return 1;
+}
+
 static void parse_stmt(parser *P, stmt ***stmts, int *n, int *cap) {
     const tok *t = peek(P);
     char b[64];
     if (t->t != TK_ID) perr(P, t, "expected an operation or `let`, found %s", tok_desc(t, b, sizeof b));
+    if (P->p->kind == PL_PROG_MATERIAL && !(t->len == 3 && !memcmp(t->s, "let", 3))) {
+        if (parse_mat_stmt(P, stmts, n, cap)) {
+            if (peek(P)->t != TK_NL && peek(P)->t != TK_EOF)
+                perr(P, peek(P), "expected the end of the line, found %s", tok_desc(peek(P), b, sizeof b));
+            return;
+        }
+        perr(P, t, "a material file has `let`, `param`, `graph` and `output` statements, not '%.*s'", t->len, t->s);
+    }
     if (t->len == 3 && !memcmp(t->s, "let", 3)) {
         next(P);
         for (;;) {
@@ -708,14 +810,19 @@ static void parse_stmt(parser *P, stmt ***stmts, int *n, int *cap) {
         perr(P, peek(P), "expected the end of the line, found %s", tok_desc(peek(P), b, sizeof b));
 }
 
-program *pl_parse(const char *src, size_t len, const char *filename) {
+program *pl_parse(const char *src, size_t len, const char *filename) { return pl_parse_kind(src, len, filename, PL_PROG_MODEL); }
+
+program *pl_parse_kind(const char *src, size_t len, const char *filename, int kind) {
     program *p = (program *)pl_realloc(NULL, sizeof(program));
+    const char *vword = kind == PL_PROG_MATERIAL ? "plobmat" : "plob3d";
+    const char *const *versions = kind == PL_PROG_MATERIAL ? supported_mat_versions : supported_versions;
     lexer L;
     parser P;
     stmt **stmts = NULL;
     int n = 0, cap = 0, i;
     memset(p, 0, sizeof *p);
     p->ok = 1;
+    p->kind = kind;
     p->filename = pl_strndup(&p->arena, filename ? filename : "<input>", strlen(filename ? filename : "<input>"));
     p->src = pl_strndup(&p->arena, src, len);
     p->srclen = len;
@@ -737,20 +844,21 @@ program *pl_parse(const char *src, size_t len, const char *filename) {
     /* version line */
     {
         const tok *t = peek(&P);
-        if (t->t == TK_ID && t->len == 6 && !memcmp(t->s, "plob3d", 6)) {
+        if (t->t == TK_ID && t->len == (int)strlen(vword) && !memcmp(t->s, vword, strlen(vword))) {
             const tok *v = peekn(&P, 1);
             const char *const *sv;
             int known = 0;
             if (v->t != TK_NUM || v->len >= (int)sizeof p->version) {
-                prog_diag(p, PLOB_ERROR, "version", t->line, t->col, "the version line is `plob3d MAJOR.MINOR`, e.g. `plob3d 0.1`");
+                prog_diag(p, PLOB_ERROR, "version", t->line, t->col, "the version line is `%s MAJOR.MINOR`, e.g. `%s %s`", vword, vword,
+                          versions[0]);
             } else {
                 memcpy(p->version, v->s, (size_t)v->len);
                 p->version[v->len] = 0;
-                for (sv = supported_versions; *sv; sv++)
+                for (sv = versions; *sv; sv++)
                     if (!strcmp(*sv, p->version)) known = 1;
                 if (!known)
-                    prog_diag(p, PLOB_ERROR, "version", v->line, v->col,
-                              "this engine implements PLOB3D %s, not %s", supported_versions[0], p->version);
+                    prog_diag(p, PLOB_ERROR, "version", v->line, v->col, "this engine implements %s %s, not %s",
+                              kind == PL_PROG_MATERIAL ? "plobmat" : "PLOB3D", versions[0], p->version);
             }
             next(&P);
             if (peek(&P)->t == TK_NUM) next(&P);
@@ -758,8 +866,8 @@ program *pl_parse(const char *src, size_t len, const char *filename) {
                 prog_diag(p, PLOB_ERROR, "version", peek(&P)->line, peek(&P)->col, "unexpected text after the version");
             while (peek(&P)->t != TK_NL && peek(&P)->t != TK_EOF) next(&P);
         } else {
-            prog_diag(p, PLOB_ERROR, "version", t->line ? t->line : 1, t->col ? t->col : 1,
-                      "a PLOB3D file starts with its version line: `plob3d %s`", supported_versions[0]);
+            prog_diag(p, PLOB_ERROR, "version", t->line ? t->line : 1, t->col ? t->col : 1, "a %s file starts with its version line: `%s %s`",
+                      kind == PL_PROG_MATERIAL ? "material" : "PLOB3D", vword, versions[0]);
         }
     }
     while (peek(&P)->t != TK_EOF) {

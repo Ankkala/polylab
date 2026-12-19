@@ -1,0 +1,5 @@
+plobmat 0.1
+# Conformance: an image file as a field (16-bit, sRGB), resampled to the grid and combined.
+graph 'image', tile: 0.5, texel: 0.02
+let img = image('../images/colors16.png', space: 'srgb')
+output baseColor: img * 0.8 + 0.1, roughness: img.g

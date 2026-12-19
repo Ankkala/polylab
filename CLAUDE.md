@@ -24,7 +24,8 @@ library:
 - **Hashes are the contract.** `test_conformance` pins the result hash of every file in
   `tests/conformance/` and `models/`. A change that alters any hash changes the format. Only do
   it on purpose, say so, and regenerate with `build/plob hash tests/conformance/*.plob models/*.plob`
-  (keep the two header comment lines).
+  (keep the two header comment lines). Materials: `tests/conformance/materials.txt`, regenerated
+  with `build/test_conformance --print-materials`.
 - **Determinism.** In `src/`:
   - Never use libm beyond `sqrt` and `fabs`. Use `dm_*` (dmath.h), with degrees.
   - Never iterate a hash map to produce output (imap is for lookups), never use `qsort` (use
@@ -49,13 +50,17 @@ library:
   parameters). The operations are in ops_basic.c, ops_prim.c, ops_select.c, ops_xform.c,
   topo.c, ops_cut.c, ops_mod.c and ops_bevel.c. mesh.c is storage and adjacency, validate.c the
   checks, tri.c the triangulation and normals, engine.c the runner and API, dmath.c the numerics.
+  bake.c is the baker, image.c the PNG decoder, mat.c the material language (its nodes and the
+  staged evaluator).
 - `tools/`: the `plob` CLI (plob.c, view.c, export.c, uvsheet.c for `plob uv`, bakecmd.c for
-  `plob bake`, textures.c to load texture files, paths.c for where they are), the software
+  `plob bake`, matcmd.c for `plob mat`, textures.c to load texture files, paths.c for where they
+  are and the host resolver), the software
   renderer (render.c, png.c, png_read.c, render_font.c), and `tools/studio/`, the raylib desktop
   viewer.
-- `models/`: example models, sources only. Everything the tools make (renders, UV sheets, baked
+- `models/`: example models, sources only; `models/materials/` example materials (`.plobmat`). Everything the tools make (renders, UV sheets, baked
   textures in `out/bake/`) goes to `out/`, which isn't in git.
-- `tests/unit/`: test_lang (language and diagnostics), test_conformance, test_dmath, test_render.
+- `tests/unit/`: test_lang (language and diagnostics), test_conformance (models, bakes and
+  materials), test_dmath, test_render, test_bake, test_image (PNG decoding), test_mat (materials).
 - `docs/agent-guide.md`: how to write models (give it to agents doing modeling work).
 - `docs/design/`: designs agreed in direction but not built yet (file references and instances,
   the material language). Read them before working in those areas.
