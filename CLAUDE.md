@@ -57,6 +57,8 @@ library:
   textures in `out/bake/`) goes to `out/`, which isn't in git.
 - `tests/unit/`: test_lang (language and diagnostics), test_conformance, test_dmath, test_render.
 - `docs/agent-guide.md`: how to write models (give it to agents doing modeling work).
+- `docs/design/`: designs agreed in direction but not built yet (file references and instances,
+  the material language). Read them before working in those areas.
 
 ## Writing models
 

@@ -139,3 +139,19 @@ textures and write images. The tools do this for our own workflow.
   can run in parallel. The tools write baked textures to `out/bake/`, never next to the model:
   they are build outputs of the `.plob`, like a compiled binary of its source, so they stay out of
   version control and can't go stale there.
+
+## Planned
+
+Designs that are agreed in direction but not built yet live in `docs/design/`, as proposals:
+
+- [references.md](docs/design/references.md): files that use other files. Models import models
+  as editable geometry or place them as instances (props in a scene), models use material files,
+  materials use images. The library still reads no files: the host supplies referenced bytes
+  through a resolver, and the library decodes images itself so results stay deterministic.
+- [materials.md](docs/design/materials.md): a text language for PBR materials, a node graph
+  written as `let`s in the same language as models, evaluated deterministically by the library at
+  any resolution. The successor of polylab v1's materialab.
+
+The scope behind them: in principle, anything that can be modeled in Blender (modeling, not
+animation or rendering) should eventually be expressible, with workflows built as they are
+needed. Designs shouldn't close that off.
