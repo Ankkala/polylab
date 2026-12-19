@@ -17,6 +17,8 @@
 
 #include "studio.h"
 
+#include "paths.h"
+
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -402,7 +404,13 @@ static void snapshot_free(snapshot *s) {
     free(s->tpos);
     free(s->tnrm);
     free(s->tsel);
+    free(s->tuv);
     free(s->tcol);
+    free(s->groups);
+    free(s->texs);
+    free(s->ghost_tpos);
+    free(s->ghost_tnrm);
+    free(s->ghost_edge);
     free(s->sel_tpos);
     free(s->sel_tnrm);
     free(s->edge);
@@ -426,9 +434,97 @@ void snapshot_release(snapshot *s) {
     if (s && --s->refs <= 0) snapshot_free(s);
 }
 
+/* A material's alpha mode: STEX_OPAQUE, STEX_CUTOUT or STEX_BLEND. */
+static int alpha_mode(const plob_material *mt) {
+    if (mt->alpha && !strcmp(mt->alpha, "cutout")) return STEX_CUTOUT;
+    if (mt->alpha && !strcmp(mt->alpha, "blend")) return STEX_BLEND;
+    return STEX_OPAQUE;
+}
+
+/* The textures the faces use, one entry per texture and alpha mode (a cutout material reads the
+ * image's transparency, an opaque one ignores it); mtex[material] = entry or -1. */
+static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, const char *path, int *mtex) {
+    int *seen, ntex = plob_result_texture_count(r), i;
+    uint8_t *used = (uint8_t *)xcalloc((size_t)m->nmaterials + 1, 1);
+    seen = (int *)xcalloc((size_t)ntex * 3 + 1, sizeof(int)); /* by texture and alpha mode */
+    s->texs = (stex *)xcalloc((size_t)m->nmaterials + 1, sizeof(stex));
+    for (i = 0; i < m->nfaces; i++)
+        if (m->face_material[i] >= 0 && m->face_material[i] < m->nmaterials) used[m->face_material[i]] = 1;
+    for (i = 0; i < m->nmaterials; i++) {
+        plob_material mt;
+        int ti, am;
+        mtex[i] = -1;
+        if (!used[i]) continue;
+        mt = plob_result_material(r, i);
+        ti = mt.texture_index;
+        if (ti < 0 || ti >= ntex) continue;
+        am = alpha_mode(&mt);
+        if (!seen[3 * ti + am]) {
+            plob_texture tx = plob_result_texture(r, ti);
+            stex *e = &s->texs[s->ntex];
+            e->alpha = am;
+            snprintf(e->name, sizeof e->name, "%s", tx.name ? tx.name : "");
+            e->baked = tx.baked || !tx.file;
+            snprintf(e->file, sizeof e->file, "%s", e->baked || !tx.file ? "" : tx.file);
+            if (e->baked) baked_texture_path(path ? path : "", NULL, e->name, e->path, sizeof e->path);
+            else texture_file_path(path ? path : "", tx.file, e->path, sizeof e->path);
+            e->w = tx.width;
+            e->h = tx.height;
+            seen[3 * ti + am] = ++s->ntex;
+        }
+        mtex[i] = seen[3 * ti + am] - 1;
+    }
+    free(seen);
+    free(used);
+    s->texs = (stex *)realloc(s->texs, sizeof(stex) * (size_t)(s->ntex + 1)); /* shrink */
+    if (!s->texs) abort();
+}
+
+/* The other objects of the result, as one ghost: triangles and polygon edges. */
+static void snapshot_ghosts(snapshot *s, plob_result *r, int cur) {
+    fbuf pos = {0}, nrm = {0};
+    int o, i, k;
+    float *edges = NULL;
+    int nedges = 0;
+    for (o = 0; o < s->nobjects; o++) {
+        plob_mesh m;
+        plob_tris t;
+        ekeys poly = {0};
+        float *seg;
+        int nseg;
+        if (o == cur) continue;
+        plob_result_object_mesh(r, o, &m);
+        plob_result_object_tris(r, o, &t);
+        for (i = 0; i < t.ntris; i++)
+            for (k = 0; k < 3; k++) {
+                int v = t.indices[3 * i + k];
+                fb_push(&pos, t.positions + 3 * v);
+                fb_push(&nrm, t.normals + 3 * v);
+            }
+        for (i = 0; i < m.nverts; i++) bounds_add(s->gmin, s->gmax, &s->has_ghost_bounds, m.positions + 3 * i);
+        for (i = 0; i < m.nfaces; i++)
+            for (k = 0; k < m.face_size[i]; k++)
+                ek_push(&poly, m.face_verts[m.face_start[i] + k], m.face_verts[m.face_start[i] + (k + 1) % m.face_size[i]]);
+        ek_unique(&poly);
+        seg = ek_segments(&poly, NULL, m.positions, m.nverts, &nseg);
+        edges = (float *)realloc(edges, sizeof(float) * 6 * (size_t)(nedges + nseg) + 1);
+        if (!edges) abort();
+        memcpy(edges + 6 * nedges, seg, sizeof(float) * 6 * (size_t)nseg);
+        nedges += nseg;
+        free(seg);
+        free(poly.k);
+    }
+    s->nghost_tv = pos.n / 3;
+    s->ghost_tpos = pos.v;
+    s->ghost_tnrm = nrm.v;
+    s->nghost_edge = nedges;
+    s->ghost_edge = edges;
+}
+
 /* Build the render-ready state from a result. 'final' adds the elements flagged by the final
- * checks (step 0) to this step's flagged elements. */
-static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
+ * checks (step 0) to this step's flagged elements. 'path' is the model's file (textures are found
+ * relative to it, baked ones in out/bake/: tools/paths.c). */
+static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int step, int final) {
     snapshot *s = (snapshot *)xcalloc(1, sizeof *s);
     plob_mesh m;
     plob_tris t;
@@ -437,7 +533,7 @@ static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
     uint8_t *fdiag;
     ekeys poly = {0}, tri = {0}, selfe = {0}, diage = {0};
     fbuf selv = {0}, diagv = {0};
-    int i, k, nsel_t = 0, ndiag_t = 0;
+    int i, k, g, nsel_t = 0, ndiag_t = 0, *mtex, *tri_group, *gstart, *slot;
 
     plob_result_mesh(r, &m);
     plob_result_tris(r, &t);
@@ -447,9 +543,17 @@ static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
     s->nfaces = m.nfaces;
     s->ntris = t.ntris;
     s->sel_kind = m.selection_kind;
+    s->nobjects = plob_result_object_count(r);
+    s->cur_object = plob_result_current_object(r);
+    if (s->cur_object >= 0) {
+        plob_object ob = plob_result_object(r, s->cur_object);
+        snprintf(s->object_name, sizeof s->object_name, "%s", ob.name ? ob.name : "");
+    }
 
     mc = (Color *)xcalloc((size_t)m.nmaterials + 1, sizeof(Color));
     for (i = 0; i < m.nmaterials; i++) mc[i] = material_color(r, i);
+    mtex = (int *)xcalloc((size_t)m.nmaterials + 1, sizeof(int));
+    snapshot_textures(s, r, &m, path, mtex);
     fsel = m.selection_kind == PLOB_FACE ? m.face_selected : NULL;
 
     /* elements flagged by warnings and errors of this step */
@@ -465,11 +569,40 @@ static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
         }
     }
 
-    /* triangle soup */
+    /* which texture each face shows: its material's, when it has UVs */
+    for (i = 0; i < m.nfaces; i++) {
+        int mat = m.face_material[i], e = mat >= 0 && mat < m.nmaterials ? mtex[mat] : -1;
+        if (e < 0) continue;
+        if (m.face_flags[i] & PLOB_FACE_HAS_UV) s->texs[e].nfaces++;
+        else s->texs[e].nfaces_nouv++;
+    }
+
+    /* triangle soup, grouped: untextured first, then by texture */
+    tri_group = (int *)xcalloc((size_t)t.ntris + 1, sizeof(int));
+    gstart = (int *)xcalloc((size_t)s->ntex + 2, sizeof(int));
+    slot = (int *)xcalloc((size_t)t.ntris + 1, sizeof(int));
+    for (i = 0; i < t.ntris; i++) {
+        int f = t.tri_face[i], mat = f >= 0 && f < m.nfaces ? m.face_material[f] : -1;
+        int e = mat >= 0 && mat < m.nmaterials ? mtex[mat] : -1;
+        tri_group[i] = e >= 0 && (m.face_flags[f] & PLOB_FACE_HAS_UV) ? e + 1 : 0;
+        gstart[tri_group[i] + 1]++;
+    }
+    for (g = 0; g <= s->ntex; g++) gstart[g + 1] += gstart[g];
+    s->groups = (sgroup *)xcalloc((size_t)s->ntex + 1, sizeof(sgroup));
+    for (g = 0; g <= s->ntex; g++)
+        if (gstart[g + 1] > gstart[g]) {
+            sgroup *G = &s->groups[s->ngroups++];
+            G->tex = g - 1;
+            G->first = 3 * gstart[g];
+            G->count = 3 * (gstart[g + 1] - gstart[g]);
+        }
+    for (i = 0; i < t.ntris; i++) slot[i] = gstart[tri_group[i]]++;
+
     s->ntv = 3 * t.ntris;
     s->tpos = (float *)xcalloc((size_t)s->ntv * 3 + 1, sizeof(float));
     s->tnrm = (float *)xcalloc((size_t)s->ntv * 3 + 1, sizeof(float));
     s->tsel = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
+    s->tuv = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
     s->tcol = (unsigned char *)xcalloc((size_t)s->ntv * 4 + 1, 1);
     for (i = 0; i < t.ntris; i++) {
         int f = t.tri_face[i];
@@ -479,10 +612,14 @@ static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
         if (sel) nsel_t++;
         if (f >= 0 && f < m.nfaces && fdiag[f]) ndiag_t++;
         for (k = 0; k < 3; k++) {
-            int v = t.indices[3 * i + k], o = 3 * i + k, a;
+            int v = t.indices[3 * i + k], o = 3 * slot[i] + k, a;
             for (a = 0; a < 3; a++) {
                 s->tpos[3 * o + a] = (float)t.positions[3 * v + a];
                 s->tnrm[3 * o + a] = (float)t.normals[3 * v + a];
+            }
+            if (t.uvs) {
+                s->tuv[2 * o] = (float)t.uvs[2 * v];
+                s->tuv[2 * o + 1] = (float)t.uvs[2 * v + 1];
             }
             s->tsel[2 * o] = sel ? 1.0f : 0.0f;
             s->tcol[4 * o + 0] = c.r;
@@ -500,11 +637,11 @@ static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
         int f = t.tri_face[i];
         if (f < 0 || f >= m.nfaces) continue;
         if (fsel && fsel[f]) {
-            memcpy(s->sel_tpos + 9 * nsel_t, s->tpos + 9 * i, sizeof(float) * 9);
-            memcpy(s->sel_tnrm + 9 * nsel_t, s->tnrm + 9 * i, sizeof(float) * 9);
+            memcpy(s->sel_tpos + 9 * nsel_t, s->tpos + 9 * slot[i], sizeof(float) * 9);
+            memcpy(s->sel_tnrm + 9 * nsel_t, s->tnrm + 9 * slot[i], sizeof(float) * 9);
             nsel_t++;
         }
-        if (fdiag[f]) memcpy(s->diag_tpos + 9 * ndiag_t++, s->tpos + 9 * i, sizeof(float) * 9);
+        if (fdiag[f]) memcpy(s->diag_tpos + 9 * ndiag_t++, s->tpos + 9 * slot[i], sizeof(float) * 9);
     }
 
     /* polygon edges, triangle diagonals, edges of selected faces */
@@ -585,10 +722,17 @@ static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
         if (!s->has_bounds) bounds_add(s->bmin, s->bmax, &s->has_bounds, mk.at);
     }
 
-    s->bytes = sizeof *s + (size_t)s->ntv * 36 + (size_t)s->nsel_tv * 24 + (size_t)s->ndiag_face_tv * 12 +
+    snapshot_ghosts(s, r, s->cur_object);
+
+    s->bytes = sizeof *s + (size_t)s->ntv * 44 + (size_t)s->nsel_tv * 24 + (size_t)s->ndiag_face_tv * 12 +
+               (size_t)s->nghost_tv * 24 + (size_t)s->nghost_edge * 24 + (size_t)s->ntex * sizeof(stex) +
                ((size_t)s->nedge + s->nwire + s->nloose + s->nsel_edge + s->nsel_fedge + s->ndiag_edge) * 24 +
                ((size_t)s->nsel_vert + s->ndiag_vert) * 12 + (size_t)s->nmarkers * sizeof(smarker);
     free(mc);
+    free(mtex);
+    free(tri_group);
+    free(gstart);
+    free(slot);
     free(fdiag);
     free(poly.k);
     free(tri.k);
@@ -715,12 +859,12 @@ static void worker_load(const char *path, const sdoc *cur, int gen, load_out *o)
     if (!r) abort();
     o->doc = doc_build(path, text, len, p, r, now_seconds() - t0, gen);
     if (!o->doc->fail_step) {
-        o->snap = snapshot_build(r, gen, o->doc->nsteps, 1);
+        o->snap = snapshot_build(r, path, gen, o->doc->nsteps, 1);
         plob_result_free(r);
     } else {
         plob_result_free(r);
         r = plob_run(p, o->doc->last_ok);
-        o->snap = snapshot_build(r, gen, o->doc->last_ok, 0);
+        o->snap = snapshot_build(r, path, gen, o->doc->last_ok, 0);
         plob_result_free(r);
     }
 }
@@ -807,7 +951,7 @@ static void *worker_main(void *arg) {
                 pthread_mutex_unlock(&m->mu);
                 r = plob_run(d->prog, step);
                 if (!r) abort();
-                s = snapshot_build(r, d->gen, step, step == d->nsteps && plob_result_steps_run(r) == d->nsteps);
+                s = snapshot_build(r, d->path, d->gen, step, step == d->nsteps && plob_result_steps_run(r) == d->nsteps);
                 plob_result_free(r);
                 pthread_mutex_lock(&m->mu);
                 self->step = -1;

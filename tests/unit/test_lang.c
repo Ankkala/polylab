@@ -68,6 +68,19 @@ static void expect_warning(const char *name, const char *src, const char *code) 
     plob_program_free(p);
 }
 
+static void expect_no_warning(const char *name, const char *src, const char *code) {
+    plob_program *p;
+    plob_result *r = run(src, &p);
+    int i;
+    for (i = 0; i < plob_result_diag_count(r); i++)
+        if (!strcmp(plob_result_diag(r, i)->code, code)) {
+            printf("FAIL %s: unexpected [%s] %s\n", name, code, plob_result_diag(r, i)->message);
+            failures++;
+        }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 int main(void) {
     /* version line */
     expect_error("no version", "add.cube\n", "version", 1);
@@ -277,6 +290,186 @@ int main(void) {
                 }
         if (dangling) {
             printf("FAIL %d edge attributes without an edge\n", dangling);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+
+    /* textures and UVs */
+    {
+        const char *src =
+            "plob3d 0.1\ntexture 'atlas', file: 'a.png', size: [256, 128]\nmaterial.define 'skin', texture: 'atlas'\n"
+            "add.cube\nmaterial 'skin'\nselect.faces '+z'\nuv.fit pixels: [0, 0, 64, 128]\n";
+        plob_program *p = plob_load(src, strlen(src), "fit.plob");
+        plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+        plob_mesh m;
+        int f, k, top = -1;
+        double lo[2] = {9, 9}, hi[2] = {-9, -9};
+        plob_result_mesh(r, &m);
+        for (f = 0; f < m.nfaces; f++)
+            if (m.face_selected[f]) top = f;
+        {
+            plob_tris t;
+            int i, a;
+            plob_result_tris(r, &t);
+            for (i = 0; i < t.ntris; i++)
+                if (t.tri_face[i] == top)
+                    for (k = 0; k < 3; k++)
+                        for (a = 0; a < 2; a++) {
+                            double x = t.uvs[2 * t.indices[3 * i + k] + a];
+                            if (x < lo[a]) lo[a] = x;
+                            if (x > hi[a]) hi[a] = x;
+                        }
+        }
+        if (!plob_result_ok(r) || top < 0 || lo[0] != 0 || lo[1] != 0 || hi[0] != 0.25 || hi[1] != 1) {
+            printf("FAIL uv.fit pixels: got [%g %g %g %g]\n", lo[0], lo[1], hi[0], hi[1]);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    {
+        /* a wall facing -y: the top edge has the smaller v (v points down), u grows to the right */
+        const char *src = "plob3d 0.1\nadd.plane size: [2, 1], rotate: [90, 0, 0], at: [0, 0, 0.5]\nuv.planar\n";
+        plob_program *p = plob_load(src, strlen(src), "wall.plob");
+        plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+        plob_tris t;
+        int i, ok = 1;
+        plob_result_tris(r, &t);
+        for (i = 0; i < t.nverts; i++) {
+            double x = t.positions[3 * i], z = t.positions[3 * i + 2], u = t.uvs[2 * i], v = t.uvs[2 * i + 1];
+            if (u != x || v != -z) ok = 0;
+        }
+        if (!ok) {
+            printf("FAIL uv.planar orientation on a front wall\n");
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    {
+        /* mirrored sharing survives packing: every left face has the UVs of its right twin */
+        const char *src =
+            "plob3d 0.1\ntexture 't', size: [128, 128]\nmaterial.define 'm', texture: 't'\n"
+            "add.cube size: [1.6, 3, 1], divisions: [2, 3, 1]\nmaterial 'm'\n"
+            "select.faces where: f => f.x > -0.01\nuv.unwrap\nselect.faces where: f => f.x < 0\nuv.mirror 'x'\n"
+            "select.all\nuv.pack\n";
+        plob_program *p = plob_load(src, strlen(src), "mir.plob");
+        plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+        plob_mesh m;
+        plob_tris t;
+        int f, g, k, pairs = 0, bad = 0;
+        plob_result_mesh(r, &m);
+        plob_result_tris(r, &t);
+        for (f = 0; f < m.nfaces; f++)
+            for (g = 0; g < m.nfaces; g++) {
+                /* g is f's mirror image when its vertices are f's with x negated */
+                int all = m.face_size[f] == m.face_size[g], self = 1;
+                for (k = 0; k < m.face_size[f] && all; k++) {
+                    const double *pf = m.positions + 3 * m.face_verts[m.face_start[f] + k];
+                    int j, hit = 0;
+                    if (pf[0] != 0) self = 0;
+                    for (j = 0; j < m.face_size[g]; j++) {
+                        const double *pg = m.positions + 3 * m.face_verts[m.face_start[g] + j];
+                        if (pg[0] == -pf[0] && pg[1] == pf[1] && pg[2] == pf[2]) hit = 1;
+                    }
+                    all = hit;
+                }
+                if (!all || self || f == g) continue;
+                pairs++;
+            }
+        {
+            /* via split vertices: corners at mirrored positions must carry equal UVs */
+            int i, j;
+            for (i = 0; i < t.nverts; i++)
+                for (j = 0; j < t.nverts; j++) {
+                    const double *a0 = t.positions + 3 * i, *b0 = t.positions + 3 * j;
+                    if (a0[0] > 0 && b0[0] == -a0[0] && b0[1] == a0[1] && b0[2] == a0[2] &&
+                        t.normals[3 * i] == -t.normals[3 * j] && t.normals[3 * i + 1] == t.normals[3 * j + 1] &&
+                        t.normals[3 * i + 2] == t.normals[3 * j + 2] &&
+                        (t.uvs[2 * i] != t.uvs[2 * j] || t.uvs[2 * i + 1] != t.uvs[2 * j + 1]))
+                        bad++;
+                }
+        }
+        if (!plob_result_ok(r) || pairs == 0 || bad) {
+            printf("FAIL mirrored UV sharing: %d mirror pairs, %d corners differ\n", pairs, bad);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    {
+        /* uv.set: a trapezoid mapped onto a trapezoid of pixels, split by a loop cut; the cut's
+         * vertices get the interpolation along the reference polygon's edges */
+        const char *src =
+            "plob3d 0.1\ntexture 'p', file: 'p.png', size: [256, 256]\nmaterial.define 'm', texture: 'p'\n"
+            "add.plane size: [8.9, 1], rotate: [90, 0, -90], at: [-3.3, -1.55, -0.8]\nmaterial 'm'\n"
+            "select.verts where: v => v.y < -5.9 and v.z < -1.2\nmove [0, 1.2, 0]\nloopCut y: -1\nselect.all\n"
+            "uv.set at: [[-3.3, 2.9, -0.3], [-3.3, 2.9, -1.3], [-3.3, -4.8, -1.3], [-3.3, -6.0, -0.3]], "
+            "pixels: [[19, 222], [26, 255], [110, 255], [121, 222]]\n";
+        plob_program *p = plob_load(src, strlen(src), "uvset.plob");
+        plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+        plob_tris t;
+        int i, ok = plob_result_ok(r), seen = 0;
+        plob_result_tris(r, &t);
+        for (i = 0; i < t.nverts && ok; i++) {
+            double y = t.positions[3 * i + 1], z = t.positions[3 * i + 2], px = t.uvs[2 * i] * 256, py = t.uvs[2 * i + 1] * 256;
+            if (y == -1 && dm_abs_t(z + 1.3) < 1e-9) {
+                seen++; /* 26 + (110 - 26) * 3.9 / 7.7 */
+                if (dm_abs_t(px - (26 + 84 * (3.9 / 7.7))) > 1e-9 || py != 255) ok = 0;
+            }
+            if (y == -1 && dm_abs_t(z + 0.3) < 1e-9) {
+                seen++; /* 19 + (121 - 19) * 3.9 / 8.9 */
+                if (dm_abs_t(px - (19 + 102 * (3.9 / 8.9))) > 1e-9 || py != 222) ok = 0;
+            }
+            if (y > 2.8 && z < -1.2 && (px != 26 || py != 255)) ok = 0;
+        }
+        if (!ok || seen != 2) {
+            printf("FAIL uv.set reference polygon interpolation\n");
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    expect_error("material with an undeclared texture", "plob3d 0.1\nmaterial.define 'm', texture: 'nope'\n", "unknown-texture", 2);
+    expect_error("bake into a file texture",
+                 "plob3d 0.1\ntexture 't', file: 'x.png', size: [8, 8]\nmaterial.define 'm', texture: 't'\nadd.cube\nmaterial 'm'\nuv.box\n"
+                 "bake 't', from: 'main'\n", "arguments", 7);
+    expect_error("bake from an unknown object",
+                 "plob3d 0.1\ntexture 't', size: [8, 8]\nadd.cube\nuv.box\nbake 't', from: 'nope'\n", "unknown-object", 5);
+    {
+        /* a bake source in a textured material whose texture the bake can't apply */
+        const char *head = "plob3d 0.1\ntexture 't', size: [8, 8]\ntexture 'img', file: 'img.png'\n"
+                           "material.define 'm', texture: 't'\nmaterial.define 'i', texture: 'img'\nmaterial.define 'plain'\n";
+        char src[1024];
+        snprintf(src, sizeof src, "%sobject 'high', export: false\nadd.cube\nmaterial 'i'\nobject 'low'\nadd.cube\nuv.box\n"
+                 "bake 't', from: 'high'\n", head);
+        expect_warning("bake source without UVs", src, "bake-untextured");
+        snprintf(src, sizeof src, "%sobject 'high', export: false\nadd.cube\nmaterial 'i'\nobject 'low'\nadd.cube\nuv.box\n"
+                 "bake 't', from: 'high', map: 'ao'\n", head);
+        expect_no_warning("ao bake ignores source materials", src, "bake-untextured");
+        snprintf(src, sizeof src, "%sadd.cube\nmaterial 'm'\nuv.box\nobject 'high', from: 'main', export: false\n"
+                 "object 'main'\nbake 't', from: 'high'\n", head);
+        expect_warning("bake source copied with the target's material", src, "bake-untextured");
+        snprintf(src, sizeof src, "%sadd.cube\nmaterial 'm'\nuv.box\nobject 'high', from: 'main', export: false\nselect.all\n"
+                 "material 'plain'\nadd.cube at: [3, 0, 0]\nmaterial 'i'\nuv.box\nobject 'main'\nbake 't', from: 'high'\n", head);
+        expect_no_warning("bake source with its own materials", src, "bake-untextured");
+    }
+    expect_error("uv.mirror without a twin", "plob3d 0.1\nadd.cube at: [1, 0, 0]\nuv.box\nuv.mirror 'x'\n", "topology", 4);
+    {
+        const char *src = "plob3d 0.1\nadd.cube\nobject 'b'\nadd.cylinder at: [3, 0, 0]\nobject 'empty'\nobject 'c', from: 'b', export: false\n";
+        plob_program *p = plob_load(src, strlen(src), "objs.plob");
+        plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+        plob_mesh m;
+        if (plob_result_object_count(r) != 3 || strcmp(plob_result_object(r, 2).name, "c") || plob_result_object(r, 2).exported ||
+            plob_result_current_object(r) != 2) {
+            printf("FAIL objects: %d objects\n", plob_result_object_count(r));
+            failures++;
+        }
+        plob_result_object_mesh(r, 0, &m);
+        if (m.nverts != 8) {
+            printf("FAIL object mesh\n");
             failures++;
         }
         plob_result_free(r);

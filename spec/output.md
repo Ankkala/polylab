@@ -2,15 +2,18 @@
 
 ## The model
 
-The result of a run is the state described in [model.md](model.md):
+The result of a run is the state described in [model.md](model.md): the non-empty objects,
+in creation order, each with its export flag and mesh:
 
 - vertex positions;
 - faces with their corners, material, flags (smooth 1, has-UV 2, weighted 4), tags and corner UVs;
 - loose edges;
 - edge attributes (sharp 1, seam 2, crease 4);
 - the material table with definitions;
+- the texture table;
 - the tag table;
-- markers.
+- markers;
+- bakes (the textures they produce are computed by [bake.md](bake.md)).
 
 This is the polygon mesh as modeled. Consumers that need triangles and shading normals derive
 them as below. The derivation is part of the format, so every consumer gets the same triangles.
@@ -78,6 +81,10 @@ little-endian, with −0 written as +0. `str` is a `u32` byte length followed by
 ```
 str  "plob3d-result"
 str  version                          e.g. "0.1"
+u32  object count (non-empty objects)
+     per object, in creation order:
+str  name
+u32  exported (0 or 1)
 u32  vertex count
      per vertex:  f64 x, f64 y, f64 z
 u32  face count
@@ -91,12 +98,24 @@ u32  loose edge count
      per loose edge: u32 a, u32 b
 u32  edge attribute count
      per entry, in (a, b) order: u32 a, u32 b, u32 flags
+     (end of the object)
+u32  texture count
+     per texture: str name, str file ("" if none), u32 width, u32 height,
+                  f64 tile u, f64 tile v, u32 baked
 u32  material count
      per material: str name, u32 defined (0 or 1)
                    if defined: f64 color r, g, b, f64 metallic, f64 roughness,
-                               f64 emit r, g, b, str texture ("" if none)
+                               f64 emit r, g, b, str texture name ("" if none),
+                               str alpha ("opaque", "cutout" or "blend")
 u32  marker count
      per marker:  str name, f64 at x, y, z, f64 dir x, y, z
+u32  bake count
+     per bake:    str texture, str map, str source object, str target object,
+                  u32 owner count, u32 owner face per owner,
+                  f64 sun x, y, z, f64 sunColor r, g, b, f64 sky r, g, b, f64 ground r, g, b,
+                  f64 sunAngle, f64 aoDistance, u32 samples, u32 supersample,
+                  f64 cage, f64 reach, u32 padding, u32 seed low 32 bits, u32 seed high
+                  32 bits, u32 floor
 ```
 
 The selection, the cursor, groups and diagnostics aren't part of the result.

@@ -51,9 +51,11 @@ with `scripts/amalgamate.py`.
 plob check models/tank.plob           # diagnostics + summary; exit 1 on errors (--json for tools)
 plob render models/tank.plob          # out/tank.png: front/right/top with coordinate grids, 3 perspectives
 plob render models/tank.plob --at 12 --focus   # the state after step 12, framed on its selection
+plob uv models/car.plob               # out/car.uv.png: UV layout over the textures, pixel rulers
+plob bake models/car.plob             # run the bakes: out/bake/models/car.carTex.png
 plob steps models/tank.plob           # one line per step: counts and selection after it
-plob watch models/tank.plob           # re-render on every save
-plob export models/tank.plob -o tank.glb   # or .obj; Y-up, markers as glTF nodes
+plob watch models/tank.plob           # re-render on every save (of the model or its textures)
+plob export models/tank.plob -o tank.glb   # or .obj; Y-up, textures embedded, markers as glTF nodes
 plob ops [name]                       # the vocabulary: every operation and its options
 plob hash models/*.plob               # canonical result hashes
 ```
@@ -103,7 +105,8 @@ src/         the library: parse.c eval.c (language), mesh.c (storage, adjacency)
              (operations), validate.c, tri.c (triangles, normals), engine.c (runner, API), dmath.c
 tools/       plob CLI (plob.c, view.c, export.c) and its software renderer; studio/ the desktop app
 tests/       unit tests and the conformance suite (tests/conformance/expected.txt)
-models/      example models (most ported from polylab v1)
+models/      example models (most ported from polylab v1): sources only
+out/         what the tools make: renders, UV sheets, baked textures (out/bake/); not in git
 dist/        the generated single-header library
 scripts/     amalgamate.py, convert_v1.py (polylab v1 .poly to PLOB3D)
 ```

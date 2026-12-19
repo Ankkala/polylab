@@ -91,7 +91,22 @@ PLOB_API int plob_result_steps_run(const plob_result *r);    /* steps completed 
 PLOB_API int plob_result_diag_count(const plob_result *r);
 PLOB_API const plob_diag *plob_result_diag(const plob_result *r, int i);
 
-/* ------------------------------------------------------------------ the model */
+/* ------------------------------------------------------------------ the model
+ *
+ * A model is one or more named objects (meshes). Steps work on the current object; a file that
+ * never says `object` has one object, "main". Objects left without vertices are omitted.
+ * The single-object functions below (plob_result_mesh, plob_result_tris, ...) act on the
+ * current object: the one the last step worked on. The plob_result_object_* forms take an
+ * index 0 .. plob_result_object_count() - 1. */
+
+typedef struct plob_object {
+    const char *name;
+    int exported;              /* 0 for bake sources and helpers (`object 'x', export: false`) */
+} plob_object;
+PLOB_API int plob_result_object_count(const plob_result *r);
+PLOB_API plob_object plob_result_object(const plob_result *r, int i);
+PLOB_API int plob_result_current_object(const plob_result *r); /* index, or -1 if it is empty */
+PLOB_API const char *plob_result_current_object_name(const plob_result *r); /* even when empty */
 
 /* The polygon mesh as modeled. */
 typedef struct plob_mesh {
@@ -113,35 +128,56 @@ typedef struct plob_mesh {
     const uint8_t *face_selected;  /* nfaces, when PLOB_FACE */
     int nselected_edges;           /* when PLOB_EDGE: vertex pairs */
     const int *selected_edges;
+    const double *corner_uvs;      /* 2 per corner, aligned with face_verts; valid for faces with PLOB_FACE_HAS_UV */
 } plob_mesh;
 
 enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2 };
 
 PLOB_API void plob_result_mesh(const plob_result *r, plob_mesh *out);
+PLOB_API void plob_result_object_mesh(const plob_result *r, int obj, plob_mesh *out);
+
+/* Textures: images the file refers to (by path, never opened by the library) or that a bake in
+ * the file produces. UVs are normalized texture coordinates: u to the right, v DOWN, (0, 0) at
+ * the image's top-left corner, so pixel x = u * width; outside 0..1 the texture repeats. */
+typedef struct plob_texture {
+    const char *name;
+    const char *file;          /* path as written in the model (relative to it), NULL if baked */
+    int width, height;         /* declared size in pixels (0 when not declared) */
+    double tile[2];            /* meters per repeat used by world-space UV projections */
+    int baked;                 /* produced by a bake step of this file */
+} plob_texture;
+PLOB_API int plob_result_texture_count(const plob_result *r);
+PLOB_API plob_texture plob_result_texture(const plob_result *r, int i);
 
 /* Material properties (material.define); undefined materials get the defaults shown. */
 typedef struct plob_material {
     const char *name;
     int defined;
-    double color[3];           /* base color, linear 0..1 (default 0.8 gray) */
+    double color[3];           /* base color, linear 0..1 (default 0.8 gray; white with a texture, which it multiplies) */
     double metallic;           /* default 0 */
     double roughness;          /* default 0.8 */
     double emit[3];            /* emission color, default black */
-    const char *texture;       /* texture name for the consumer to resolve, or NULL */
+    const char *texture;       /* texture name, or NULL */
+    int texture_index;         /* index for plob_result_texture, or -1 */
+    const char *alpha;         /* "opaque" (default), "cutout" (alpha-tested), "blend" */
 } plob_material;
-PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_mesh.nmaterials */
+PLOB_API int plob_result_material_count(const plob_result *r);
+PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_result_material_count */
 
 /* Shading normals per face corner (3 doubles per corner, aligned with face_verts). */
 PLOB_API const double *plob_result_corner_normals(plob_result *r);
+PLOB_API const double *plob_result_object_corner_normals(plob_result *r, int obj);
 
 /* Tags: named face sets (parts). */
 PLOB_API int plob_result_tag_count(const plob_result *r);
 PLOB_API const char *plob_result_tag_name(const plob_result *r, int tag);
 PLOB_API int plob_result_face_has_tag(const plob_result *r, int face, int tag);
+PLOB_API int plob_result_object_face_has_tag(const plob_result *r, int obj, int face, int tag);
 
 /* Edge attributes of the edge between vertices a and b. */
 enum { PLOB_EDGE_SHARP = 1, PLOB_EDGE_SEAM = 2, PLOB_EDGE_CREASE = 4 };
 PLOB_API uint32_t plob_result_edge_flags(const plob_result *r, int a, int b);
+PLOB_API uint32_t plob_result_object_edge_flags(const plob_result *r, int obj, int a, int b);
 
 /* Markers: named points (attachment points, pivots). */
 typedef struct plob_marker {
@@ -166,6 +202,45 @@ typedef struct plob_tris {
     const int *tri_face;       /* ntris: source face */
 } plob_tris;
 PLOB_API void plob_result_tris(plob_result *r, plob_tris *out);
+PLOB_API void plob_result_object_tris(plob_result *r, int obj, plob_tris *out);
+
+/* ------------------------------------------------------------------ baking
+ *
+ * A `bake` step renders a source object (typically a high-poly detail model) onto the UV
+ * layout of selected faces of a target object into a texture of the model. plob_run only
+ * records the bake; computing its pixels is a separate, deterministic call. The library reads
+ * no files: when a source material uses a file texture, the baker asks `load` for its pixels. */
+
+typedef struct plob_bake_info {
+    int texture;               /* target texture index (plob_result_texture) */
+    int width, height;         /* output size in pixels */
+    const char *map;           /* "lit", "albedo", "ao" or "normal" */
+    const char *source;        /* object sampled */
+    const char *target;        /* object whose faces own the texels */
+    int step;                  /* the step that declared it */
+} plob_bake_info;
+PLOB_API int plob_result_bake_count(const plob_result *r);
+PLOB_API plob_bake_info plob_result_bake(const plob_result *r, int i);
+
+typedef struct plob_image {
+    int width, height;
+    const uint8_t *rgba;       /* width * height * 4 bytes, RGBA8, rows top to bottom */
+} plob_image;
+/* Supplies the pixels of a file texture; returns 0 on success. The pixels must stay valid until
+ * plob_bake_end. With a NULL loader (or one that fails for a texture) file textures are simply
+ * not applied: such materials bake with their color alone. */
+typedef int (*plob_image_loader)(void *user, const plob_texture *texture, plob_image *out);
+
+typedef struct plob_baker plob_baker;
+/* Prepare bake `i`; NULL on failure with a message in err. */
+PLOB_API plob_baker *plob_bake_begin(plob_result *r, int i, plob_image_loader load, void *user, char *err, size_t errlen);
+/* Compute rows y0 .. y1-1. Calls for disjoint row ranges may run on different threads at once;
+ * the result doesn't depend on how rows are split. */
+PLOB_API void plob_bake_rows(plob_baker *b, int y0, int y1);
+/* Finish (edge padding), write width*height*4 bytes of RGBA8 to out, and free the baker. */
+PLOB_API void plob_bake_end(plob_baker *b, uint8_t *rgba_out);
+/* All of the above on one thread. Returns 0 on success. */
+PLOB_API int plob_bake(plob_result *r, int i, plob_image_loader load, void *user, uint8_t *rgba_out, char *err, size_t errlen);
 
 /* 64-bit hash of the canonical serialization of the result (spec/output.md). Two engines agree
  * on a file exactly when they agree on this hash. Returned as 16 lowercase hex digits. */

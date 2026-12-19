@@ -1,4 +1,4 @@
-/* png: deterministic PNG writer for the renderer (8-bit RGB, zlib/deflate).
+/* png: deterministic PNG writer for the renderer and the tools (8-bit RGB or RGBA, zlib/deflate).
  *
  * Deflate: LZ77 over a 32 KiB window with hash chains and lazy matching, emitted as dynamic
  * Huffman blocks with length-limited canonical codes. Rows are filtered with the filter type that
@@ -565,27 +565,26 @@ static void chunk(buf *b, const char *type, const uint8_t *data, size_t n) {
     buf_u32be(b, crc);
 }
 
-int rn_png_encode(const rn_image *img, uint8_t **out, size_t *out_len) {
+/* 8-bit RGB (ch 3) or RGBA (ch 4) pixels, rows top to bottom. */
+static int encode_px(const uint8_t *px, int w, int h, int ch, uint8_t **out, size_t *out_len) {
     static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    size_t stride, y, x;
+    size_t stride, y, x, bpp = (size_t)ch;
     uint8_t *filt = NULL, *cand = NULL;
     buf z = {0}, png = {0};
     uint8_t ihdr[13];
-    int w, h, f;
+    int f;
 
-    if (!img || !img->rgb || img->w <= 0 || img->h <= 0 || !out || !out_len) return -1;
-    w = img->w;
-    h = img->h;
+    if (!px || w <= 0 || h <= 0 || !out || !out_len || (ch != 3 && ch != 4)) return -1;
     *out = NULL;
     *out_len = 0;
     crc_init();
-    stride = (size_t)w * 3;
+    stride = (size_t)w * bpp;
     filt = (uint8_t *)malloc((stride + 1) * (size_t)h);
     cand = (uint8_t *)malloc(stride * 5);
     if (!filt || !cand) goto fail;
 
     for (y = 0; y < (size_t)h; y++) {
-        const uint8_t *row = img->rgb + y * stride;
+        const uint8_t *row = px + y * stride;
         const uint8_t *up = y ? row - stride : NULL;
         uint32_t best_cost = 0xFFFFFFFFu;
         int best = 0;
@@ -595,20 +594,20 @@ int rn_png_encode(const rn_image *img, uint8_t **out, size_t *out_len) {
             switch (f) {
             case 0: memcpy(o, row, stride); break;
             case 1:
-                for (x = 0; x < stride; x++) o[x] = (uint8_t)(row[x] - (x >= 3 ? row[x - 3] : 0));
+                for (x = 0; x < stride; x++) o[x] = (uint8_t)(row[x] - (x >= bpp ? row[x - bpp] : 0));
                 break;
             case 2:
                 for (x = 0; x < stride; x++) o[x] = (uint8_t)(row[x] - (up ? up[x] : 0));
                 break;
             case 3:
                 for (x = 0; x < stride; x++) {
-                    int a = x >= 3 ? row[x - 3] : 0, b = up ? up[x] : 0;
+                    int a = x >= bpp ? row[x - bpp] : 0, b = up ? up[x] : 0;
                     o[x] = (uint8_t)(row[x] - ((a + b) >> 1));
                 }
                 break;
             default:
                 for (x = 0; x < stride; x++) {
-                    int a = x >= 3 ? row[x - 3] : 0, b = up ? up[x] : 0, c = (up && x >= 3) ? up[x - 3] : 0;
+                    int a = x >= bpp ? row[x - bpp] : 0, b = up ? up[x] : 0, c = (up && x >= bpp) ? up[x - bpp] : 0;
                     o[x] = (uint8_t)(row[x] - paeth(a, b, c));
                 }
                 break;
@@ -638,7 +637,7 @@ int rn_png_encode(const rn_image *img, uint8_t **out, size_t *out_len) {
     ihdr[6] = (uint8_t)(h >> 8);
     ihdr[7] = (uint8_t)h;
     ihdr[8] = 8;  /* bit depth */
-    ihdr[9] = 2;  /* RGB */
+    ihdr[9] = ch == 4 ? 6 : 2; /* RGBA or RGB */
     ihdr[10] = 0; /* deflate */
     ihdr[11] = 0; /* adaptive filtering */
     ihdr[12] = 0; /* no interlace */
@@ -663,12 +662,19 @@ fail:
     return -1;
 }
 
-int rn_png_write(const char *path, const rn_image *img) {
-    uint8_t *data;
-    size_t n;
+int rn_png_encode(const rn_image *img, uint8_t **out, size_t *out_len) {
+    if (!img) return -1;
+    return encode_px(img->rgb, img->w, img->h, 3, out, out_len);
+}
+
+int rn_png_encode_rgba(const rn_rgba *img, uint8_t **out, size_t *out_len) {
+    if (!img) return -1;
+    return encode_px(img->rgba, img->w, img->h, 4, out, out_len);
+}
+
+static int write_bytes(const char *path, uint8_t *data, size_t n) {
     FILE *f;
     int ok;
-    if (rn_png_encode(img, &data, &n) != 0) return -1;
     f = fopen(path, "wb");
     if (!f) {
         free(data);
@@ -678,4 +684,18 @@ int rn_png_write(const char *path, const rn_image *img) {
     if (fclose(f) != 0) ok = 0;
     free(data);
     return ok ? 0 : -1;
+}
+
+int rn_png_write(const char *path, const rn_image *img) {
+    uint8_t *data;
+    size_t n;
+    if (rn_png_encode(img, &data, &n) != 0) return -1;
+    return write_bytes(path, data, n);
+}
+
+int rn_png_write_rgba(const char *path, const rn_rgba *img) {
+    uint8_t *data;
+    size_t n;
+    if (rn_png_encode_rgba(img, &data, &n) != 0) return -1;
+    return write_bytes(path, data, n);
 }

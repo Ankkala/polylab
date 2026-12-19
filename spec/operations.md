@@ -359,6 +359,41 @@ Appends each code, in order, to the allowed codes: from the next diagnostic on, 
 of these codes is reported as info ([validation.md](validation.md)). At most 32 codes over the
 whole file; one more fails with `arguments`.
 
+### object
+
+`object name, from:, export:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| name | string | | pos, req |
+| from | string (object name) | – | |
+| export | boolean | true (for a new object) | |
+
+Makes the object `name` current (model.md, Objects), creating it if it doesn't exist: a new
+object is appended to the object list, empty, or with a copy of the mesh of `from` (which must
+exist: `unknown-object`; and then `name` must be new: `redefined`). The copy includes UVs,
+attributes and the source's selection. `export` sets whether the object is part of exported
+geometry; for an existing object it must not differ from its current setting (`redefined`).
+The previous object keeps its mesh and selection; the groups are cleared (as by every step that
+isn't a selection or attribute step).
+
+### texture
+
+`texture name, file:, size:, tile:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| name | string | | pos, req |
+| file | string (path) | – | |
+| size | [w, h] | – (0 × 0) | |
+| tile | number or [w, h] (meters) | 1 | |
+
+Declares a texture (model.md, Textures). `name` must be new (`redefined`). `file` is a path
+relative to the model file, kept as written; the engine never opens it. A texture without
+`file` is produced by a bake of this file. `size` is in whole pixels, 1..16384 per axis
+(`arguments`). `tile` is the size in meters one repeat of the texture covers in world-space UV
+projections; a number means the same for both; both must be greater than 0 (`arguments`).
+
 ### seed
 
 `seed value`
@@ -1690,15 +1725,18 @@ faces of L get it.
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | name | string | | pos, req |
-| color | [r, g, b] | (0.8, 0.8, 0.8) | |
+| color | [r, g, b] | (0.8, 0.8, 0.8); (1, 1, 1) with a texture | |
 | metallic | number | 0 | |
 | roughness | number | 0.8 | |
 | emit | [r, g, b] | (0, 0, 0) | |
-| texture | string | none | |
+| texture | string (texture name) | none | |
+| alpha | one of `'opaque' \| 'cutout' \| 'blend'` | `'opaque'` | |
 
-The material is looked up by name and appended if new (it may be defined before or after faces
+`alpha` tells consumers how to treat the texture's alpha: ignore it, alpha-test it (sprite
+cards, fences), or blend. The material is looked up by name and appended if new (it may be defined before or after faces
 use it). Fails with `redefined` if it is already defined; with `arguments` if a color component
-is below 0 or above 1; with `arguments` if metallic or roughness is outside 0..1. Otherwise its
+is below 0 or above 1; with `arguments` if metallic or roughness is outside 0..1; with
+`unknown-texture` if texture names no texture declared by an earlier step. Otherwise its
 definition is set to these values.
 
 ### tag, untag
@@ -1743,17 +1781,31 @@ false) the *sharp*, *seam* or *crease* attribute respectively.
 
 ## 10. UVs
 
-UV coordinates are in meters. These operations don't change the selection or expose groups.
-L = need faces in all of them. Projections set every corner's UV of the faces of L and set
-*has-UV*. The others require UVs: they fail with `uv-missing` if a face of L lacks *has-UV*.
+UV coordinates are **normalized texture coordinates**: u to the right, v **down**, (0, 0) at the
+image's top-left corner, so pixel x = u · width and y = v · height. Outside 0..1 the texture
+repeats. L = need faces in all of these operations. Projections set every corner's UV of the
+faces of L and set *has-UV*. The others require UVs: they fail with `uv-missing` if a face of L
+lacks *has-UV*. These operations don't change the selection.
 
-**Projection with axes u, v** of face f: each corner with position p gets
-`(dot(p, u) * scale + ou, dot(p, v) * scale + ov)`, where (ou, ov) is `offset`.
+**Tile.** World-space projections measure the surface in meters and divide by the tile of the
+face's texture: `(tu, tv)` is the `tile` of the texture of the face's material (when its
+material has one), else (1, 1).
 
-**Centering** (`center: [cu, cv]`, applied after all faces are projected): over all corners of L
-in face and corner order, `lo` and `hi` per UV component (the first corner sets both; later ones
-replace them when `<` resp. `>`); `du = cu - (lo_u + hi_u) / 2`, `dv = cv - (lo_v + hi_v) / 2`;
-every corner of L: `u + du`, `v + dv`.
+**Projection with axes s, t** (unit vectors in the plane: s to the right, t up, as seen from
+outside) of face f: each corner with position p gets
+`u = dot(p, s) / tu * scale + ou` and `v = -dot(p, t) / tv * scale + ov`, where (ou, ov) is
+`offset` (0, 0 when not given) and scale is 1 when not given. The minus makes the image's top
+row appear at the top of the surface.
+
+**Planar axes** for a unit normal n: `up = (0, σ(n.z), 0)` if `|n.z| > 0.999`, else (0, 0, 1);
+`t = norm(up - n * dot(up, n))`, `s = cross(t, n)`, where `σ(x) = 1` if `x >= 0`, else -1.
+
+**UV bounds** of a face list: over all corners in face and corner order, `lo` and `hi` per
+component (the first corner sets both; later ones replace them when `<` resp. `>`).
+
+**Centering** (`center: [cu, cv]`, after all faces are projected): with the UV bounds of L,
+`du = cu - (lo_u + hi_u) / 2`, `dv = cv - (lo_v + hi_v) / 2`; every corner of L: `u + du`,
+`v + dv`.
 
 ### uv.box
 
@@ -1768,15 +1820,14 @@ every corner of L: `u + du`, `v + dv`.
 
 For each face f of L in order, with `n = normal(f)`:
 
-1. Axes, by the dominant axis `dom` (0, 1, 2 for x, y, z) of n (1.2): z: `u = (σ(n.z), 0, 0)`, `v = (0, 1, 0)`; x:
-   `u = (0, σ(n.x), 0)`, `v = (0, 0, 1)`; y: `u = (-σ(n.y), 0, 0)`, `v = (0, 0, 1)`; where
-   `σ(x) = 1` if `x >= 0`, else -1.
+1. Axes by the dominant axis `dom` of n (z, then y, then x on ties; output.md, Projection):
+   z: `s = (σ(n.z), 0, 0)`, `t = (0, 1, 0)`; y: `s = (-σ(n.y), 0, 0)`, `t = (0, 0, 1)`;
+   x: `s = (0, σ(n.x), 0)`, `t = (0, 0, 1)`.
 2. With along: the wanted axis is 0, 1, 2 for `'x'`, `'y'`, `'z'`. For `'long'`, with
-   `a0 = (dom + 1) mod 3`, `a1 = (dom + 2) mod 3`, the ranges `r0`, `r1` of the corner coordinates
-   on a0 and a1 (max − min, extremes found as in Centering): the wanted axis is a1 if `r1 > r0`,
-   a0 if `r1 < r0`, none if equal. If there is a wanted axis and it isn't dom:
-   `u = unit(want, 1)`, `v = cross(unit(dom, σ(n[dom])), u)`.
-3. Project f with (u, v).
+   `a0 = (dom + 1) mod 3`, `a1 = (dom + 2) mod 3` and the ranges `r0`, `r1` of the face's corner
+   coordinates on a0 and a1 (max − min): a1 if `r1 > r0`, a0 if `r1 < r0`, none if equal. If
+   there is a wanted axis and it isn't dom: `s = unit(want)`, `t = cross(unit(dom, σ(n[dom])), s)`.
+3. Project f with (s, t).
 
 Then Centering if center is given.
 
@@ -1793,10 +1844,9 @@ Then Centering if center is given.
 | center | [u, v] | – | |
 
 `n` is the unit normal argument, or `norm(Σ Newell vectors of L)` (faces in order), or (0, 0, 1)
-when that is zero. With along (unit a): `u = norm(a - n * dot(a, n))`; fails with `arguments` if
-u is zero; `v = cross(n, u)`. Without: `up = (0, 1, 0)` if `|n.z| > 0.999`, else (0, 0, 1);
-`v = norm(up - n * dot(up, n))`, `u = cross(v, n)`. Every face of L is projected with (u, v), then
-Centering if center is given.
+when that is zero. With along (unit a): `s = norm(a - n * dot(a, n))` (fails with `arguments`
+if zero) and `t = cross(n, s)`; otherwise the planar axes of n. Every face of L is projected
+with (s, t), then Centering if center is given.
 
 ### uv.cylinder
 
@@ -1811,38 +1861,214 @@ Centering if center is given.
 The center C defaults to the median pivot (2.15) of SelVerts. For a point q relative to C, with
 axis z: `ang(q) = atan2d(q.y, q.x)`, `h = q.z`, `r = hypot(q.x, q.y)`; axis x:
 `atan2d(q.z, q.y)`, `q.x`, `hypot(q.y, q.z)`; axis y: `atan2d(q.x, q.z)`, `q.y`,
-`hypot(q.z, q.x)`. For each face f of L: `ref = ang(center(f) - C)`; for each corner (position p,
-`q = p - C`): `a = ang(q)`; if `a - ref > 180`, `a = a - 360`; then if `a - ref < -180`,
-`a = a + 360`; if radius > 0, `r = radius`; the UV is
-`(a / 360 * (2 * 3.141592653589793 * r), h)`, i.e. `(a / 360) * ((2 * π_d) * r)` with π_d that
-binary64 constant.
+`hypot(q.z, q.x)`. For each face f of L, with its tile (tu, tv): `ref = ang(center(f) - C)`; for
+each corner (position p, `q = p - C`): `a = ang(q)`; if `a - ref > 180`, `a = a - 360`; then if
+`a - ref < -180`, `a = a + 360`; if radius > 0, `r = radius`; the UV is
+`u = a / 360 * (2 * 3.141592653589793 * r) / tu`, `v = -h / tv`.
 
-### uv.move
+### uv.fit
 
-`uv.move offset`
-
-| parameter | type | default | flags |
-| --- | --- | --- | --- |
-| offset | [u, v] | | pos, req |
-
-Every corner of L: `(u + offset.u, v + offset.v)`.
-
-### uv.scale
-
-`uv.scale factor`
+`uv.fit pixels:, rect:, project:, rotate:, flip:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| factor | number or [u, v] | | pos, req |
+| pixels | [x0, y0, x1, y1] | – | |
+| rect | [x0, y0, x1, y1] | – | |
+| project | one of `'planar' \| 'none'` | `'planar'` | |
+| rotate | whole number | 0 | |
+| flip | one of `'none' \| 'u' \| 'v'` | `'none'` | |
 
-A number s means (s, s). Every corner of L: `(u * factor.u, v * factor.v)`.
+Maps the faces onto a rectangle of the texture, the way atlas-textured models place each
+polygon group on a region of a texture page.
 
-### uv.rotate
+1. **Target.** Exactly one of pixels or rect (`arguments` otherwise). `pixels` are pixel-edge
+   coordinates of the texture of the material of L's first face, which must have a declared
+   size (w, h) (`arguments` otherwise): the target is `[x0/w, y0/h, x1/w, y1/h]`. `rect` is the
+   target in normalized UV. `x1 > x0` and `y1 > y0` are required (`arguments`).
+2. **Projection.** With `'planar'`: n = `norm(Σ Newell vectors of L)` (or (0, 0, 1) if zero), and
+   every face of L is projected with the planar axes of n (with each face's tile, scale 1, no
+   offset). With `'none'`, the faces' current UVs are used (`uv-missing` if any lacks them).
+3. **Orient.** For each corner in face and corner order: flip `'u'` negates u, `'v'` negates v;
+   then `rotate / 90` quarter turns (rotate must be a multiple of 90, `arguments` otherwise),
+   each `(u, v) → (-v, u)`: a quarter turn clockwise as seen in the image. Negative or large
+   values reduce modulo 4.
+4. **Fit.** With the UV bounds (lo, hi) of L (fails with `topology` unless `hi > lo` in both
+   components), every corner becomes `u = x0 + (u - lo_u) / (hi_u - lo_u) * (x1 - x0)` and
+   `v = y0 + (v - lo_v) / (hi_v - lo_v) * (y1 - y0)` (target in normalized UV).
 
-`uv.rotate degrees`
+### uv.set
+
+`uv.set at:, pixels:, uv:, tol:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| degrees | number | | pos, req |
+| at | list of 3 or 4 points | | req |
+| pixels | list of [x, y] | – | |
+| uv | list of [u, v] | – | |
+| tol | number (m) | 0.001 | |
 
-`(s, c) = sincosd(degrees)`. Every corner of L: `(u * c - v * s, u * s + v * c)`.
+Maps the faces of L the way a **reference polygon** is mapped: `at` lists its corners in order
+around it, and exactly one of `pixels` (pixel-edge coordinates in the texture of each face's
+material, which must have a declared size: `arguments`) or `uv` (normalized) gives their UVs,
+one per corner (`arguments` on a count mismatch or when neither or both are given). This
+reproduces hand-made mappings (such as a polygon of an existing texture page) whatever the
+new topology: faces split differently than the reference still match it.
+
+1. The reference plane: `n = norm(Newell vector of the at points)` (`arguments` if zero), with
+   its planar axes (s, t). Reference corner j has 2D coordinates
+   `q_j = (dot(P_j - P_0, s), dot(P_j - P_0, t))`.
+2. For each face of L in order and each corner (position p) in order:
+   - If p is within tol of a reference corner in every coordinate (the first such corner), the
+     corner gets that corner's UV.
+   - Otherwise `h = (dot(p - P_0, s), dot(p - P_0, t))` and:
+     - **3 corners (barycentric)**: `det = cross(q_1, q_2)`, `b1 = cross(h, q_2) / det`,
+       `b2 = cross(q_1, h) / det`; `uv = uv_0 + (uv_1 - uv_0) * b1 + (uv_2 - uv_0) * b2`.
+     - **4 corners (inverse bilinear)**: `e = q_1`, `f = q_3`, `g = q_2 - q_1 - q_3`;
+       `k2 = cross(g, f)`, `k1 = cross(e, f) + cross(h, g)`, `k0 = cross(h, e)`. If
+       `|k2| < 1e-12 * (|k1| + 1e-300)`, `t = -k0 / k1` (0 if k1 = 0). Otherwise
+       `w = sqrt(max(k1^2 - 4·k0·k2, 0))`, roots `t1 = (-k1 - w) / (2·k2)`,
+       `t2 = (-k1 + w) / (2·k2)`; t is the root closer to the interval 0..1 (its distance
+       outside it), t1 on ties. Then with `d = e + g * t`: `s = (h.x - f.x * t) / d.x` if
+       `|d.x| >= |d.y|` (0 if d.x = 0), else `(h.y - f.y * t) / d.y`. The UV is
+       `uv_0 + (uv_1 - uv_0) * s + (uv_3 - uv_0) * t + (uv_0 - uv_1 + uv_2 - uv_3) * (s * t)`.
+   - (`cross(a, b) = a.x * b.y - a.y * b.x`.) The face gets *has-UV*.
+
+### uv.unwrap
+
+`uv.unwrap angle:, margin:, pixels:, rect:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| angle | number (degrees) | 45 | |
+| margin | number (pixels) | 2 | |
+| pixels, rect | [x0, y0, x1, y1] | the whole texture | |
+
+Cuts L into **charts** and lays them out without overlap at one texel density, ready to bake.
+
+1. **Charts.** `lim = cosd(angle)`. For the faces of L in ascending order, a face not yet in a
+   chart starts a new chart (charts are numbered in this order). The chart grows breadth first:
+   a queue starts with the seed; each face taken from the queue looks at its edges in corner
+   order, and, for an edge not marked *seam*, at the edge's faces in ascending order; a face of
+   L not yet in a chart joins the chart (and the queue) when `dot(normal(face), normal(seed)) >= lim`.
+2. **Projection.** Each chart is projected with the planar axes of `norm(Σ Newell vectors of
+   its faces)` (or (0, 0, 1) if zero), with each face's tile, scale 1, no offset.
+3. **Packing** of the charts as islands, as in uv.pack with `turn: true` but without instances
+   (charts that happen to project alike are still separate), into the target region (as in
+   uv.fit, step 1, but optional: the whole texture (0, 0, 1, 1) by default).
+
+Exposes the group `charts` (the faces of L).
+
+### uv.pack
+
+`uv.pack margin:, pixels:, rect:, turn:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| margin | number (pixels) | 2 | |
+| pixels, rect | [x0, y0, x1, y1] | the whole texture | |
+| turn | boolean | true | |
+
+Packs the **islands** of L into the region at one texel density.
+
+- **Islands.** Two faces of L are in the same island when they share an edge that has exactly
+  those two faces, isn't marked *seam*, and whose two vertices have the same UVs in both faces
+  (exact comparison). Islands are numbered in order of their lowest face (union-find with the
+  lower root kept).
+- **Instances.** An island's *signature* is the list of its corner UVs (faces in ascending order,
+  corners in order) sorted by u, then v. An island whose signature equals an earlier island's
+  (that isn't itself an instance) is an **instance** of it: it is placed exactly where its
+  original is, sharing the same texels. This keeps mirrored or copied geometry sharing texture
+  space through a repack.
+- **Pixel space.** `(tw, th)` is the declared size of the texture of the first face's material,
+  or (1024, 1024) when unknown. The region is `W = (x1 - x0) * tw` by `H = (y1 - y0) * th`
+  pixels; margin is in pixels.
+- **Turning.** With turn, each island whose UV bounds are taller than wide is turned a quarter
+  (`(u, v) → (-v, u)` for all its corners).
+- **Order.** Non-instance islands sorted by bounds height (hi_v − lo_v) descending, ties keeping
+  island order.
+- **Shelves at scale k** (pixels per UV unit): `x = y = margin`, `rowh = 0`; for each island in
+  order with `w = (hi_u - lo_u) * k`, `h = (hi_v - lo_v) * k`: if `x + w + margin > W` and
+  `x > margin`, start a new row (`y = y + rowh + margin`, `x = margin`, `rowh = 0`); if still
+  `x + w + margin > W` it doesn't fit; place the island at (x, y); `x = x + w + margin`;
+  `rowh = max(rowh, h)`. Everything fits when `y + rowh + margin <= H` at the end.
+- **Scale.** `hi_k = (W - 2·margin) / maxw`, lowered to `(H - 2·margin) / maxh` if smaller (maxw,
+  maxh: the largest island width and height in UV units; a zero extent is skipped);
+  `lo_k = 0`; 64 bisections: `mid = (lo_k + hi_k) / 2`, `lo_k = mid` if everything fits at mid,
+  else `hi_k = mid`. Fails with `topology` if lo_k stays 0 or nothing has extent.
+- **Placement** at `k = lo_k`: every corner of an island at (x, y) (an instance uses its
+  original's x, y and its own bounds) becomes
+  `u = x0 + (x + (u - lo_u) * k) / tw`, `v = y0 + (y + (v - lo_v) * k) / th`.
+
+### uv.mirror
+
+`uv.mirror axis, at:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| axis | axis | `'x'` | pos |
+| at | number | 0 | |
+
+Each face of L takes the UVs of its **mirror image**, so both halves of a symmetric model use
+the same region of the texture (and a bake only needs to render one half).
+
+1. Each vertex's mirror is `p` with the axis coordinate replaced by `at + (at - p[axis])`. Its
+   twin is the vertex within 1e-6 of that point in every coordinate, the lowest index if
+   several.
+2. For each face f of L in order: if some corner's vertex has no twin, f is *missing*. If every
+   corner's twin is the vertex itself, f is its own mirror image and keeps its UVs. Otherwise
+   its mirror image is the first face (ascending) of the faces using the twin of f's first
+   corner that has the same corner count and uses every twin; if there is none or it is f, f
+   is missing. The mirror image must have UVs (`uv-missing`, naming that face). Each corner of
+   f gets the UV of the mirror image's corner at its twin, and f gets *has-UV*.
+3. If any face is missing, the step fails with `topology`, listing them.
+
+## 11. Baking
+
+### bake
+
+`bake texture, from:, map:, sun:, sunColor:, sky:, ground:, sunAngle:, aoDistance:, samples:, supersample:, cage:, reach:, padding:, seed:, floor:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| texture | string | | pos, req |
+| from | string (object name) | | req |
+| map | one of `'lit' \| 'albedo' \| 'ao' \| 'normal'` | `'lit'` | |
+| sun | direction toward the sun | (−0.4, −0.5, 0.77) normalized | |
+| sunColor | [r, g, b] | (1, 0.96, 0.9) | |
+| sky | [r, g, b] | (0.55, 0.62, 0.72) | |
+| ground | [r, g, b] | (0.35, 0.33, 0.3) | |
+| sunAngle | number (degrees) | 2 | |
+| aoDistance | number (m) | 0.5 | |
+| samples | whole number 1..4096 | 64 | |
+| supersample | whole number 1..8 | 2 | |
+| cage | number (m) | 0.1 | |
+| reach | number (m) | 0.1 | |
+| padding | whole number 0..64 | 4 | |
+| seed | whole number | 0 | |
+| floor | boolean | true | |
+
+Records a **bake**: the object `from` (the source, e.g. a high-poly detail model) is rendered
+onto the UV layout of the selected faces of the current object (the **owners**) into the
+texture. The pixels are computed separately (spec/bake.md; plob_bake in the library). The step
+itself:
+
+1. L = need faces, all with UVs (`uv-missing` otherwise).
+2. The texture must be declared (`unknown-texture`), without `file` (`arguments`: a bake writes a
+   texture, it doesn't overwrite an image file), with a size (`arguments`), and not baked by an
+   earlier step (`redefined`).
+3. `from` must name an existing object (`unknown-object`) that has faces (`topology`); it may be
+   the current object itself.
+4. The bake keeps copies of the current object's mesh and of the source's mesh as they are at
+   this step, the owner list L, and the parameters. `sun` is normalized (`arguments` if zero). The
+   bake's seed is the operation's seed XOR the file's seed (`seed` step). `cage`, `reach` and
+   `sunAngle` can't be negative, `sunAngle` must be below 180 and `aoDistance` must be positive
+   (`arguments`).
+5. The texture is marked *baked*.
+6. With map `'lit'` or `'albedo'`: if faces of the source are in a material that has a texture
+   (as defined at this step) the bake won't apply, because the face has no UVs or the texture
+   has no `file` (bakes read only file textures, spec/bake.md), the step reports the warning
+   `bake-untextured` with their count, at the center of the first of them (ascending). Such faces
+   bake in their material's plain color.
+
+Faces outside L that map onto the same texels (a mirrored half, repeated tiles) show the baked
+pixels too; only the owners decide what the texels show.

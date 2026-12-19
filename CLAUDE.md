@@ -49,8 +49,12 @@ library:
   parameters). The operations are in ops_basic.c, ops_prim.c, ops_select.c, ops_xform.c,
   topo.c, ops_cut.c, ops_mod.c and ops_bevel.c. mesh.c is storage and adjacency, validate.c the
   checks, tri.c the triangulation and normals, engine.c the runner and API, dmath.c the numerics.
-- `tools/`: the `plob` CLI (plob.c, view.c, export.c), the software renderer (render.c, png.c,
-  render_font.c), and `tools/studio/`, the raylib desktop viewer.
+- `tools/`: the `plob` CLI (plob.c, view.c, export.c, uvsheet.c for `plob uv`, bakecmd.c for
+  `plob bake`, textures.c to load texture files, paths.c for where they are), the software
+  renderer (render.c, png.c, png_read.c, render_font.c), and `tools/studio/`, the raylib desktop
+  viewer.
+- `models/`: example models, sources only. Everything the tools make (renders, UV sheets, baked
+  textures in `out/bake/`) goes to `out/`, which isn't in git.
 - `tests/unit/`: test_lang (language and diagnostics), test_conformance, test_dmath, test_render.
 - `docs/agent-guide.md`: how to write models (give it to agents doing modeling work).
 

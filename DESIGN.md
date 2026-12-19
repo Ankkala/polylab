@@ -105,3 +105,37 @@ dist/       generated single-header library (scripts/amalgamate.py)
 - Errors in operations stop the run at that step. The CLI shows the state before the failing
   step, which it gets by re-running to step N-1. The engine is deterministic and fast, so it
   doesn't need to keep per-step snapshots.
+
+## Texturing and baking
+
+Scope: the library turns a file into geometry, UVs, material and texture references, and baked
+images. It reads no files. Consumers (an offline asset script, an engine importer) load
+textures and write images. The tools do this for our own workflow.
+
+- **Objects.** A file can build several named meshes (`object 'high'`). A high-poly detail
+  model and its low-poly game model live in one file. Helper objects are marked
+  `export: false`.
+- **Textures** are declared with a path and a pixel size. A texture without a path is produced
+  by a bake. UVs are normalized, glTF style (v down), because that is what consumers want.
+  World-space projections divide by the texture's real-world tile size, so tiling textures
+  repeat at scale.
+- **Atlases** (remaking a model that uses an existing texture page): `uv.fit pixels: [...]`
+  places faces on a pixel rectangle.
+- **Unique layouts for baking**: `uv.unwrap` (angle-based charts, packed at one texel
+  density) and `uv.pack`.
+- **Shared texture space.** Mirror, array and duplicate keep UVs, so model-half-then-mirror
+  shares texels naturally. `uv.mirror` copies UVs from mirror-image faces after the fact.
+  `uv.pack` treats islands with identical UVs as instances of one placement, so repacking
+  keeps the sharing.
+- **Tiling** works through UVs outside 0..1. A wall that is 2 m long maps onto two repeats
+  (`uv.fit rect: [0, 0, 2, 1]`).
+- **Bakes** render a source object onto the selected (*owner*) faces of the current object.
+  Ownership is first-owner-face, first-tile-repeat. That one rule covers unique atlases,
+  mirrored halves (only the owning half is baked) and tiles (one module is baked, every wall
+  repeats it).
+- **The baker** is in the library, so every consumer gets the same pixels from the same file,
+  and it is deterministic: per-texel seeded sampling, so threads don't affect the result.
+  `plob_run` only records bakes, because they are slow. `plob_bake` computes them, row ranges
+  can run in parallel. The tools write baked textures to `out/bake/`, never next to the model:
+  they are build outputs of the `.plob`, like a compiled binary of its source, so they stay out of
+  version control and can't go stale there.

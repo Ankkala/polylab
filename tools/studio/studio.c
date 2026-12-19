@@ -5,8 +5,8 @@
  *
  * Hidden options for testing: --screenshot OUT.png [--step N] [--size WxH] [--keys KEYS]
  * [--wait SECONDS] render one state, write it as a PNG and exit. KEYS are applied as if typed
- * (h help, x x-ray, w wireframe, e edges, f frame, 1/3/7 views, !/#/& their opposites, 5 ortho,
- * j/k next/previous step, < > ^ v orbit, + - zoom). */
+ * (h help, x x-ray, w wireframe, e edges, t textures, o other objects, f frame, 1/3/7 views,
+ * !/#/& their opposites, 5 ortho, j/k next/previous step, < > ^ v orbit, + - zoom). */
 #include "studio.h"
 
 #include "raymath.h"
@@ -86,6 +86,8 @@ static void frame(app *a, int selection) {
         cam_frame(&a->cam, lo, hi, aspect, sqrtf(model_r) * 0.08f);
     } else if (s->has_bounds) {
         cam_frame(&a->cam, s->bmin, s->bmax, aspect, 0);
+    } else if (s->has_ghost_bounds) { /* the current object is empty: the others */
+        cam_frame(&a->cam, s->gmin, s->gmax, aspect, 0);
     }
 }
 
@@ -117,7 +119,7 @@ static void update_shown(app *a) {
     snapshot_release(a->shown);
     a->shown = s;
     gpu_scene_upload(&a->gpu, s);
-    if (!a->framed && (s->has_bounds)) {
+    if (!a->framed && (s->has_bounds || s->has_ghost_bounds)) {
         frame(a, 0);
         a->framed = 1;
     }
@@ -126,7 +128,7 @@ static void update_shown(app *a) {
 static int is_ready(app *a) {
     const sdoc *d = model_doc(a->m);
     if (!d) return model_load_failed(a->m);
-    return a->shown && a->shown->gen == d->gen && a->shown->step == doc_effective_step(d, a->cur);
+    return a->shown && a->shown->gen == d->gen && a->shown->step == doc_effective_step(d, a->cur) && !tex_busy();
 }
 
 /* ------------------------------------------------------------------ input */
@@ -179,6 +181,8 @@ static void command(app *a, int key, int ctrl, int shift) {
     case KEY_W: a->opt.wire = !a->opt.wire; break;
     case KEY_E: a->opt.edges = !a->opt.edges; break;
     case KEY_X: a->opt.xray = !a->opt.xray; break;
+    case KEY_T: a->opt.textures = !a->opt.textures; break;
+    case KEY_O: a->opt.others = !a->opt.others; break;
     case KEY_H: a->help = !a->help; break;
     case KEY_SLASH:
         if (shift) a->help = !a->help;
@@ -205,7 +209,7 @@ static void command(app *a, int key, int ctrl, int shift) {
 /* Returns 1 to quit (Cmd+Q / Cmd+W). */
 static int keyboard(app *a) {
     static const int keys[] = {KEY_UP, KEY_DOWN, KEY_K, KEY_J, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_HOME, KEY_END, KEY_SPACE,
-                               KEY_W, KEY_E, KEY_X, KEY_H, KEY_SLASH, KEY_ESCAPE, KEY_F, KEY_PERIOD, KEY_KP_DECIMAL, KEY_ONE,
+                               KEY_W, KEY_E, KEY_X, KEY_T, KEY_O, KEY_H, KEY_SLASH, KEY_ESCAPE, KEY_F, KEY_PERIOD, KEY_KP_DECIMAL, KEY_ONE,
                                KEY_KP_1, KEY_THREE, KEY_KP_3, KEY_SEVEN, KEY_KP_7, KEY_FIVE, KEY_KP_5};
     int i, ctrl = ctrl_down(), shift = shift_down();
     if ((IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) && (IsKeyPressed(KEY_Q) || IsKeyPressed(KEY_W))) return 1;
@@ -256,6 +260,8 @@ static void type_keys(app *a, const char *keys) {
         case 'x': command(a, KEY_X, 0, 0); break;
         case 'w': command(a, KEY_W, 0, 0); break;
         case 'e': command(a, KEY_E, 0, 0); break;
+        case 't': command(a, KEY_T, 0, 0); break;
+        case 'o': command(a, KEY_O, 0, 0); break;
         case 'f': command(a, KEY_F, 0, 0); break;
         case '.': command(a, KEY_PERIOD, 0, 0); break;
         case '1': command(a, KEY_ONE, 0, 0); break;
@@ -318,6 +324,8 @@ int main(int argc, char **argv) {
     a.pane_w = 400;
     a.toast_time = -100;
     a.opt.edges = 1;
+    a.opt.textures = 1;
+    a.opt.others = 1;
     cam_reset(&a.cam);
 
     SetTraceLogLevel(LOG_WARNING);
@@ -339,6 +347,7 @@ int main(int argc, char **argv) {
     a.opt.dpi = dpi;
     ui_init(dpi);
     view_init();
+    tex_init();
     a.m = model_open(opt.file);
     t_start = GetTime();
 
@@ -355,6 +364,7 @@ int main(int argc, char **argv) {
         }
 
         ev = model_poll(a.m, a.now);
+        if (tex_poll(a.now)) a.last_input = a.now; /* a texture appeared or changed: draw it promptly */
         if (ev & MODEL_EV_LOADED) {
             on_loaded(&a);
             if (opt.screenshot && phase == 0 && opt.step >= 0) go_to(&a, opt.step);
@@ -423,6 +433,7 @@ int main(int argc, char **argv) {
     snapshot_release(a.shown);
     model_close(a.m);
     view_shutdown();
+    tex_shutdown();
     ui_shutdown();
     CloseWindow();
     return exit_code;

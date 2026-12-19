@@ -1,6 +1,7 @@
 plob3d 0.1
 material.define 'paint', color: [0.8, 0.2, 0.1], roughness: 0.4
-material.define 'glow', color: [0.1, 0.1, 0.1], emit: [1, 0.5, 0], texture: 'lamp.png'
+texture 'lamp', file: 'lamp.png', size: [64, 64]
+material.define 'glow', color: [0.1, 0.1, 0.1], emit: [1, 0.5, 0], texture: 'lamp'
 add.cylinder segments: 16, tag: 'drum'
 material 'paint'
 smooth angle: 40

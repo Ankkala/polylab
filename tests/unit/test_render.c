@@ -1,8 +1,11 @@
 /* test_render: builds scenes in code, renders the standard six-view sheet, writes
  * build/test_render.png and checks that the output is deterministic, that the PNG is structurally
  * valid (signature, IHDR, chunk CRCs, zlib header, Adler-32) and that it decodes (with the small
- * inflate below) back to exactly the rendered pixels. Also checks view orientation and times a
- * 20k-triangle scene. Scene geometry uses only + - * / sqrt so it is identical on every platform. */
+ * inflate below) back to exactly the rendered pixels. Also checks view orientation, textures
+ * (orientation of the image on a face, perspective-correct interpolation, alpha cutout, selection
+ * over textures), the PNG decoder (RGBA round trip, a hand-made palette PNG with the index-0
+ * colour key) and times a 20k-triangle scene. Scene geometry uses only + - * / sqrt so it is
+ * identical on every platform; the CRC printed for the textured sheet must match across CPUs. */
 #define _POSIX_C_SOURCE 200809L
 #pragma STDC FP_CONTRACT OFF
 #if defined(_MSC_VER)
@@ -804,6 +807,288 @@ static void test_edge_cases(void) {
     mesh_free(&m);
 }
 
+
+/* ------------------------------------------------------------------ textures */
+
+/* 64 x 64 RGBA: quadrants red (top-left), green (top-right), blue (bottom-left), yellow
+ * (bottom-right); with `hole`, the left half is transparent. */
+static void quad_texture(rn_rgba *t, int hole) {
+    int x, y;
+    t->w = t->h = 64;
+    t->rgba = (uint8_t *)malloc(64 * 64 * 4);
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 64; x++) {
+            uint8_t *p = t->rgba + 4 * (y * 64 + x);
+            uint32_t c = y < 32 ? (x < 32 ? 0xE01818u : 0x18C018u) : (x < 32 ? 0x1830E0u : 0xE8D018u);
+            p[0] = (uint8_t)(c >> 16);
+            p[1] = (uint8_t)(c >> 8);
+            p[2] = (uint8_t)c;
+            p[3] = (uint8_t)(hole && x < 32 ? 0 : 255);
+        }
+}
+
+enum { T_RED, T_GREEN, T_BLUE, T_YELLOW, T_OTHER };
+
+static int tclass(const uint8_t *p) {
+    int r = p[0], g = p[1], b = p[2];
+    if (r > 100 && g < r / 2 && b < r / 2) return T_RED;
+    if (g > 90 && r < g / 2 && b < g / 2) return T_GREEN;
+    if (b > 100 && r < b / 2 && g < b / 2) return T_BLUE;
+    if (r > 100 && g > 90 && b < g / 3) return T_YELLOW;
+    return T_OTHER;
+}
+
+/* A quad facing -Y at y = y0 (x in [x0, x1], z in [0, 1]), the whole texture on it read upright
+ * from the front: (u, v) = (0, 0) at its top-left corner as seen from -Y. */
+static void add_tex_quad(mesh *m, double x0, double x1, double y0, uint32_t flags, int tex, int face) {
+    double a[3], b[3], c[3], d[3], n[3] = {0, -1, 0};
+    static const double uv[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+    int k;
+    v3(a, x0, y0, 0);
+    v3(b, x1, y0, 0);
+    v3(c, x1, y0, 1);
+    v3(d, x0, y0, 1);
+    add_tri(m, a, b, c, n, n, n, 0x808080u, flags | RN_TEXTURED, face);
+    add_tri(m, a, c, d, n, n, n, 0x808080u, flags | RN_TEXTURED, face);
+    for (k = 0; k < 3; k++) {
+        static const int i0[3] = {0, 1, 2}, i1[3] = {0, 2, 3};
+        m->tris[m->ntris - 2].uv[k][0] = uv[i0[k]][0];
+        m->tris[m->ntris - 2].uv[k][1] = uv[i0[k]][1];
+        m->tris[m->ntris - 1].uv[k][0] = uv[i1[k]][0];
+        m->tris[m->ntris - 1].uv[k][1] = uv[i1[k]][1];
+    }
+    m->tris[m->ntris - 2].tex = m->tris[m->ntris - 1].tex = tex;
+}
+
+static void test_textures(void) {
+    mesh m;
+    rn_scene sc;
+    rn_view views[6];
+    rn_sheet_opts o;
+    rn_image a, b;
+    rn_rgba tex[2];
+    int x, y, cnt[5], i;
+    memset(&m, 0, sizeof m);
+    quad_texture(&tex[0], 0);
+    quad_texture(&tex[1], 1);
+    memset(&o, 0, sizeof o);
+    o.cell_w = 320;
+    o.cell_h = 280;
+    o.cols = 2;
+    rn_standard_views(views);
+    views[1] = views[0];
+    views[1].proj = RN_PERSPECTIVE;
+    v3(views[1].dir, 1.6, 1.0, -0.15); /* from the front-left: the right end is farther away */
+    views[1].grid = 0;
+
+    /* 1. orientation in the front view: top-left of the face red, top-right green... */
+    add_tex_quad(&m, -0.5, 0.5, 0, 0, 0, 0);
+    memset(&sc, 0, sizeof sc);
+    sc.tris = m.tris;
+    sc.ntris = m.ntris;
+    sc.textures = tex;
+    sc.ntextures = 2;
+    sc.draw_wire = 1;
+    CHECK(rn_render_sheet(&sc, views, 1, &o, &a) == 0);
+    {
+        centroid q[4];
+        for (i = 0; i < 4; i++) {
+            q[i].x = q[i].y = 0;
+            q[i].n = 0;
+        }
+        for (y = 0; y < a.h; y++)
+            for (x = 0; x < 320; x++) {
+                int c = tclass(a.rgb + ((size_t)y * a.w + x) * 3);
+                if (c == T_OTHER) continue;
+                q[c].x += x;
+                q[c].y += y;
+                q[c].n++;
+            }
+        for (i = 0; i < 4; i++) {
+            CHECK(q[i].n > 1000);
+            if (q[i].n) {
+                q[i].x /= q[i].n;
+                q[i].y /= q[i].n;
+            }
+        }
+        CHECK(q[T_RED].x < q[T_GREEN].x - 40 && q[T_RED].y < q[T_BLUE].y - 40); /* not mirrored, not upside down */
+        CHECK(q[T_BLUE].x < q[T_YELLOW].x - 40 && q[T_GREEN].y < q[T_YELLOW].y - 40);
+    }
+    rn_free(&a);
+
+    /* 2. perspective: a long quad seen from the front-left; the red/green boundary (u = 0.5,
+     * the 3D middle) is past the middle of the quad's screen extent, where affine interpolation
+     * would put it */
+    m.ntris = 0;
+    add_tex_quad(&m, 0, 4, 0, 0, 0, 0);
+    sc.tris = m.tris;
+    sc.ntris = m.ntris;
+    CHECK(rn_render_sheet(&sc, views + 1, 1, &o, &a) == 0);
+    {
+        int best_row = -1, best = 0, left = -1, right = -1, bound = -1;
+        for (y = 0; y < a.h; y++) {
+            int n = 0;
+            for (x = 0; x < 320; x++) {
+                int c = tclass(a.rgb + ((size_t)y * a.w + x) * 3);
+                n += c == T_RED || c == T_GREEN;
+            }
+            if (n > best) {
+                best = n;
+                best_row = y;
+            }
+        }
+        { /* the middle row of the red quarter: inside the top half along the whole quad */
+            double sy = 0;
+            int nr = 0;
+            for (y = 0; y < a.h; y++)
+                for (x = 0; x < 320; x++)
+                    if (tclass(a.rgb + ((size_t)y * a.w + x) * 3) == T_RED) {
+                        sy += y;
+                        nr++;
+                    }
+            best_row = nr ? (int)(sy / nr) : -1;
+        }
+        for (x = 0; x < 320 && best_row >= 0; x++) {
+            int c = tclass(a.rgb + ((size_t)best_row * a.w + x) * 3);
+            if (c == T_RED || c == T_GREEN) {
+                if (left < 0) left = x;
+                right = x;
+            }
+            if (c == T_GREEN && bound < 0) bound = x;
+        }
+        if (!(left >= 0 && bound > left && right > bound && bound - left > (right - bound) + 10))
+            fprintf(stderr, "perspective texture: row %d, quad %d..%d, red/green boundary %d\n", best_row, left, right, bound);
+        CHECK(left >= 0 && bound > left && right > bound);
+        CHECK(bound - left > (right - bound) + 10);
+    }
+    CHECK(rn_png_write("build/test_render_tex_persp.png", &a) == 0);
+    rn_free(&a);
+
+    /* 3. cutout: the left half of a quad is a hole and shows the gray quad behind it; selected
+     * textured faces read in the selection colour (red-orange) */
+    m.ntris = 0;
+    add_tex_quad(&m, -0.5, 0.5, 0, RN_CUTOUT, 1, 0);
+    {
+        double p0[3], p1[3], p2[3], p3[3], n[3] = {0, -1, 0};
+        v3(p0, -0.6, 0.3, -0.1);
+        v3(p1, 0.6, 0.3, -0.1);
+        v3(p2, 0.6, 0.3, 1.1);
+        v3(p3, -0.6, 0.3, 1.1);
+        add_tri(&m, p0, p1, p2, n, n, n, 0x707070u, 0, 1);
+        add_tri(&m, p0, p2, p3, n, n, n, 0x707070u, 0, 1);
+    }
+    add_tex_quad(&m, 0.7, 1.2, 0, RN_SELECTED, 0, 2);
+    sc.tris = m.tris;
+    sc.ntris = m.ntris;
+    CHECK(rn_render_sheet(&sc, views, 2, &o, &a) == 0);
+    CHECK(rn_render_sheet(&sc, views, 2, &o, &b) == 0);
+    CHECK(a.w == b.w && a.h == b.h && memcmp(a.rgb, b.rgb, (size_t)a.w * a.h * 3) == 0);
+    for (i = 0; i < 5; i++) cnt[i] = 0;
+    {
+        int gray = 0, sel = 0;
+        for (y = 0; y < a.h; y++)
+            for (x = 0; x < 320; x++) {
+                const uint8_t *p = a.rgb + ((size_t)y * a.w + x) * 3;
+                if (p[0] > 120 && p[1] * 4 > p[0] && p[1] * 2 < p[0] + 20 && p[2] * 3 < p[0]) sel++; /* selection orange */
+                else cnt[tclass(p)]++;
+                if (p[0] == p[1] && p[1] == p[2] && p[0] > 60 && p[0] < 140) gray++;
+            }
+        if (!(cnt[T_RED] < 200 && cnt[T_BLUE] < 200)) fprintf(stderr, "cutout: %d red, %d blue pixels\n", cnt[T_RED], cnt[T_BLUE]);
+        CHECK(cnt[T_RED] < 200 && cnt[T_BLUE] < 200); /* the transparent half: no red, no blue */
+        CHECK(cnt[T_GREEN] > 1000 && cnt[T_YELLOW] > 1000);
+        CHECK(gray > 1000);  /* the quad behind shows through the hole */
+        CHECK(sel > 1000);   /* the selected textured quad */
+    }
+    {
+        uint32_t h = crc32_ref(a.rgb, (size_t)a.w * a.h * 3);
+        printf("textured sheet crc32 %08x (must be the same on every CPU)\n", (unsigned)h);
+    }
+    CHECK(rn_png_write("build/test_render_tex.png", &a) == 0);
+    rn_free(&a);
+    rn_free(&b);
+
+    /* 4. PNG decoder: RGBA round trip through the encoder */
+    {
+        uint8_t *png = NULL;
+        size_t n = 0;
+        rn_rgba d;
+        char err[128];
+        CHECK(rn_png_encode_rgba(&tex[1], &png, &n) == 0);
+        CHECK(rn_png_decode(png, n, &d, err, sizeof err) == 0);
+        CHECK(d.w == 64 && d.h == 64 && d.rgba && memcmp(d.rgba, tex[1].rgba, 64 * 64 * 4) == 0);
+        rn_rgba_free(&d);
+        png[20] ^= 1; /* corrupt IHDR: CRC error, reported, no crash */
+        CHECK(rn_png_decode(png, n, &d, err, sizeof err) != 0 && d.rgba == NULL && strstr(err, "CRC") != NULL);
+        free(png);
+    }
+    /* 5. a hand-made 3 x 2 palette PNG (stored deflate block), palette index 0 yellow, no tRNS */
+    {
+        static const uint8_t raw[] = {0, 0, 1, 2, 0, 2, 1, 0}; /* two rows: filter byte + 3 indices */
+        static const uint8_t plte[9] = {255, 255, 0, 200, 0, 0, 0, 200, 0};
+        uint8_t png[256], ihdr[13] = {0, 0, 0, 3, 0, 0, 0, 2, 8, 3, 0, 0, 0}, z[64];
+        size_t n = 0, zn = 0, k;
+        uint32_t s1 = 1, s2 = 0, c;
+        rn_rgba d;
+        char err[128];
+        static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+#define PUT32(buf, off, v)                                                                                             \
+    do {                                                                                                               \
+        (buf)[(off)] = (uint8_t)((v) >> 24);                                                                           \
+        (buf)[(off) + 1] = (uint8_t)((v) >> 16);                                                                       \
+        (buf)[(off) + 2] = (uint8_t)((v) >> 8);                                                                        \
+        (buf)[(off) + 3] = (uint8_t)(v);                                                                               \
+    } while (0)
+#define CHUNK(type, data, len)                                                                                         \
+    do {                                                                                                               \
+        PUT32(png, n, (uint32_t)(len));                                                                                \
+        memcpy(png + n + 4, type, 4);                                                                                  \
+        memcpy(png + n + 8, data, len);                                                                                \
+        c = crc32_ref(png + n + 4, (len) + 4);                                                                         \
+        PUT32(png, n + 8 + (len), c);                                                                                  \
+        n += 12 + (len);                                                                                               \
+    } while (0)
+        z[zn++] = 0x78;
+        z[zn++] = 0x01;
+        z[zn++] = 1; /* last stored block */
+        z[zn++] = sizeof raw;
+        z[zn++] = 0;
+        z[zn++] = (uint8_t)~sizeof raw;
+        z[zn++] = 0xFF;
+        for (k = 0; k < sizeof raw; k++) {
+            z[zn++] = raw[k];
+            s1 = (s1 + raw[k]) % 65521u;
+            s2 = (s2 + s1) % 65521u;
+        }
+        PUT32(z, zn, (s2 << 16) | s1);
+        zn += 4;
+        memcpy(png, sig, 8);
+        n = 8;
+        CHUNK("IHDR", ihdr, 13);
+        CHUNK("PLTE", plte, 9);
+        CHUNK("IDAT", z, zn);
+        CHUNK("IEND", "", 0);
+        CHECK(rn_png_decode(png, n, &d, err, sizeof err) == 0 && d.w == 3 && d.h == 2);
+        if (d.rgba) {
+            CHECK(d.rgba[0] == 255 && d.rgba[1] == 255 && d.rgba[2] == 0 && d.rgba[3] == 255); /* (0,0): index 0, opaque */
+            CHECK(d.rgba[4] == 200 && d.rgba[5] == 0 && d.rgba[7] == 255);                     /* (1,0): index 1 */
+            CHECK(d.rgba[4 * 3 + 1] == 200 && d.rgba[4 * 5 + 2] == 0);                         /* (0,1): 2, (2,1): 0 */
+        }
+        rn_rgba_free(&d);
+        CHECK(rn_png_decode_ex(png, n, RN_PNG_KEY_INDEX0, &d, err, sizeof err) == 0);
+        if (d.rgba) CHECK(d.rgba[3] == 0 && d.rgba[7] == 255 && d.rgba[4 * 5 + 3] == 0); /* index 0 keyed out */
+        rn_rgba_free(&d);
+        ihdr[12] = 1; /* interlaced: rejected with a reason */
+        n = 8;
+        CHUNK("IHDR", ihdr, 13);
+        CHECK(rn_png_decode(png, n, &d, err, sizeof err) != 0 && strstr(err, "interlaced") != NULL);
+#undef CHUNK
+#undef PUT32
+    }
+    rn_rgba_free(&tex[0]);
+    rn_rgba_free(&tex[1]);
+    mesh_free(&m);
+}
+
 /* ------------------------------------------------------------------ main */
 
 static double now_ms(void) { return (double)clock() * 1000.0 / CLOCKS_PER_SEC; }
@@ -883,6 +1168,7 @@ int main(void) {
 
     test_orientation();
     test_edge_cases();
+    test_textures();
 
     /* performance: ~20k triangles, every quad its own face (dense wire) */
     build_sphere(&m, &sc, 41);

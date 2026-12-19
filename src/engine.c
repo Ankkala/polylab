@@ -15,12 +15,15 @@ struct plob_result {
     const program *prog;
     int steps_run;
     int complete;
-    /* output caches */
-    int tris_built;
+    /* objects in the result: indices into c.objs of the non-empty ones */
+    int nvis;
+    int *vis;
+    /* output caches, per object (c.objs index) */
     pl_arena out;
-    plob_tris tris;
+    uint8_t *tris_built;
+    plob_tris *tris;
+    double **cnormals;
     char hash[17];
-    double *cnormals;
 };
 
 /* ------------------------------------------------------------------ diagnostics */
@@ -111,6 +114,7 @@ int pl_material(pl_ctx *c, const char *name) {
     PL_RESERVE(matdef, c->matdefs, c->capmatdefs, c->nmats + 1);
     c->mats[c->nmats] = pl_strndup(&c->keep, name, strlen(name));
     memset(&c->matdefs[c->nmats], 0, sizeof(matdef));
+    c->matdefs[c->nmats].texture = -1;
     return c->nmats++;
 }
 
@@ -123,6 +127,99 @@ int pl_tag(pl_ctx *c, const char *name, int create) {
     c->tags[c->ntags] = pl_strndup(&c->keep, name, strlen(name));
     mesh_ensure_tagw(&c->m, c->ntags + 1);
     return c->ntags++;
+}
+
+/* ------------------------------------------------------------------ objects and textures */
+
+const mesh *pl_object_mesh(const pl_ctx *c, int obj) {
+    return obj == c->curobj ? &c->m : &c->objs[obj].m;
+}
+
+/* Make `obj` current: its mesh moves into c->m, the previous current mesh moves out. */
+void pl_switch_object(pl_ctx *c, int obj) {
+    if (obj == c->curobj) return;
+    c->objs[c->curobj].m = c->m;
+    c->m = c->objs[obj].m;
+    memset(&c->objs[obj].m, 0, sizeof(mesh));
+    c->curobj = obj;
+}
+
+static int add_object(pl_ctx *c, const char *name) {
+    pl_object *o;
+    PL_RESERVE(pl_object, c->objs, c->capobjs, c->nobjs + 1);
+    o = &c->objs[c->nobjs];
+    memset(o, 0, sizeof *o);
+    o->name = pl_strndup(&c->keep, name, strlen(name));
+    o->exported = 1;
+    mesh_init(&o->m);
+    return c->nobjs++;
+}
+
+int pl_texture_find(const pl_ctx *c, const char *name) {
+    int i;
+    for (i = 0; i < c->ntextures; i++)
+        if (!strcmp(c->textures[i].name, name)) return i;
+    return -1;
+}
+
+void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv) {
+    int t = c->matdefs[m->fmat[f]].texture;
+    *tu = t >= 0 ? c->textures[t].tile[0] : 1;
+    *tv = t >= 0 ? c->textures[t].tile[1] : 1;
+}
+
+/* object 'name' [from: 'other'] [export: false] */
+void op_object(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *name = opt_str(c, "name", "main"), *from = opt_str(c, "from", NULL);
+    int i, found = -1, src = -1;
+    for (i = 0; i < c->nobjs; i++)
+        if (!strcmp(c->objs[i].name, name)) found = i;
+    if (from) {
+        for (i = 0; i < c->nobjs; i++)
+            if (!strcmp(c->objs[i].name, from)) src = i;
+        if (src < 0) pl_fail(c, "unknown-object", "there is no object '%s' to copy", from);
+        if (found >= 0) pl_fail(c, "redefined", "object '%s' already exists; `from:` creates a new object", name);
+    }
+    if (found < 0) {
+        found = add_object(c, name);
+        if (src >= 0) {
+            mesh_init(&c->objs[found].m);
+            mesh_copy(&c->objs[found].m, pl_object_mesh(c, src));
+        }
+    } else if (opt(c, "export") && c->objs[found].exported != opt_bool(c, "export", 1))
+        pl_fail(c, "redefined", "object '%s' already exists; give `export:` where it is created", name);
+    if (opt(c, "export")) c->objs[found].exported = opt_bool(c, "export", 1);
+    pl_switch_object(c, found);
+}
+
+/* texture 'name', file:, size:, tile: */
+void op_texture(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *name = opt_str(c, "name", ""), *file = opt_str(c, "file", NULL);
+    const value *size = opt(c, "size"), *tile = opt(c, "tile");
+    pl_texture *t;
+    if (pl_texture_find(c, name) >= 0) pl_fail(c, "redefined", "texture '%s' is already declared", name);
+    PL_RESERVE(pl_texture, c->textures, c->captextures, c->ntextures + 1);
+    t = &c->textures[c->ntextures];
+    memset(t, 0, sizeof *t);
+    t->name = pl_strndup(&c->keep, name, strlen(name));
+    t->file = file ? pl_strndup(&c->keep, file, strlen(file)) : NULL;
+    if (size) {
+        double w = size->u.l->items[0].u.n, h = size->u.l->items[1].u.n;
+        if (w < 1 || h < 1 || w > 16384 || h > 16384 || w != dm_floor(w) || h != dm_floor(h))
+            pl_fail(c, "arguments", "texture size is whole pixels, 1..16384");
+        t->w = (int)w;
+        t->h = (int)h;
+    }
+    t->tile[0] = t->tile[1] = 1;
+    if (tile) {
+        if (tile->k == V_NUM) t->tile[0] = t->tile[1] = tile->u.n;
+        else {
+            t->tile[0] = tile->u.l->items[0].u.n;
+            t->tile[1] = tile->u.l->items[1].u.n;
+        }
+        if (!(t->tile[0] > 0 && t->tile[1] > 0)) pl_fail(c, "arguments", "tile sizes must be greater than 0");
+    }
+    c->ntextures++;
 }
 
 void pl_clear_groups(pl_ctx *c) {
@@ -251,20 +348,44 @@ static int run_step(pl_ctx *c, const stmt *s) {
     return c->nerrors == 0;
 }
 
+/* Final checks of every non-empty object, the current one last (so the run ends on it). */
+static int final_object(pl_ctx *c, int obj) {
+    if (setjmp(c->jb) != 0) return 0;
+    pl_switch_object(c, obj);
+    if (c->m.nv) validate_mesh(c, 1);
+    pl_arena_free(&c->scratch);
+    return 1;
+}
+
 static void final_checks(pl_ctx *c) {
+    int cur = c->curobj, i;
     c->cur = NULL;
     c->step = 0;
-    if (setjmp(c->jb) != 0) return;
-    validate_mesh(c, 1);
-    pl_arena_free(&c->scratch);
+    for (i = 0; i < c->nobjs; i++)
+        if (i != cur) final_object(c, i);
+    final_object(c, cur);
 }
 
 static void ctx_init(pl_ctx *c, const program *p) {
     memset(c, 0, sizeof *c);
     c->prog = p;
     mesh_init(&c->m);
+    add_object(c, "main");
+    c->curobj = 0;
     pl_material(c, "default");
     c->max_tris = -1;
+}
+
+/* The result's object list (non-empty objects) and per-object caches. */
+static void finish_result(plob_result *r) {
+    pl_ctx *c = &r->c;
+    int i;
+    r->vis = PL_NEW(&r->out, int, c->nobjs + 1);
+    for (i = 0; i < c->nobjs; i++)
+        if (pl_object_mesh(c, i)->nv > 0) r->vis[r->nvis++] = i;
+    r->tris_built = PL_NEW(&r->out, uint8_t, c->nobjs + 1);
+    r->tris = PL_NEW(&r->out, plob_tris, c->nobjs + 1);
+    r->cnormals = PL_NEW(&r->out, double *, c->nobjs + 1);
 }
 
 plob_result *plob_run(const plob_program *pp, int last) {
@@ -280,7 +401,10 @@ plob_result *plob_run(const plob_program *pp, int last) {
         *d = p->diags[k];
         if (d->severity == PLOB_ERROR) c->nerrors++;
     }
-    if (!p->ok) return r;
+    if (!p->ok) {
+        finish_result(r);
+        return r;
+    }
     env = dm_check_environment();
     if (env) {
         pl_diag(c, PLOB_ERROR, "fp-environment",
@@ -289,6 +413,7 @@ plob_result *plob_run(const plob_program *pp, int last) {
                 env, env & DM_ENV_CONTRACTION ? " fused multiply-add contraction" : "", env & DM_ENV_ROUNDING ? " rounding mode" : "",
                 env & DM_ENV_FLUSH_TO_ZERO ? " flush-to-zero" : "", env & DM_ENV_EXCESS_PRECISION ? " excess precision" : "",
                 env & DM_ENV_UNSAFE_MATH ? " unsafe math optimizations" : "");
+        finish_result(r);
         return r;
     }
     if (last < 0 || last > p->nsteps) last = p->nsteps;
@@ -300,6 +425,7 @@ plob_result *plob_run(const plob_program *pp, int last) {
         r->complete = 1;
         final_checks(c);
     }
+    finish_result(r);
     return r;
 }
 
@@ -346,6 +472,18 @@ void plob_result_free(plob_result *r) {
     if (!r) return;
     c = &r->c;
     mesh_free(&c->m);
+    {
+        int i;
+        for (i = 0; i < c->nobjs; i++)
+            if (i != c->curobj) mesh_free(&c->objs[i].m);
+        for (i = 0; i < c->nbakes; i++) {
+            mesh_free(&c->bakes[i].low);
+            mesh_free(&c->bakes[i].high);
+        }
+    }
+    pl_free(c->objs);
+    pl_free(c->textures);
+    pl_free(c->bakes);
     pl_free(c->mats);
     pl_free(c->matdefs);
     pl_free(c->tags);
@@ -375,8 +513,7 @@ void plob_result_cursor(const plob_result *r, double out[3]) {
     out[2] = r->c.cursor.z;
 }
 
-void plob_result_mesh(const plob_result *r, plob_mesh *o) {
-    const mesh *m = &r->c.m;
+static void fill_mesh(const plob_result *r, const mesh *m, plob_mesh *o) {
     memset(o, 0, sizeof *o);
     o->nverts = m->nv;
     o->positions = (const double *)m->co; /* v3 is three packed doubles */
@@ -395,6 +532,81 @@ void plob_result_mesh(const plob_result *r, plob_mesh *o) {
     o->face_selected = m->fsel;
     o->nselected_edges = m->nes;
     o->selected_edges = m->esel;
+    o->corner_uvs = m->cuv;
+}
+
+/* result object index -> c.objs index (-1: out of range) */
+static int obj_index(const plob_result *r, int i) {
+    return i >= 0 && i < r->nvis ? r->vis[i] : -1;
+}
+
+void plob_result_mesh(const plob_result *r, plob_mesh *o) { fill_mesh(r, &r->c.m, o); }
+
+void plob_result_object_mesh(const plob_result *r, int i, plob_mesh *o) {
+    int k = obj_index(r, i);
+    if (k < 0) {
+        memset(o, 0, sizeof *o);
+        return;
+    }
+    fill_mesh(r, pl_object_mesh(&r->c, k), o);
+}
+
+int plob_result_object_count(const plob_result *r) { return r->nvis; }
+
+plob_object plob_result_object(const plob_result *r, int i) {
+    plob_object o;
+    int k = obj_index(r, i);
+    memset(&o, 0, sizeof o);
+    if (k >= 0) {
+        o.name = r->c.objs[k].name;
+        o.exported = r->c.objs[k].exported;
+    }
+    return o;
+}
+
+const char *plob_result_current_object_name(const plob_result *r) { return r->c.objs[r->c.curobj].name; }
+
+int plob_result_material_count(const plob_result *r) { return r->c.nmats; }
+
+int plob_result_current_object(const plob_result *r) {
+    int i;
+    for (i = 0; i < r->nvis; i++)
+        if (r->vis[i] == r->c.curobj) return i;
+    return -1;
+}
+
+int plob_result_texture_count(const plob_result *r) { return r->c.ntextures; }
+
+pl_ctx *pl_result_ctx(plob_result *r) { return &r->c; }
+
+int plob_result_bake_count(const plob_result *r) { return r->c.nbakes; }
+
+plob_bake_info plob_result_bake(const plob_result *r, int i) {
+    plob_bake_info b;
+    const pl_bake *s = &r->c.bakes[i];
+    memset(&b, 0, sizeof b);
+    b.texture = s->texture;
+    b.width = r->c.textures[s->texture].w;
+    b.height = r->c.textures[s->texture].h;
+    b.map = s->map;
+    b.source = r->c.objs[s->source_obj].name;
+    b.target = r->c.objs[s->target_obj].name;
+    b.step = s->step;
+    return b;
+}
+
+plob_texture plob_result_texture(const plob_result *r, int i) {
+    plob_texture t;
+    const pl_texture *s = &r->c.textures[i];
+    memset(&t, 0, sizeof t);
+    t.name = s->name;
+    t.file = s->file;
+    t.width = s->w;
+    t.height = s->h;
+    t.tile[0] = s->tile[0];
+    t.tile[1] = s->tile[1];
+    t.baked = s->baked;
+    return t;
 }
 
 plob_material plob_result_material(const plob_result *r, int i) {
@@ -411,7 +623,9 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.emit[0] = md->emit.x;
     mt.emit[1] = md->emit.y;
     mt.emit[2] = md->emit.z;
-    mt.texture = md->texture;
+    mt.texture_index = md->texture;
+    mt.alpha = md->defined && md->alpha ? md->alpha : "opaque";
+    mt.texture = md->texture >= 0 ? r->c.textures[md->texture].name : NULL;
     return mt;
 }
 
@@ -419,6 +633,16 @@ int plob_result_tag_count(const plob_result *r) { return r->c.ntags; }
 const char *plob_result_tag_name(const plob_result *r, int tag) { return r->c.tags[tag]; }
 int plob_result_face_has_tag(const plob_result *r, int face, int tag) { return mesh_face_has_tag(&r->c.m, face, tag); }
 uint32_t plob_result_edge_flags(const plob_result *r, int a, int b) { return mesh_edge_flags(&r->c.m, a, b); }
+
+int plob_result_object_face_has_tag(const plob_result *r, int i, int face, int tag) {
+    int k = obj_index(r, i);
+    return k < 0 ? 0 : mesh_face_has_tag(pl_object_mesh(&r->c, k), face, tag);
+}
+
+uint32_t plob_result_object_edge_flags(const plob_result *r, int i, int a, int b) {
+    int k = obj_index(r, i);
+    return k < 0 ? 0 : mesh_edge_flags(pl_object_mesh(&r->c, k), a, b);
+}
 int plob_result_marker_count(const plob_result *r) { return r->c.nmarkers; }
 
 plob_marker plob_result_marker(const plob_result *r, int i) {
@@ -434,61 +658,117 @@ plob_marker plob_result_marker(const plob_result *r, int i) {
     return mk;
 }
 
-const double *plob_result_corner_normals(plob_result *r) {
-    if (!r->cnormals) {
-        mesh *m = &r->c.m;
+static const double *object_corner_normals(plob_result *r, int k) {
+    if (!r->cnormals[k]) {
+        mesh *m = (mesh *)pl_object_mesh(&r->c, k);
         v3 *cn = PL_NEW(&r->out, v3, m->nc + 1);
+        double *out = PL_NEW(&r->out, double, 3 * m->nc + 3);
         int i;
         corner_normals(m, &r->out, cn);
-        r->cnormals = PL_NEW(&r->out, double, 3 * m->nc + 3);
         for (i = 0; i < m->nc; i++) {
-            r->cnormals[3 * i] = cn[i].x;
-            r->cnormals[3 * i + 1] = cn[i].y;
-            r->cnormals[3 * i + 2] = cn[i].z;
+            out[3 * i] = cn[i].x;
+            out[3 * i + 1] = cn[i].y;
+            out[3 * i + 2] = cn[i].z;
         }
+        r->cnormals[k] = out;
     }
-    return r->cnormals;
+    return r->cnormals[k];
+}
+
+const double *plob_result_corner_normals(plob_result *r) { return object_corner_normals(r, r->c.curobj); }
+
+const double *plob_result_object_corner_normals(plob_result *r, int i) {
+    int k = obj_index(r, i);
+    return k < 0 ? NULL : object_corner_normals(r, k);
 }
 
 /* ------------------------------------------------------------------ canonical hash */
 
+static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
+    int i;
+    ph_str(h, c->textures[b->texture].name);
+    ph_str(h, b->map);
+    ph_str(h, c->objs[b->source_obj].name);
+    ph_str(h, c->objs[b->target_obj].name);
+    ph_u32(h, (uint32_t)b->nowners);
+    for (i = 0; i < b->nowners; i++) ph_u32(h, (uint32_t)b->owners[i]);
+    ph_f64(h, b->sun.x);
+    ph_f64(h, b->sun.y);
+    ph_f64(h, b->sun.z);
+    ph_f64(h, b->sun_color.x);
+    ph_f64(h, b->sun_color.y);
+    ph_f64(h, b->sun_color.z);
+    ph_f64(h, b->sky_color.x);
+    ph_f64(h, b->sky_color.y);
+    ph_f64(h, b->sky_color.z);
+    ph_f64(h, b->ground_color.x);
+    ph_f64(h, b->ground_color.y);
+    ph_f64(h, b->ground_color.z);
+    ph_f64(h, b->sun_angle);
+    ph_f64(h, b->ao_distance);
+    ph_u32(h, (uint32_t)b->samples);
+    ph_u32(h, (uint32_t)b->supersample);
+    ph_f64(h, b->cage);
+    ph_f64(h, b->reach);
+    ph_u32(h, (uint32_t)b->padding);
+    ph_u32(h, (uint32_t)(b->seed & 0xffffffffu));
+    ph_u32(h, (uint32_t)(b->seed >> 32));
+    ph_u32(h, (uint32_t)b->floor);
+}
+
 const char *plob_result_hash(plob_result *r) {
     pl_hash h;
-    const mesh *m = &r->c.m;
     const pl_ctx *c = &r->c;
-    int i, k, t;
+    int i, k, t, o;
     static const char hexd[] = "0123456789abcdef";
     ph_init(&h);
     ph_str(&h, "plob3d-result");
     ph_str(&h, r->prog->version);
-    ph_u32(&h, (uint32_t)m->nv);
-    for (i = 0; i < m->nv; i++) {
-        ph_f64(&h, m->co[i].x);
-        ph_f64(&h, m->co[i].y);
-        ph_f64(&h, m->co[i].z);
+    ph_u32(&h, (uint32_t)r->nvis);
+    for (o = 0; o < r->nvis; o++) {
+        const mesh *m = pl_object_mesh(c, r->vis[o]);
+        ph_str(&h, c->objs[r->vis[o]].name);
+        ph_u32(&h, (uint32_t)c->objs[r->vis[o]].exported);
+        ph_u32(&h, (uint32_t)m->nv);
+        for (i = 0; i < m->nv; i++) {
+            ph_f64(&h, m->co[i].x);
+            ph_f64(&h, m->co[i].y);
+            ph_f64(&h, m->co[i].z);
+        }
+        ph_u32(&h, (uint32_t)m->nf);
+        for (i = 0; i < m->nf; i++) {
+            ph_u32(&h, (uint32_t)m->fn[i]);
+            for (k = 0; k < m->fn[i]; k++) ph_u32(&h, (uint32_t)mesh_fv(m, i, k));
+            ph_str(&h, c->mats[m->fmat[i]]);
+            ph_u32(&h, m->fflags[i]);
+            for (t = 0; t < c->ntags; t++)
+                if (mesh_face_has_tag(m, i, t)) ph_str(&h, c->tags[t]);
+            ph_u32(&h, 0xffffffffu);
+            if (m->fflags[i] & FF_HAS_UV)
+                for (k = 0; k < m->fn[i]; k++) {
+                    ph_f64(&h, m->cuv[2 * (m->fc[i] + k)]);
+                    ph_f64(&h, m->cuv[2 * (m->fc[i] + k) + 1]);
+                }
+        }
+        ph_u32(&h, (uint32_t)m->nw);
+        for (i = 0; i < 2 * m->nw; i++) ph_u32(&h, (uint32_t)m->wire[i]);
+        ph_u32(&h, (uint32_t)m->nea);
+        for (i = 0; i < m->nea; i++) {
+            ph_u32(&h, (uint32_t)m->ea[i].a);
+            ph_u32(&h, (uint32_t)m->ea[i].b);
+            ph_u32(&h, m->ea[i].flags);
+        }
     }
-    ph_u32(&h, (uint32_t)m->nf);
-    for (i = 0; i < m->nf; i++) {
-        ph_u32(&h, (uint32_t)m->fn[i]);
-        for (k = 0; k < m->fn[i]; k++) ph_u32(&h, (uint32_t)mesh_fv(m, i, k));
-        ph_str(&h, c->mats[m->fmat[i]]);
-        ph_u32(&h, m->fflags[i]);
-        for (t = 0; t < c->ntags; t++)
-            if (mesh_face_has_tag(m, i, t)) ph_str(&h, c->tags[t]);
-        ph_u32(&h, 0xffffffffu);
-        if (m->fflags[i] & FF_HAS_UV)
-            for (k = 0; k < m->fn[i]; k++) {
-                ph_f64(&h, m->cuv[2 * (m->fc[i] + k)]);
-                ph_f64(&h, m->cuv[2 * (m->fc[i] + k) + 1]);
-            }
-    }
-    ph_u32(&h, (uint32_t)m->nw);
-    for (i = 0; i < 2 * m->nw; i++) ph_u32(&h, (uint32_t)m->wire[i]);
-    ph_u32(&h, (uint32_t)m->nea);
-    for (i = 0; i < m->nea; i++) {
-        ph_u32(&h, (uint32_t)m->ea[i].a);
-        ph_u32(&h, (uint32_t)m->ea[i].b);
-        ph_u32(&h, m->ea[i].flags);
+    ph_u32(&h, (uint32_t)c->ntextures);
+    for (i = 0; i < c->ntextures; i++) {
+        const pl_texture *tx = &c->textures[i];
+        ph_str(&h, tx->name);
+        ph_str(&h, tx->file ? tx->file : "");
+        ph_u32(&h, (uint32_t)tx->w);
+        ph_u32(&h, (uint32_t)tx->h);
+        ph_f64(&h, tx->tile[0]);
+        ph_f64(&h, tx->tile[1]);
+        ph_u32(&h, (uint32_t)tx->baked);
     }
     ph_u32(&h, (uint32_t)c->nmats);
     for (i = 0; i < c->nmats; i++) {
@@ -504,7 +784,8 @@ const char *plob_result_hash(plob_result *r) {
         ph_f64(&h, md->emit.x);
         ph_f64(&h, md->emit.y);
         ph_f64(&h, md->emit.z);
-        ph_str(&h, md->texture ? md->texture : "");
+        ph_str(&h, md->texture >= 0 ? c->textures[md->texture].name : "");
+        ph_str(&h, md->alpha ? md->alpha : "opaque");
     }
     ph_u32(&h, (uint32_t)c->nmarkers);
     for (i = 0; i < c->nmarkers; i++) {
@@ -516,6 +797,8 @@ const char *plob_result_hash(plob_result *r) {
         ph_f64(&h, c->markers[i].dir.y);
         ph_f64(&h, c->markers[i].dir.z);
     }
+    ph_u32(&h, (uint32_t)c->nbakes);
+    for (i = 0; i < c->nbakes; i++) hash_bake(&h, c, &c->bakes[i]);
     for (i = 0; i < 16; i++) r->hash[i] = hexd[(h.h >> (60 - 4 * i)) & 15];
     r->hash[16] = 0;
     return r->hash;
@@ -524,10 +807,10 @@ const char *plob_result_hash(plob_result *r) {
 /* ------------------------------------------------------------------ triangles with split normals */
 
 
-void plob_result_tris(plob_result *r, plob_tris *o) {
-    mesh *m = &r->c.m;
+static void object_tris(plob_result *r, int obj, plob_tris *o) {
+    mesh *m = (mesh *)pl_object_mesh(&r->c, obj);
     pl_arena *A = &r->out;
-    if (!r->tris_built) {
+    if (!r->tris_built[obj]) {
         v3 *cn = PL_NEW(A, v3, m->nc + 1);
         int *cmap = PL_NEW(A, int, m->nc + 1);
         int ntris = 0, f, k, nv = 0;
@@ -588,15 +871,27 @@ void plob_result_tris(plob_result *r, plob_tris *o) {
                 ntris++;
             }
         }
-        r->tris.nverts = nv;
-        r->tris.positions = pos;
-        r->tris.normals = nor;
-        r->tris.uvs = uv;
-        r->tris.source_vert = src;
-        r->tris.ntris = ntris;
-        r->tris.indices = tri;
-        r->tris.tri_face = tface;
-        r->tris_built = 1;
+        r->tris[obj].nverts = nv;
+        r->tris[obj].positions = pos;
+        r->tris[obj].normals = nor;
+        r->tris[obj].uvs = uv;
+        r->tris[obj].source_vert = src;
+        r->tris[obj].ntris = ntris;
+        r->tris[obj].indices = tri;
+        r->tris[obj].tri_face = tface;
+        r->tris_built[obj] = 1;
     }
-    *o = r->tris;
+    *o = r->tris[obj];
 }
+
+void plob_result_tris(plob_result *r, plob_tris *o) { object_tris(r, r->c.curobj, o); }
+
+void plob_result_object_tris(plob_result *r, int i, plob_tris *o) {
+    int k = obj_index(r, i);
+    if (k < 0) {
+        memset(o, 0, sizeof *o);
+        return;
+    }
+    object_tris(r, k, o);
+}
+

@@ -2,8 +2,9 @@
 
 PLOB3D (Polylab object 3D) is a plain-text 3D model format. A file doesn't store geometry. It
 stores the modeling steps that make the geometry: add a cube, select its top face, extrude it,
-bevel the edges. An engine runs the steps from top to bottom. The result is a polygon mesh with
-materials, tags (named parts), edge attributes, UVs and markers.
+bevel the edges. An engine runs the steps from top to bottom. The result is one or more named
+objects (polygon meshes) with materials, textures, tags (named parts), edge attributes, UVs and
+markers, plus bakes: textures rendered from one object onto another's UVs.
 
 **Status: draft.** While the major version is 0, any version may change in any way. Version 1.0
 will be the first one frozen.
@@ -18,6 +19,7 @@ will be the first one frozen.
 | [operations.md](operations.md) | every operation: parameters, defaults, what it does, the order of what it creates, the selection it leaves |
 | [validation.md](validation.md) | topology checks after every step, and on the finished model |
 | [output.md](output.md) | the result: triangulation, shading normals, the canonical serialization and its hash |
+| [bake.md](bake.md) | baking: how a source object is rendered onto owner faces' UVs into a texture, deterministically |
 | [numerics.md](numerics.md) | binary64 arithmetic, the elementary functions, number literals, the random number generator |
 
 ## Conformance

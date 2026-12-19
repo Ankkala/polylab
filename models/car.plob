@@ -1,0 +1,105 @@
+plob3d 0.1
+# A small car baked PS2 style (think Gran Turismo 4 era): a smooth, detailed high-poly car is
+# baked onto a low-poly one. The car is symmetric, so only the right half (and one wheel) get
+# their own texture space: the left half mirrors those UVs and all four wheels share one wheel,
+# which halves the texture the body needs.
+#
+#   low:  the game model, a few hundred triangles, one 512 x 512 texture
+#   high: subdivided body with windows, lights, grille and bumpers, detailed wheels (not exported)
+
+let L = 4.2, W = 1.76                     # length (y), width (x)
+let ZB = 0.26, ZT = 0.84                  # lower body bottom and belt line
+let CAB = 0.5                             # cabin height above the belt line
+let WR = 0.33, WW = 0.24                  # wheel radius and width
+let WX = W / 2 - WW / 2 + 0.02            # wheel center x
+let WY = 1.35                             # wheel center |y|
+
+texture 'carTex', size: [512, 512]
+material.define 'car', texture: 'carTex'
+
+# ---------------------------------------------------------------- low: body
+object 'low'
+add.cube size: [W, L, ZT - ZB], divisions: [2, 6, 1], at: [0, 0, (ZB + ZT) / 2], tag: 'body'
+# the cabin: the middle three sections of the roof, raised and drawn in
+select.faces tag: 'body', normal: '+z', where: f => f.y > -0.7 and f.y < 1.4, expect: 6
+extrude CAB
+scale [0.84, 0.78, 1]
+move [0, 0.12, 0]
+# hood and trunk slope down toward the bumpers
+select.verts where: v => v.has('body') and v.z > ZT - 0.01 and v.y < -L / 2 + 0.01
+move [0, 0, -0.14]
+select.verts where: v => v.has('body') and v.z > ZT - 0.01 and v.y > L / 2 - 0.01
+move [0, 0, -0.08]
+# a narrower nose and tail
+select.verts where: v => v.has('body') and abs(v.y) > L / 2 - 0.01
+scale [0.88, 1, 1]
+
+# ---------------------------------------------------------------- low: one wheel (front right)
+add.cylinder segments: 10, radius: WR, depth: WW, axis: 'x', cap: 'ngon', at: [WX, -WY, WR], tag: 'wheel'
+
+select.all
+material 'car'
+smooth angle: 40
+# the underside is never seen in game: a flat dark material, no texture space
+material.define 'underside', color: [0.05, 0.05, 0.05]
+select.faces tag: 'body', where: f => f.normal.z < -0.9, expect: 12
+material 'underside'
+
+# ---------------------------------------------------------------- high: the detailed car
+object 'high', from: 'low', export: false
+material.define 'paint', color: [0.62, 0.05, 0.04], roughness: 0.35
+material.define 'glass', color: [0.05, 0.07, 0.09], roughness: 0.05
+material.define 'chrome', color: [0.8, 0.8, 0.82], metallic: 1, roughness: 0.2
+material.define 'rubber', color: [0.06, 0.06, 0.06], roughness: 0.9
+material.define 'lamp', color: [0.95, 0.92, 0.8], emit: [0.4, 0.38, 0.3]
+material.define 'tail', color: [0.6, 0.02, 0.02], emit: [0.3, 0.0, 0.0]
+select.tagged 'body'
+material 'paint'
+select.edges tag: 'body', where: e => e.z < ZB + 0.01 or abs(e.z - ZT) < 0.01 and abs(e.dir.z) < 0.5
+crease                                      # crisp sills and shoulder (belt) line
+select.tagged 'body'
+subsurf 2
+# side windows: the cabin's side faces, inset into frames and recessed
+select.faces tag: 'body', where: f => f.z > ZT + 0.06 and f.z < ZT + CAB - 0.05 and abs(f.normal.x) > 0.55
+material 'glass'
+# windshield and rear window: the cabin's sloped front and back
+select.faces tag: 'body', where: f => f.z > ZT + 0.06 and f.z < ZT + CAB - 0.05 and abs(f.normal.y) > 0.5 and abs(f.x) < 0.6
+material 'glass'
+# headlights, grille and tail lights on the flat of the nose and tail; dark bumpers below them
+material.define 'trim', color: [0.12, 0.12, 0.13], roughness: 0.6
+select.faces tag: 'body', where: f => f.facing('-y', 40) and f.z > 0.46 and f.z < 0.62 and abs(f.x) > 0.3
+material 'lamp'
+select.faces tag: 'body', where: f => f.facing('-y', 40) and f.z > 0.42 and f.z < 0.6 and abs(f.x) < 0.3
+material 'trim'
+select.faces tag: 'body', where: f => f.facing('+y', 40) and f.z > 0.48 and f.z < 0.66 and abs(f.x) > 0.3
+material 'tail'
+select.faces tag: 'body', where: f => abs(f.normal.y) > 0.5 and f.z < 0.4
+material 'trim'
+# the wheel: tire, rim and hub
+select.tagged 'wheel'
+material 'rubber'
+select.faces tag: 'wheel', where: f => f.normal.x > 0.9, expect: 1
+inset 0.07
+inset 0.12, depth: -0.03
+material 'chrome'
+select.tagged 'wheel'
+smooth angle: 30
+
+# ---------------------------------------------------------------- UVs and the bake
+# Unique texture space for the right half of the body and the one wheel, then the left half
+# borrows the right half's UVs, and the other three wheels are copies of the first.
+object 'low'
+select.faces material: 'car', where: f => f.x > -0.001
+uv.unwrap angle: 50, margin: 4
+select.faces tag: 'body', material: 'car', where: f => f.x < 0
+uv.mirror 'x'
+select.faces material: 'car', where: f => f.x > -0.001
+bake 'carTex', from: 'high', sun: [0.2, -0.3, 1], cage: 0.12, reach: 0.12
+# the other wheels share the first wheel's texels (copies keep UVs)
+select.tagged 'wheel'
+mirror 'x', selected: true
+select.tagged 'wheel'
+array count: 2, offset: [0, 2 * WY, 0]
+
+# show the textures, not the selection
+select.none

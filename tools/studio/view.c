@@ -1,6 +1,7 @@
-/* The 3D viewport: an orbit camera (Z up), three small shaders (lit surfaces with a back-face
- * tint, screen-space thick lines, round points), GPU meshes for one snapshot, the ground grid,
- * the axis gizmo and markers. Everything is drawn straight into the window's framebuffer with
+/* The 3D viewport: an orbit camera (Z up), three small shaders (lit, optionally textured surfaces
+ * with a back-face tint, screen-space thick lines, round points), GPU meshes for one snapshot (the
+ * surface split by texture, the other objects as a ghost), the ground grid, the axis gizmo and
+ * markers. Everything is drawn straight into the window's framebuffer with
  * the viewport restricted to the 3D area, so MSAA applies. */
 #include "studio.h"
 
@@ -15,28 +16,44 @@
 
 /* ------------------------------------------------------------------ shaders */
 
+/* Surfaces: texcoord = the texture coordinates, texcoord2.x = 1 on selected faces. */
 static const char *SURF_VS =
     "#version 330\n"
     "in vec3 vertexPosition;\n"
     "in vec3 vertexNormal;\n"
     "in vec2 vertexTexCoord;\n"
+    "in vec2 vertexTexCoord2;\n"
     "in vec4 vertexColor;\n"
     "uniform mat4 mvp;\n"
+    "uniform float depthBias;\n"
     "out vec3 vNormal;\n"
     "out vec4 vColor;\n"
+    "out vec2 vUV;\n"
     "out float vSel;\n"
     "void main() {\n"
     "    vNormal = vertexNormal;\n"
     "    vColor = vertexColor;\n"
-    "    vSel = vertexTexCoord.x;\n"
+    "    vUV = vertexTexCoord;\n"
+    "    vSel = vertexTexCoord2.x;\n"
     "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
+    "    gl_Position.z += depthBias * gl_Position.w;\n"
     "}\n";
 
+/* Textured faces take their base color from the texture and are lit like the others. alphaMode
+ * says what the texture's alpha does: 0 nothing (opaque materials), 1 cut out below 0.5 (cutout),
+ * 2 and 3 the two passes of a blend material (the opaque texels, then the translucent ones).
+ * Selected textured faces keep their texture under a tint, crossed by solid stripes of the
+ * selection color, so the selection reads on any image. Ghosts (the other objects) are a pale,
+ * translucent gray, pushed back in depth (depthBias in SURF_VS) so they lose ties to the shown
+ * object: a detail object made from a copy of it lies in the same planes. Back faces lose depth ties to front faces (backBias), so a two-sided card
+ * made of two faces back to back shows its front face from either side. */
 static const char *SURF_FS =
     "#version 330\n"
     "in vec3 vNormal;\n"
     "in vec4 vColor;\n"
+    "in vec2 vUV;\n"
     "in float vSel;\n"
+    "uniform sampler2D texture0;\n"
     "uniform vec4 colDiffuse;\n"
     "uniform vec3 keyDir;\n"
     "uniform vec3 fillDir;\n"
@@ -45,8 +62,14 @@ static const char *SURF_FS =
     "uniform vec3 backColor;\n"
     "uniform vec4 flatColor;\n"
     "uniform float alpha;\n"
+    "uniform float useTex;\n"
+    "uniform float ghost;\n"
+    "uniform float stripe;\n"
+    "uniform float alphaMode;\n"
+    "uniform float backBias;\n"
     "out vec4 finalColor;\n"
     "void main() {\n"
+    "    gl_FragDepth = gl_FragCoord.z + (gl_FrontFacing ? 0.0 : backBias);\n"
     "    if (flatColor.a > 0.0) { finalColor = flatColor; return; }\n"
     "    vec3 n = normalize(vNormal);\n"
     "    bool back = !gl_FrontFacing;\n"
@@ -55,16 +78,35 @@ static const char *SURF_FS =
     "    float fill = max(dot(n, fillDir), 0.0);\n"
     "    float sky = 0.5 + 0.5 * n.z;\n"
     "    float spec = pow(max(dot(n, normalize(keyDir + viewDir)), 0.0), 40.0);\n"
+    "    float light = 0.26 + 0.16 * sky + 0.58 * key + 0.14 * fill;\n"
     "    vec3 c;\n"
+    "    if (ghost > 0.5) {\n"
+    "        c = vec3(0.78, 0.82, 0.88) * (0.5 + 0.5 * light);\n"
+    "        finalColor = vec4(min(c, vec3(1.0)), alpha);\n"
+    "        return;\n"
+    "    }\n"
+    "    vec3 base = vColor.rgb * colDiffuse.rgb;\n"
+    "    float a = 1.0;\n"
+    "    if (useTex > 0.5) {\n"
+    "        vec4 t = texture(texture0, vUV);\n"
+    "        if (alphaMode > 0.5 && alphaMode < 1.5 && t.a < 0.5) discard;\n"
+    "        if (alphaMode > 1.5 && alphaMode < 2.5 && t.a < 0.996) discard;\n"
+    "        if (alphaMode > 2.5 && (t.a >= 0.996 || t.a < 0.004)) discard;\n"
+    "        if (alphaMode > 2.5) a = t.a;\n"
+    "        base = t.rgb;\n"
+    "    }\n"
     "    if (vSel > 0.5) {\n"
-    "        c = selColor * (0.62 + 0.42 * key + 0.08 * fill) + vec3(0.10) * spec;\n"
+    "        vec3 sc = selColor * (0.62 + 0.42 * key + 0.08 * fill) + vec3(0.10) * spec;\n"
+    "        if (useTex > 0.5) {\n"
+    "            float s = mod(gl_FragCoord.x + gl_FragCoord.y, stripe);\n"
+    "            c = s < stripe * 0.28 ? sc : mix(base * light, sc, 0.42);\n"
+    "        } else c = sc;\n"
     "        if (back) c = mix(c, backColor, 0.35);\n"
     "    } else {\n"
-    "        vec3 base = vColor.rgb * colDiffuse.rgb;\n"
-    "        c = base * (0.26 + 0.16 * sky + 0.58 * key + 0.14 * fill) + vec3(0.07) * spec;\n"
+    "        c = base * light + vec3(0.07) * spec;\n"
     "        if (back) c = mix(c, backColor * (0.55 + 0.45 * key), 0.68);\n"
     "    }\n"
-    "    finalColor = vec4(min(c, vec3(1.0)), alpha);\n"
+    "    finalColor = vec4(min(c, vec3(1.0)), alpha * a);\n"
     "}\n";
 
 /* Thick lines: each segment is a quad of six vertices. The vertex's own end is vertexPosition,
@@ -164,7 +206,8 @@ static const char *POINT_FS =
 static struct {
     int ok;
     Material surf, line, point;
-    int s_key, s_fill, s_view, s_sel, s_back, s_flat, s_alpha;
+    Texture2D white_tex; /* the material's default diffuse map */
+    int s_key, s_fill, s_view, s_sel, s_back, s_flat, s_alpha, s_tex, s_ghost, s_stripe, s_amode, s_bbias, s_dbias;
     int l_viewport, l_width, l_bias, l_caps;
     int p_viewport, p_size, p_bias, p_rim;
 } V;
@@ -186,6 +229,13 @@ void view_init(void) {
     V.s_back = GetShaderLocation(V.surf.shader, "backColor");
     V.s_flat = GetShaderLocation(V.surf.shader, "flatColor");
     V.s_alpha = GetShaderLocation(V.surf.shader, "alpha");
+    V.s_tex = GetShaderLocation(V.surf.shader, "useTex");
+    V.s_ghost = GetShaderLocation(V.surf.shader, "ghost");
+    V.s_stripe = GetShaderLocation(V.surf.shader, "stripe");
+    V.s_amode = GetShaderLocation(V.surf.shader, "alphaMode");
+    V.s_bbias = GetShaderLocation(V.surf.shader, "backBias");
+    V.s_dbias = GetShaderLocation(V.surf.shader, "depthBias");
+    V.white_tex = V.surf.maps[MATERIAL_MAP_DIFFUSE].texture;
     V.l_viewport = GetShaderLocation(V.line.shader, "viewport");
     V.l_width = GetShaderLocation(V.line.shader, "width");
     V.l_bias = GetShaderLocation(V.line.shader, "depthBias");
@@ -200,6 +250,7 @@ void view_init(void) {
 }
 
 void view_shutdown(void) {
+    V.surf.maps[MATERIAL_MAP_DIFFUSE].texture = V.white_tex;
     UnloadMaterial(V.surf);
     UnloadMaterial(V.line);
     UnloadMaterial(V.point);
@@ -279,10 +330,27 @@ void cam_zoom(vcam *c, const vframe *f, float steps, Vector2 mouse) {
     c->dist *= s;
 }
 
+/* Bounds of everything drawn: the shown object and the other objects. */
+static int all_bounds(const snapshot *s, float lo[3], float hi[3]) {
+    int k, has = 0;
+    if (!s) return 0;
+    if (s->has_bounds) {
+        memcpy(lo, s->bmin, sizeof(float) * 3);
+        memcpy(hi, s->bmax, sizeof(float) * 3);
+        has = 1;
+    }
+    if (s->has_ghost_bounds)
+        for (k = 0; k < 3; k++) {
+            if (!has || s->gmin[k] < lo[k]) lo[k] = s->gmin[k];
+            if (!has || s->gmax[k] > hi[k]) hi[k] = s->gmax[k];
+        }
+    return has || s->has_ghost_bounds;
+}
+
 static float scene_extent(const vcam *c, const snapshot *s) {
-    float e = 2;
-    if (s && s->has_bounds) {
-        Vector3 lo = {s->bmin[0], s->bmin[1], s->bmin[2]}, hi = {s->bmax[0], s->bmax[1], s->bmax[2]};
+    float e = 2, bl[3], bh[3];
+    if (all_bounds(s, bl, bh)) {
+        Vector3 lo = {bl[0], bl[1], bl[2]}, hi = {bh[0], bh[1], bh[2]};
         Vector3 mid = Vector3Scale(Vector3Add(lo, hi), 0.5f);
         e = Vector3Distance(lo, hi) * 0.5f + Vector3Distance(mid, c->target) + 1;
     }
@@ -356,7 +424,7 @@ static float world_per_px(const vframe *f, const vcam *c, Vector3 p) {
 
 /* ------------------------------------------------------------------ GPU meshes */
 
-static Mesh upload(int nv, float *pos, float *nrm, float *tc, unsigned char *col) {
+static Mesh upload(int nv, float *pos, float *nrm, float *tc, float *tc2, unsigned char *col) {
     Mesh m;
     memset(&m, 0, sizeof m);
     m.vertexCount = nv;
@@ -364,12 +432,14 @@ static Mesh upload(int nv, float *pos, float *nrm, float *tc, unsigned char *col
     m.vertices = pos;
     m.normals = nrm;
     m.texcoords = tc;
+    m.texcoords2 = tc2;
     m.colors = col;
     UploadMesh(&m, false);
     /* the GPU has the data now; the CPU arrays are ours to free */
     m.vertices = NULL;
     m.normals = NULL;
     m.texcoords = NULL;
+    m.texcoords2 = NULL;
     m.colors = NULL;
     return m;
 }
@@ -380,23 +450,27 @@ static unsigned char *white(int nv) {
     return c;
 }
 
-static Mesh mesh_tris(const float *pos, const float *nrm, const float *sel, const unsigned char *col, int nv, int selected) {
+static Mesh mesh_tris(const float *pos, const float *nrm, const float *sel, const float *uv, const unsigned char *col, int nv,
+                      int selected) {
     float *p = (float *)malloc(sizeof(float) * 3 * (size_t)nv + 1);
     float *n = (float *)calloc((size_t)nv * 3 + 1, sizeof(float));
     float *t = (float *)calloc((size_t)nv * 2 + 1, sizeof(float));
+    float *t2 = (float *)calloc((size_t)nv * 2 + 1, sizeof(float));
     unsigned char *c = col ? (unsigned char *)malloc((size_t)nv * 4 + 1) : white(nv);
     Mesh m;
     int i;
     memcpy(p, pos, sizeof(float) * 3 * (size_t)nv);
     if (nrm) memcpy(n, nrm, sizeof(float) * 3 * (size_t)nv);
-    if (sel) memcpy(t, sel, sizeof(float) * 2 * (size_t)nv);
+    if (uv) memcpy(t, uv, sizeof(float) * 2 * (size_t)nv);
+    if (sel) memcpy(t2, sel, sizeof(float) * 2 * (size_t)nv);
     else if (selected)
-        for (i = 0; i < nv; i++) t[2 * i] = 1;
+        for (i = 0; i < nv; i++) t2[2 * i] = 1;
     if (col) memcpy(c, col, (size_t)nv * 4);
-    m = upload(nv, p, n, t, c);
+    m = upload(nv, p, n, t, t2, c);
     free(p);
     free(n);
     free(t);
+    free(t2);
     free(c);
     return m;
 }
@@ -419,7 +493,7 @@ static Mesh mesh_lines(const float *seg, int nseg) {
             t[2 * v + 1] = corner[k][1];
         }
     }
-    m = upload(nv, p, o, t, c);
+    m = upload(nv, p, o, t, NULL, c);
     free(p);
     free(o);
     free(t);
@@ -442,7 +516,7 @@ static Mesh mesh_points(const float *pts, int npts) {
             t[2 * v] = corner[k][0];
             t[2 * v + 1] = corner[k][1];
         }
-    m = upload(nv, p, n, t, c);
+    m = upload(nv, p, n, t, NULL, c);
     free(p);
     free(t);
     free(n);
@@ -450,25 +524,43 @@ static Mesh mesh_points(const float *pts, int npts) {
     return m;
 }
 
-enum { G_SURF, G_SEL_SURF, G_DIAG_SURF, G_EDGE, G_WIRE, G_LOOSE, G_SEL_EDGE, G_SEL_FEDGE, G_DIAG_EDGE, G_SEL_VERT, G_DIAG_VERT };
+enum { G_SEL_SURF, G_DIAG_SURF, G_EDGE, G_WIRE, G_LOOSE, G_SEL_EDGE, G_SEL_FEDGE, G_DIAG_EDGE, G_SEL_VERT, G_DIAG_VERT, G_GHOST,
+       G_GHOST_EDGE };
 
 void gpu_scene_free(gpu_scene *g) {
-    Mesh *all[] = {&g->surf, &g->sel_surf, &g->diag_surf, &g->edge, &g->wire, &g->loose, &g->sel_edge, &g->sel_fedge,
-                   &g->diag_edge, &g->sel_vert, &g->diag_vert};
+    Mesh *all[] = {&g->sel_surf, &g->diag_surf, &g->edge, &g->wire, &g->loose, &g->sel_edge, &g->sel_fedge,
+                   &g->diag_edge, &g->sel_vert, &g->diag_vert, &g->ghost, &g->ghost_edge};
     int i;
     for (i = 0; i < (int)(sizeof all / sizeof all[0]); i++)
         if (g->has[i]) UnloadMesh(*all[i]);
+    for (i = 0; i < g->ngroups; i++) UnloadMesh(g->group[i]);
+    free(g->group);
+    free(g->group_tex);
+    free(g->group_alpha);
     memset(g, 0, sizeof *g);
 }
 
 void gpu_scene_upload(gpu_scene *g, const snapshot *s) {
+    int i;
     gpu_scene_free(g);
     g->valid = 1;
     g->gen = s->gen;
     g->step = s->step;
-    if ((g->has[G_SURF] = s->ntv > 0)) g->surf = mesh_tris(s->tpos, s->tnrm, s->tsel, s->tcol, s->ntv, 0);
-    if ((g->has[G_SEL_SURF] = s->nsel_tv > 0)) g->sel_surf = mesh_tris(s->sel_tpos, s->sel_tnrm, NULL, NULL, s->nsel_tv, 1);
-    if ((g->has[G_DIAG_SURF] = s->ndiag_face_tv > 0)) g->diag_surf = mesh_tris(s->diag_tpos, NULL, NULL, NULL, s->ndiag_face_tv, 0);
+    g->group = (Mesh *)calloc((size_t)s->ngroups + 1, sizeof(Mesh));
+    g->group_tex = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
+    g->group_alpha = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
+    if (!g->group || !g->group_tex || !g->group_alpha) abort();
+    for (i = 0; i < s->ngroups; i++) {
+        const sgroup *G = &s->groups[i];
+        const stex *tx = G->tex >= 0 && G->tex < s->ntex ? &s->texs[G->tex] : NULL;
+        g->group[i] = mesh_tris(s->tpos + 3 * G->first, s->tnrm + 3 * G->first, s->tsel + 2 * G->first, s->tuv + 2 * G->first,
+                                s->tcol + 4 * G->first, G->count, 0);
+        g->group_tex[i] = tx ? tex_acquire(tx->path, tx->baked, tx->alpha != STEX_OPAQUE) : -1;
+        g->group_alpha[i] = tx ? tx->alpha : STEX_OPAQUE;
+    }
+    g->ngroups = s->ngroups;
+    if ((g->has[G_SEL_SURF] = s->nsel_tv > 0)) g->sel_surf = mesh_tris(s->sel_tpos, s->sel_tnrm, NULL, NULL, NULL, s->nsel_tv, 1);
+    if ((g->has[G_DIAG_SURF] = s->ndiag_face_tv > 0)) g->diag_surf = mesh_tris(s->diag_tpos, NULL, NULL, NULL, NULL, s->ndiag_face_tv, 0);
     if ((g->has[G_EDGE] = s->nedge > 0)) g->edge = mesh_lines(s->edge, s->nedge);
     if ((g->has[G_WIRE] = s->nwire > 0)) g->wire = mesh_lines(s->wire, s->nwire);
     if ((g->has[G_LOOSE] = s->nloose > 0)) g->loose = mesh_lines(s->loose, s->nloose);
@@ -477,6 +569,8 @@ void gpu_scene_upload(gpu_scene *g, const snapshot *s) {
     if ((g->has[G_DIAG_EDGE] = s->ndiag_edge > 0)) g->diag_edge = mesh_lines(s->diag_edge, s->ndiag_edge);
     if ((g->has[G_SEL_VERT] = s->nsel_vert > 0)) g->sel_vert = mesh_points(s->sel_vert, s->nsel_vert);
     if ((g->has[G_DIAG_VERT] = s->ndiag_vert > 0)) g->diag_vert = mesh_points(s->diag_vert, s->ndiag_vert);
+    if ((g->has[G_GHOST] = s->nghost_tv > 0)) g->ghost = mesh_tris(s->ghost_tpos, s->ghost_tnrm, NULL, NULL, NULL, s->nghost_tv, 0);
+    if ((g->has[G_GHOST_EDGE] = s->nghost_edge > 0)) g->ghost_edge = mesh_lines(s->ghost_edge, s->nghost_edge);
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -486,12 +580,21 @@ static void set_float(Shader sh, int loc, float v) { SetShaderValue(sh, loc, &v,
 
 static Vector3 color3(Color c) { return (Vector3){c.r / 255.0f, c.g / 255.0f, c.b / 255.0f}; }
 
-static void draw_surface(Mesh m, float alpha, Vector4 flat) {
+/* tex_slot >= 0: textured with that cache slot's image, its alpha used as amode says (0 not at
+ * all, see SURF_FS); ghost: the other objects' look. */
+static void draw_surface_ex(Mesh m, float alpha, Vector4 flat, int tex_slot, int amode, int ghost) {
     set_float(V.surf.shader, V.s_alpha, alpha);
+    set_float(V.surf.shader, V.s_amode, tex_slot >= 0 ? (float)amode : 0.0f);
+    set_float(V.surf.shader, V.s_tex, tex_slot >= 0 ? 1.0f : 0.0f);
+    set_float(V.surf.shader, V.s_ghost, ghost ? 1.0f : 0.0f);
     SetShaderValue(V.surf.shader, V.s_flat, &flat, SHADER_UNIFORM_VEC4);
     V.surf.maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
+    V.surf.maps[MATERIAL_MAP_DIFFUSE].texture = tex_slot >= 0 ? tex_texture(tex_slot) : V.white_tex;
     DrawMesh(m, V.surf, MatrixIdentity());
+    V.surf.maps[MATERIAL_MAP_DIFFUSE].texture = V.white_tex;
 }
+
+static void draw_surface(Mesh m, float alpha, Vector4 flat) { draw_surface_ex(m, alpha, flat, -1, 0, 0); }
 
 static void draw_lines(Mesh m, Color c, float width_px, float bias, int caps) {
     set_float(V.line.shader, V.l_width, width_px);
@@ -543,8 +646,9 @@ static void draw_grid(const vframe *f, const vcam *c, const snapshot *s, int u, 
     int i, n;
     float tu = u == 0 ? c->target.x : u == 1 ? c->target.y : c->target.z;
     float tv = v == 0 ? c->target.x : v == 1 ? c->target.y : c->target.z;
-    if (s && s->has_bounds) {
-        float e[4] = {fabsf(s->bmin[u]), fabsf(s->bmax[u]), fabsf(s->bmin[v]), fabsf(s->bmax[v])};
+    float bl[3], bh[3];
+    if (all_bounds(s, bl, bh)) {
+        float e[4] = {fabsf(bl[u]), fabsf(bh[u]), fabsf(bl[v]), fabsf(bh[v])};
         for (i = 0; i < 4; i++)
             if (e[i] * 1.5f + 1 > ext) ext = e[i] * 1.5f + 1;
     }
@@ -648,6 +752,9 @@ void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapsho
     set_vec3(V.surf.shader, V.s_view, toward);
     set_vec3(V.surf.shader, V.s_sel, color3(TH.sel_face));
     set_vec3(V.surf.shader, V.s_back, (Vector3){0.20f, 0.36f, 0.88f});
+    set_float(V.surf.shader, V.s_stripe, 9.0f * dpi);
+    set_float(V.surf.shader, V.s_bbias, 4e-6f);
+    set_float(V.surf.shader, V.s_dbias, 0);
     SetShaderValue(V.line.shader, V.l_viewport, &vp, SHADER_UNIFORM_VEC2);
     SetShaderValue(V.point.shader, V.p_viewport, &vp, SHADER_UNIFORM_VEC2);
 
@@ -659,14 +766,34 @@ void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapsho
         draw_grid(f, c, s, side_grid == 2 ? 0 : 1, 2, 0);
         rlEnableDepthTest();
     }
-    if (g && g->valid) {
-        if (g->has[G_SURF]) {
-            if (o->xray) rlDisableDepthMask();
-            draw_surface(g->surf, o->xray ? 0.28f : 1.0f, noflat);
-            rlEnableDepthMask();
+    if (g && g->valid) { /* opaque and cut-out texels first, then the translucent texels of blend materials */
+        int i, any_blend = 0;
+        float sa = o->xray ? 0.28f : 1.0f;
+        if (o->xray) rlDisableDepthMask();
+        for (i = 0; i < g->ngroups; i++) {
+            int slot = o->textures ? g->group_tex[i] : -1, am = g->group_alpha[i];
+            if (slot >= 0 && am == STEX_BLEND) any_blend = 1;
+            draw_surface_ex(g->group[i], sa, noflat, slot, am == STEX_BLEND ? 2 : am == STEX_CUTOUT ? 1 : 0, 0);
         }
+        if (any_blend) {
+            rlDisableDepthMask();
+            for (i = 0; i < g->ngroups; i++)
+                if (g->group_alpha[i] == STEX_BLEND) draw_surface_ex(g->group[i], sa, noflat, g->group_tex[i], 3, 0);
+        }
+        rlEnableDepthMask();
     }
     if (!side_grid) draw_grid(f, c, s, 0, 1, !c->ortho);
+    if (g && g->valid && o->others && g->has[G_GHOST]) { /* the other objects: translucent, behind the shown one */
+        float push = depth_bias(c, f, 0.001f);  /* where they coincide with it, it wins */
+        rlDisableDepthMask();
+        rlEnableBackfaceCulling();
+        set_float(V.surf.shader, V.s_dbias, push);
+        draw_surface_ex(g->ghost, o->xray ? 0.12f : 0.24f, noflat, -1, 0, 1);
+        set_float(V.surf.shader, V.s_dbias, 0);
+        rlDisableBackfaceCulling();
+        if (o->edges && g->has[G_GHOST_EDGE]) draw_lines(g->ghost_edge, (Color){210, 220, 235, 70}, 1.0f * dpi, -push, 0);
+        rlEnableDepthMask();
+    }
     if (g && g->valid) {
         if (g->has[G_DIAG_SURF]) {
             Vector4 warn = {1.0f, 0.78f, 0.1f, 0.45f};

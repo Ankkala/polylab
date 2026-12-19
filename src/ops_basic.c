@@ -149,9 +149,10 @@ void op_material(pl_ctx *c, const value *a, const uint8_t *g) {
 /* Properties of a material, by name; may come before or after faces use it. Defined once. */
 void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     const char *name = opt_str(c, "name", "default");
-    int mi = pl_material(c, name), k;
+    int mi = pl_material(c, name), k, tx = -1;
     matdef *md = &c->matdefs[mi];
-    v3 col = opt_vec3(c, "color", V3(0.8, 0.8, 0.8)), em = opt_vec3(c, "emit", V3(0, 0, 0));
+    /* with a texture the color multiplies it, so it defaults to white */
+    v3 col = opt_vec3(c, "color", opt(c, "texture") ? V3(1, 1, 1) : V3(0.8, 0.8, 0.8)), em = opt_vec3(c, "emit", V3(0, 0, 0));
     double met = opt_num(c, "metallic", 0), rough = opt_num(c, "roughness", 0.8);
     const char *tex = opt_str(c, "texture", NULL);
     if (md->defined) pl_fail(c, "redefined", "material '%s' is already defined", name);
@@ -163,7 +164,12 @@ void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     md->metallic = met;
     md->roughness = rough;
     md->emit = em;
-    md->texture = tex ? pl_strndup(&c->keep, tex, strlen(tex)) : NULL;
+    if (tex) {
+        tx = pl_texture_find(c, tex);
+        if (tx < 0) pl_fail(c, "unknown-texture", "no texture '%s' has been declared (texture '%s', file: ..., size: [w, h])", tex, tex);
+    }
+    md->texture = tx;
+    md->alpha = opt_str(c, "alpha", "opaque");
 }
 
 void op_tag(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -245,219 +251,3 @@ static void mark_edges(pl_ctx *c, uint32_t flag, const char *what) {
 void op_mark_sharp(pl_ctx *c, const value *a, const uint8_t *g) { mark_edges(c, EA_SHARP, "markSharp"); }
 void op_mark_seam(pl_ctx *c, const value *a, const uint8_t *g) { mark_edges(c, EA_SEAM, "markSeam"); }
 void op_crease(pl_ctx *c, const value *a, const uint8_t *g) { mark_edges(c, EA_CREASE, "crease"); }
-
-/* ------------------------------------------------------------------ UVs (meters) */
-
-/* Project with tangent axes (u, v) chosen per face direction: the face's dominant axis picks the
- * plane, with u and v oriented so the texture reads upright and unmirrored from outside. */
-static void box_axes(v3 n, v3 *u, v3 *v) {
-    double ax = dm_abs(n.x), ay = dm_abs(n.y), az = dm_abs(n.z);
-    if (az >= ax && az >= ay) {
-        *u = V3(n.z >= 0 ? 1 : -1, 0, 0);
-        *v = V3(0, 1, 0);
-    } else if (ax > ay) { /* ties go to y: the dominant axis is z, then y, then x */
-        *u = V3(0, n.x >= 0 ? 1 : -1, 0);
-        *v = V3(0, 0, 1);
-    } else {
-        *u = V3(n.y >= 0 ? -1 : 1, 0, 0);
-        *v = V3(0, 0, 1);
-    }
-}
-
-static void set_uvs(pl_ctx *c, int f, v3 u, v3 v, double scale, double ou, double ov) {
-    mesh *m = &c->m;
-    int k;
-    for (k = 0; k < m->fn[f]; k++) {
-        v3 p = m->co[mesh_fv(m, f, k)];
-        m->cuv[2 * (m->fc[f] + k)] = v3_dot(p, u) * scale + ou;
-        m->cuv[2 * (m->fc[f] + k) + 1] = v3_dot(p, v) * scale + ov;
-    }
-    m->fflags[f] |= FF_HAS_UV;
-}
-
-/* `center: [u, v]`: move the faces' UVs so their bounding box is centered there. */
-static void uv_center(pl_ctx *c, const ivec *fs) {
-    mesh *m = &c->m;
-    const value *cv = opt(c, "center");
-    double lo[2] = {0, 0}, hi[2] = {0, 0}, du, dv;
-    int i, k, first = 1;
-    if (!cv) return;
-    for (i = 0; i < fs->n; i++)
-        for (k = 0; k < m->fn[fs->a[i]]; k++) {
-            int ci = m->fc[fs->a[i]] + k, t;
-            for (t = 0; t < 2; t++) {
-                double x = m->cuv[2 * ci + t];
-                if (first || x < lo[t]) lo[t] = x;
-                if (first || x > hi[t]) hi[t] = x;
-            }
-            first = 0;
-        }
-    du = cv->u.l->items[0].u.n - (lo[0] + hi[0]) / 2;
-    dv = cv->u.l->items[1].u.n - (lo[1] + hi[1]) / 2;
-    for (i = 0; i < fs->n; i++)
-        for (k = 0; k < m->fn[fs->a[i]]; k++) {
-            int ci = m->fc[fs->a[i]] + k;
-            m->cuv[2 * ci] += du;
-            m->cuv[2 * ci + 1] += dv;
-        }
-}
-
-void op_uv_box(pl_ctx *c, const value *a, const uint8_t *g) {
-    mesh *m = &c->m;
-    ivec fs = need_faces(c, "uv.box");
-    double s = opt_num(c, "scale", 1);
-    const value *off = opt(c, "offset");
-    const char *along = opt_str(c, "along", NULL);
-    double ou = off ? off->u.l->items[0].u.n : 0, ov = off ? off->u.l->items[1].u.n : 0;
-    int i, k;
-    for (i = 0; i < fs.n; i++) {
-        v3 u, v, n = mesh_face_normal(m, fs.a[i]);
-        box_axes(n, &u, &v);
-        if (along) {
-            /* u along the requested world axis when it lies in the face's projection plane */
-            double ax = dm_abs(n.x), ay = dm_abs(n.y), az = dm_abs(n.z);
-            int dom = (az >= ax && az >= ay) ? 2 : (ay >= ax ? 1 : 0), want = -1;
-            if (!strcmp(along, "long")) {
-                int a0 = (dom + 1) % 3, a1 = (dom + 2) % 3;
-                double lo0 = 0, hi0 = 0, lo1 = 0, hi1 = 0;
-                for (k = 0; k < m->fn[fs.a[i]]; k++) {
-                    v3 p = m->co[mesh_fv(m, fs.a[i], k)];
-                    double p0 = v3_comp(p, a0), p1 = v3_comp(p, a1);
-                    if (!k || p0 < lo0) lo0 = p0;
-                    if (!k || p0 > hi0) hi0 = p0;
-                    if (!k || p1 < lo1) lo1 = p1;
-                    if (!k || p1 > hi1) hi1 = p1;
-                }
-                want = (hi1 - lo1) > (hi0 - lo0) ? a1 : a0;
-                if ((hi1 - lo1) == (hi0 - lo0)) want = -1;
-            } else want = along[0] - 'x';
-            if (want >= 0 && want != dom) {
-                v3 nd = V3(0, 0, 0);
-                v3_setcomp(&nd, dom, v3_comp(n, dom) >= 0 ? 1 : -1);
-                u = V3(0, 0, 0);
-                v3_setcomp(&u, want, 1);
-                v = v3_cross(nd, u);
-            }
-        }
-        set_uvs(c, fs.a[i], u, v, s, ou, ov);
-    }
-    uv_center(c, &fs);
-}
-
-void op_uv_planar(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = need_faces(c, "uv.planar");
-    double s = opt_num(c, "scale", 1);
-    const value *off = opt(c, "offset");
-    const value *nv = opt(c, "normal");
-    double ou = off ? off->u.l->items[0].u.n : 0, ov = off ? off->u.l->items[1].u.n : 0;
-    v3 n, u, v;
-    int i;
-    if (nv) n = av_dir(nv);
-    else {
-        double x = 0, y = 0, z = 0;
-        for (i = 0; i < fs.n; i++) {
-            v3 w = mesh_face_newell(&c->m, fs.a[i]);
-            x += w.x;
-            y += w.y;
-            z += w.z;
-        }
-        n = v3_norm(V3(x, y, z));
-        if (v3_len2(n) == 0) n = V3(0, 0, 1);
-    }
-    /* u: horizontal in the plane (world up projected out), v = n x u; or u along a world axis */
-    if (opt(c, "along")) {
-        v3 ax = av_dir(opt(c, "along"));
-        u = v3_norm(v3_sub(ax, v3_scale(n, v3_dot(ax, n))));
-        if (v3_len2(u) == 0) pl_fail(c, "arguments", "uv.planar: 'along' is perpendicular to the projection plane");
-        v = v3_cross(n, u);
-    } else {
-        v3 up = dm_abs(n.z) > 0.999 ? V3(0, 1, 0) : V3(0, 0, 1);
-        v = v3_norm(v3_sub(up, v3_scale(n, v3_dot(up, n))));
-        u = v3_cross(v, n);
-    }
-    for (i = 0; i < fs.n; i++) set_uvs(c, fs.a[i], u, v, s, ou, ov);
-    uv_center(c, &fs);
-}
-
-void op_uv_cylinder(pl_ctx *c, const value *a, const uint8_t *g) {
-    mesh *m = &c->m;
-    ivec fs = need_faces(c, "uv.cylinder");
-    int axis = opt(c, "axis") ? av_axis(opt(c, "axis")) : 2, i, k;
-    v3 ctr = opt_vec3(c, "center", V3(0, 0, 0));
-    double radius = opt_num(c, "radius", 0);
-    if (!opt(c, "center")) {
-        ivec vs = sel_vert_list(m, &c->scratch);
-        ctr = sel_pivot_point(c, "median", vs.a, vs.n);
-    }
-    for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i];
-        double prev = 0;
-        v3 fc = v3_sub(mesh_face_center(m, f), ctr);
-        double ref;
-        /* angle of the face center decides the branch; corners unwrap continuously around it */
-        if (axis == 2) ref = dm_atan2d(fc.y, fc.x);
-        else if (axis == 0) ref = dm_atan2d(fc.z, fc.y);
-        else ref = dm_atan2d(fc.x, fc.z);
-        for (k = 0; k < m->fn[f]; k++) {
-            v3 p = v3_sub(m->co[mesh_fv(m, f, k)], ctr);
-            double ang, h, r;
-            if (axis == 2) { ang = dm_atan2d(p.y, p.x); h = p.z; r = dm_hypot(p.x, p.y); }
-            else if (axis == 0) { ang = dm_atan2d(p.z, p.y); h = p.x; r = dm_hypot(p.y, p.z); }
-            else { ang = dm_atan2d(p.x, p.z); h = p.y; r = dm_hypot(p.z, p.x); }
-            if (ang - ref > 180) ang -= 360;
-            if (ang - ref < -180) ang += 360;
-            if (radius > 0) r = radius;
-            (void)prev;
-            m->cuv[2 * (m->fc[f] + k)] = ang / 360 * (2 * 3.141592653589793 * r);
-            m->cuv[2 * (m->fc[f] + k) + 1] = h;
-        }
-        m->fflags[f] |= FF_HAS_UV;
-    }
-}
-
-static ivec uv_faces(pl_ctx *c, const char *what) {
-    ivec fs = need_faces(c, what);
-    int i;
-    for (i = 0; i < fs.n; i++)
-        if (!(c->m.fflags[fs.a[i]] & FF_HAS_UV)) pl_fail(c, "uv-missing", "%s: a selected face has no UVs yet (project first)", what);
-    return fs;
-}
-
-void op_uv_move(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = uv_faces(c, "uv.move");
-    const value *off = opt(c, "offset");
-    double du = off->u.l->items[0].u.n, dv = off->u.l->items[1].u.n;
-    int i, k;
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            c->m.cuv[2 * ci] += du;
-            c->m.cuv[2 * ci + 1] += dv;
-        }
-}
-
-void op_uv_scale(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = uv_faces(c, "uv.scale");
-    v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1));
-    int i, k;
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            c->m.cuv[2 * ci] *= s.x;
-            c->m.cuv[2 * ci + 1] *= s.y;
-        }
-}
-
-void op_uv_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = uv_faces(c, "uv.rotate");
-    double s, co;
-    int i, k;
-    dm_sincosd(opt_num(c, "degrees", 0), &s, &co);
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            double u = c->m.cuv[2 * ci], v = c->m.cuv[2 * ci + 1];
-            c->m.cuv[2 * ci] = u * co - v * s;
-            c->m.cuv[2 * ci + 1] = u * s + v * co;
-        }
-}

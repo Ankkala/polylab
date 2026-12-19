@@ -397,7 +397,7 @@ typedef struct program {
 typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
-    T_PIVOT, T_PAIRS, T_INT_OR_VEC2
+    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S
 } ptype;
 
 enum { P_POS = 1, P_REQ = 2 };
@@ -437,8 +437,48 @@ typedef struct matdef {
     v3 color;
     double metallic, roughness;
     v3 emit;
-    const char *texture;
+    int texture;          /* index into the texture table, or -1 */
+    const char *alpha;    /* "opaque", "cutout" (alpha-tested) or "blend" */
 } matdef;
+
+typedef struct pl_texture {
+    const char *name;
+    const char *file;     /* NULL: produced by a bake */
+    int w, h;             /* declared size, 0 when not given */
+    double tile[2];       /* meters per repeat for world projections */
+    int baked;
+} pl_texture;
+
+typedef struct pl_object {
+    const char *name;
+    int exported;
+    mesh m;               /* holds the mesh while the object isn't current (the current one is
+                             in pl_ctx.m) */
+} pl_object;
+
+/* A recorded bake: snapshots of the target object (with its owner faces) and of the source
+ * object as they were at the bake step. Computed later by plob_bake (bake.c). */
+typedef struct pl_bake {
+    int texture;
+    const char *map;      /* "lit" "albedo" "ao" "normal" */
+    int source_obj, target_obj;
+    int step;
+    mesh low, high;       /* snapshots */
+    int nowners;
+    int *owners;          /* faces of `low` that own texels, ascending */
+    /* lighting and sampling */
+    v3 sun;               /* direction toward the sun, unit */
+    v3 sun_color, sky_color, ground_color;
+    double sun_angle;     /* angular diameter, degrees (soft shadows) */
+    double ao_distance;
+    int samples;          /* rays per texel for sky/AO */
+    int supersample;      /* texel subdivisions per axis */
+    double cage;          /* how far rays start outside the low surface, meters */
+    double reach;         /* how far behind the low surface they search, meters */
+    int padding;          /* texels of edge padding */
+    uint64_t seed;
+    int floor;            /* a ground plane under the source shadows and occludes */
+} pl_bake;
 
 typedef struct group {
     const char *name;
@@ -459,7 +499,17 @@ typedef struct pl_ctx {
     int step;
     pl_arena scratch;     /* per-step temporaries */
     pl_arena keep;        /* lives as long as the result */
-    mesh m;
+    mesh m;               /* the current object's mesh */
+
+    /* objects (objs[curobj].m is unused while that object is current) */
+    int nobjs, capobjs, curobj;
+    pl_object *objs;
+
+    int ntextures, captextures;
+    pl_texture *textures;
+
+    int nbakes, capbakes;
+    pl_bake *bakes;
 
     /* name tables */
     int nmats, capmats;
@@ -506,6 +556,13 @@ PLOB_INTERNAL void pl_fail_at(pl_ctx *c, int line, int col, const char *code, co
 PLOB_INTERNAL plob_diag *pl_diag(pl_ctx *c, int severity, const char *code, const char *fmt, ...) PL_PRINTF(4, 5);
 PLOB_INTERNAL void pl_diag_elems(pl_ctx *c, plob_diag *d, int kind, const int *items, int n);
 PLOB_INTERNAL int pl_material(pl_ctx *c, const char *name);
+PLOB_INTERNAL int pl_texture_find(const pl_ctx *c, const char *name);
+PLOB_INTERNAL pl_ctx *pl_result_ctx(plob_result *r); /* engine.c */
+PLOB_INTERNAL const mesh *pl_object_mesh(const pl_ctx *c, int obj);
+PLOB_INTERNAL void pl_switch_object(pl_ctx *c, int obj);
+/* meters per texture repeat for world-space UV projections of face f (its material's texture's
+ * tile, or 1 m) */
+PLOB_INTERNAL void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv);
 PLOB_INTERNAL int pl_tag(pl_ctx *c, const char *name, int create);
 PLOB_INTERNAL void pl_set_group(pl_ctx *c, const char *name, int kind, const int *items, int n);
 PLOB_INTERNAL void pl_clear_groups(pl_ctx *c);

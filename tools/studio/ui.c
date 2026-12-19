@@ -525,6 +525,65 @@ static float source_block(const sdoc *d, const srow *row, float x, float y, floa
     return y + 6;
 }
 
+/* ------------------------------------------------------------------ textures */
+
+/* Short state of a texture the shown object uses: what it shows and, if it can't show the image,
+ * why. Returns the color to write it in. */
+static Color tex_note(const stex *t, int slot, char *buf, size_t n) {
+    int st = tex_state(slot), w, h;
+    const char *file = t->baked ? strrchr(t->path, '/') : t->file;
+    if (t->baked && file) file++;
+    else if (t->baked) file = t->path;
+    switch (st) {
+    case TEX_OK:
+        if (tex_size(slot, &w, &h) && t->w && t->h && (w != t->w || h != t->h)) {
+            snprintf(buf, n, "%s is %d\xc3\x97%d, declared %d\xc3\x97%d", file, w, h, t->w, t->h);
+            return TH.warning;
+        }
+        if (tex_size(slot, &w, &h))
+            snprintf(buf, n, "%s  %d\xc3\x97%d%s%s", file, w, h, t->baked ? "  (baked)" : "",
+                     t->alpha == STEX_CUTOUT ? "  \xc2\xb7  cutout" : t->alpha == STEX_BLEND ? "  \xc2\xb7  blend" : "");
+        else snprintf(buf, n, "%s", file);
+        return TH.dim;
+    case TEX_UNBAKED: snprintf(buf, n, "not baked yet (%s): run plob bake", file); return (Color){190, 194, 202, 255};
+    case TEX_BAD:
+        if (tex_error(slot)[0]) snprintf(buf, n, "%s", tex_error(slot));
+        else snprintf(buf, n, "%s can't be read", file);
+        return (Color){255, 96, 230, 255};
+    case TEX_LOADING: snprintf(buf, n, "%s  loading\xe2\x80\xa6", file); return TH.dim;
+    default: snprintf(buf, n, "%s not found", file); return (Color){255, 96, 230, 255};
+    }
+}
+
+/* The textures of the shown object, for the info panel. */
+static void textures_block(app *a, float x, float *y, float w, int draw) {
+    const snapshot *s = a->shown;
+    const sdoc *d = model_doc(a->m);
+    int i;
+    char buf[1400];
+    if (!s || !s->ntex || !d || s->gen != d->gen) return;
+    if (draw) ui_text(FONT_SMALL, a->opt.textures ? "TEXTURES" : "TEXTURES  (hidden: T shows them)", x, *y + 2, TH.faint);
+    *y += 20;
+    for (i = 0; i < s->ntex; i++) {
+        const stex *t = &s->texs[i];
+        int slot = tex_acquire(t->path, t->baked, t->alpha != STEX_OPAQUE);
+        Color c = tex_note(t, slot, buf, sizeof buf);
+        float nw;
+        if (draw) {
+            nw = ui_text(FONT_UI, t->name, x, *y, TH.text) + 10;
+            ui_text_fit(FONT_SMALL, buf, x + nw, *y + 2, w - nw, c);
+        }
+        *y += 19;
+        if (t->nfaces_nouv) {
+            snprintf(buf, sizeof buf, "%d face%s with this material ha%s no UVs: drawn untextured", t->nfaces_nouv,
+                     t->nfaces_nouv == 1 ? "" : "s", t->nfaces_nouv == 1 ? "s" : "ve");
+            if (draw) ui_text_fit(FONT_SMALL, buf, x + 12, *y, w - 12, TH.warning);
+            *y += 18;
+        }
+    }
+    *y += 6;
+}
+
 static float info_pass(app *a, Rectangle r, int draw) {
     const sdoc *d = model_doc(a->m);
     float x = r.x + INFO_PAD, y = r.y + 10, w = r.width - 2 * INFO_PAD;
@@ -608,6 +667,7 @@ static float info_pass(app *a, Rectangle r, int draw) {
             diag_block(&d->diags[i], x, &y, w, draw);
         }
     }
+    textures_block(a, x, &y, w, draw);
     return y - r.y + 6;
 }
 
@@ -629,8 +689,9 @@ void ui_status(app *a) {
     hline(r.x, r.y, r.width, TH.border);
 
     /* right side first, so the left side knows its room */
-    snprintf(buf, sizeof buf, "%s%s%s%s  \xc2\xb7  H  help", a->cam.ortho ? "Ortho" : "Persp", a->opt.xray ? "  \xc2\xb7  X-ray" : "",
-             a->opt.wire ? "  \xc2\xb7  Wire" : "", a->opt.edges ? "" : "  \xc2\xb7  No edges");
+    snprintf(buf, sizeof buf, "%s%s%s%s%s%s  \xc2\xb7  H  help", a->cam.ortho ? "Ortho" : "Persp", a->opt.xray ? "  \xc2\xb7  X-ray" : "",
+             a->opt.wire ? "  \xc2\xb7  Wire" : "", a->opt.edges ? "" : "  \xc2\xb7  No edges",
+             a->opt.textures ? "" : "  \xc2\xb7  No textures", a->opt.others ? "" : "  \xc2\xb7  Others hidden");
     right = r.x + r.width - 12 - ui_measure(FONT_SMALL, buf);
     ui_text(FONT_SMALL, buf, right, y, TH.faint);
     right -= 16;
@@ -642,6 +703,13 @@ void ui_status(app *a) {
     if (d->nsteps && a->cur >= 1) {
         const srow *row = &d->rows[a->cur - 1];
         snprintf(buf, sizeof buf, "step %d/%d: %s (line %d)", a->cur, d->nsteps, row->op, row->line);
+        x += ui_text_fit(FONT_SMALL, buf, x, y, right - x, TH.text) + 10;
+    }
+    if (s && (s->nobjects > 1 || (s->cur_object < 0 && s->nobjects > 0)) && x < right - 60) {
+        vline(x, r.y + 7, r.height - 14, TH.border);
+        x += 10;
+        if (s->cur_object >= 0) snprintf(buf, sizeof buf, "object %s (%d of %d)", s->object_name, s->cur_object + 1, s->nobjects);
+        else snprintf(buf, sizeof buf, "current object empty (%d other%s)", s->nobjects, s->nobjects == 1 ? "" : "s");
         x += ui_text_fit(FONT_SMALL, buf, x, y, right - x, TH.text) + 10;
     }
     if (s && x < right - 60) {
@@ -763,6 +831,44 @@ void ui_overlays(app *a, const vframe *f) {
                 hud_text(FONT_UI, "nothing selected", x, y, (Color){255, 255, 255, 120});
             }
             y += 20;
+            if (s->nobjects > 1 || (s->cur_object < 0 && s->nobjects > 0)) { /* which object the step works on; the others are ghosts */
+                int others = s->nobjects - (s->cur_object >= 0);
+                float ow;
+                if (s->cur_object >= 0) {
+                    ow = hud_text(FONT_UI, "object ", x, y, (Color){255, 255, 255, 130});
+                    ow += hud_text(FONT_UI, s->object_name, x + ow, y, (Color){255, 255, 255, 230});
+                } else {
+                    ow = hud_text(FONT_UI, "the current object is empty", x, y, (Color){255, 255, 255, 160});
+                }
+                snprintf(buf, sizeof buf, "   %d other%s %s", others, others == 1 ? "" : "s", a->opt.others ? "ghosted (O hides)" : "hidden (O shows)");
+                hud_text(FONT_SMALL, buf, x + ow, y + 2, (Color){255, 255, 255, 120});
+                y += 20;
+            }
+            if (s->ntex) { /* images that can't be shown */
+                int i, shown = 0, bad = 0;
+                for (i = 0; i < s->ntex; i++) {
+                    const stex *t = &s->texs[i];
+                    int slot = tex_acquire(t->path, t->baked, t->alpha != STEX_OPAQUE), st = tex_state(slot);
+                    if (st == TEX_OK || st == TEX_LOADING || !t->nfaces) continue;
+                    bad++;
+                    if (shown == 3) continue;
+                    {
+                        char head[128], note[1400];
+                        Color c = tex_note(t, slot, note, sizeof note);
+                        snprintf(head, sizeof head, "texture %s: ", t->name);
+                        DrawRectangleRec((Rectangle){x, y + 4, 9, 9}, st == TEX_UNBAKED ? (Color){150, 152, 156, 255} : (Color){236, 0, 236, 255});
+                        hud_text_fit(FONT_SMALL, head, x + 15, y + 1, v.width * 0.3f, (Color){255, 255, 255, 170});
+                        hud_text_fit(FONT_SMALL, note, x + 15 + ui_measure(FONT_SMALL, head), y + 1, v.width * 0.5f, c);
+                    }
+                    shown++;
+                    y += 18;
+                }
+                if (bad > shown) {
+                    snprintf(buf, sizeof buf, "and %d more textures", bad - shown);
+                    hud_text(FONT_SMALL, buf, x + 15, y + 1, (Color){255, 255, 255, 120});
+                    y += 18;
+                }
+            }
         }
         /* a failed or unreached step */
         if (d->fail_step && a->cur >= d->fail_step) {
@@ -815,11 +921,13 @@ void ui_overlays(app *a, const vframe *f) {
         hud_text(FONT_UI, buf, rx - w, ty, (Color){255, 255, 255, 175});
         ty += 22;
         {
-            const char *chips[3];
+            const char *chips[5];
             int nc = 0, i;
             if (a->opt.xray) chips[nc++] = "X-ray";
             if (a->opt.wire) chips[nc++] = "Wireframe";
             if (!a->opt.edges) chips[nc++] = "Edges off";
+            if (!a->opt.textures && s && s->ntex) chips[nc++] = "Textures off";
+            if (!a->opt.others && s && s->nghost_tv) chips[nc++] = "Others hidden";
             for (i = 0; i < nc; i++) {
                 float cw = ui_measure(FONT_SMALL, chips[i]) + 16;
                 ui_panel((Rectangle){rx - cw, ty, cw, 19}, (Color){20, 22, 26, 170}, (Color){255, 255, 255, 40});
@@ -831,7 +939,7 @@ void ui_overlays(app *a, const vframe *f) {
 
     /* nothing to show */
     if (s && s->ntv == 0 && s->nloose == 0 && s->nmarkers == 0) {
-        const char *t = "Empty model at this step";
+        const char *t = s->nghost_tv ? "The current object is empty at this step" : "Empty model at this step";
         float w = ui_measure(FONT_UI, t);
         ui_text(FONT_UI, t, v.x + (v.width - w) / 2, v.y + v.height / 2 - 8, (Color){255, 255, 255, 120});
     }
@@ -915,6 +1023,8 @@ void ui_help(app *a) {
         {"W", "wireframe: show the triangulation"},
         {"E", "polygon edges on / off"},
         {"X", "x-ray: see the selection through the model"},
+        {"T", "textures on / off (off: material colors)"},
+        {"O", "other objects (ghosted) on / off"},
         {"H", "this help  (Esc closes it)"},
     };
     const int ns = (int)(sizeof steps / sizeof steps[0]), nc = (int)(sizeof camera / sizeof camera[0]),

@@ -1,4 +1,6 @@
-/* plob render / plob watch: turn a result into a renderer scene and draw the contact sheet. */
+/* plob render / plob watch: turn a result into a renderer scene and draw the contact sheet.
+ * The current object (what the shown step worked on) is drawn with its selection; --all adds the
+ * other exported objects. Textured faces show their textures (textures.c finds the files). */
 #include "plob_tools.h"
 #include "render.h"
 
@@ -20,6 +22,8 @@ typedef struct render_opts {
     const char *out;
     int at;
     int focus;
+    int all;          /* also draw every other exported object */
+    int untextured;   /* material colors only */
     int cell_w, cell_h;
 } render_opts;
 
@@ -31,6 +35,18 @@ uint32_t material_color(int index) {
     if (index <= 0) return 0xb4b8bd;
     return pal[(index - 1) % (int)(sizeof pal / sizeof pal[0])];
 }
+
+uint32_t face_base_color(const plob_result *r, int material) {
+    plob_material mt = plob_result_material(r, material);
+    if (!mt.defined) return material_color(material);
+    return ((uint32_t)(mt.color[0] * 255 + 0.5) << 16) | ((uint32_t)(mt.color[1] * 255 + 0.5) << 8) | (uint32_t)(mt.color[2] * 255 + 0.5);
+}
+
+/* Texture files of the last render: `plob watch` re-renders when one of them changes too (a new
+ * bake, an edited image). */
+#define WATCH_MAX 64
+static char watch_paths[WATCH_MAX][1024];
+static int nwatch;
 
 static int is_state_error(const char *code) {
     static const char *const codes[] = {"degenerate", "zero-area", "non-manifold-edge", "flipped", "duplicate-face",
@@ -46,8 +62,11 @@ typedef struct scene_buf {
     rn_line *lines;
     rn_point *points;
     rn_label3d *labels;
-    int nl, capl, np, capp, nlab;
-    char **labeltext;
+    rn_rgba *textures; /* views of the texset's images (not owned) */
+    int nt, nl, capl, np, capp, nlab;
+    int textured_sel;  /* selected faces include textured ones */
+    int nouv_faces;    /* faces of a textured material without UVs */
+    uint8_t *tex_used; /* per texture: drawn on some face */
 } scene_buf;
 
 static void add_line(scene_buf *s, const double *a, const double *b, uint32_t color, uint32_t flags) {
@@ -73,18 +92,68 @@ static void add_point(scene_buf *s, const double *p, uint32_t color, uint32_t fl
     s->np++;
 }
 
-/* Build the scene. Elements of diagnostics are highlighted (errors magenta, warnings orange). */
-static void build_scene(plob_result *r, rn_scene *sc, scene_buf *sb, double *sel_center, double *sel_radius) {
+/* Triangles of one object. Face ids are offset per object so the wire pass never merges faces of
+ * different objects. The current object carries the selection and the diagnostics' flags. */
+static void add_object_tris(plob_result *r, int obj, int is_cur, const uint8_t *fflag, const texset *ts, int face0, scene_buf *sb) {
     plob_mesh m;
     plob_tris t;
-    int i, k, nsel = 0;
+    int i, k;
+    plob_result_object_mesh(r, obj, &m);
+    plob_result_object_tris(r, obj, &t);
+    sb->tris = (rn_tri *)realloc(sb->tris, sizeof(rn_tri) * (size_t)(sb->nt + t.ntris + 1));
+    for (i = 0; i < t.ntris; i++) {
+        rn_tri *tr = &sb->tris[sb->nt + i];
+        int f = t.tri_face[i], mat = m.face_material[f];
+        plob_material mt = plob_result_material(r, mat);
+        memset(tr, 0, sizeof *tr);
+        for (k = 0; k < 3; k++) {
+            int v = t.indices[3 * i + k];
+            memcpy(tr->p[k], t.positions + 3 * v, sizeof(double) * 3);
+            memcpy(tr->n[k], t.normals + 3 * v, sizeof(double) * 3);
+            tr->uv[k][0] = t.uvs[2 * v];
+            tr->uv[k][1] = t.uvs[2 * v + 1];
+        }
+        tr->color = face_base_color(r, mat);
+        tr->face = face0 + f;
+        tr->tex = -1;
+        if (is_cur) {
+            tr->flags = fflag[f];
+            if (m.selection_kind == PLOB_FACE && m.face_selected[f]) tr->flags |= RN_SELECTED;
+        }
+        if (ts && mt.texture_index >= 0 && mt.texture_index < ts->n) {
+            if (m.face_flags[f] & PLOB_FACE_HAS_UV) {
+                tr->flags |= RN_TEXTURED;
+                if (material_see_through(&mt)) tr->flags |= RN_CUTOUT; /* 'blend' drawn as cutout too */
+                tr->tex = mt.texture_index;
+                sb->tex_used[mt.texture_index] = 1;
+                if (tr->flags & RN_SELECTED) sb->textured_sel = 1;
+            } else if (i == 0 || t.tri_face[i - 1] != f) { /* triangles come face by face */
+                sb->nouv_faces++;
+            }
+        }
+    }
+    sb->nt += t.ntris;
+    for (i = 0; i < m.nloose; i++) {
+        double a[3], b[3];
+        memcpy(a, m.positions + 3 * m.loose_edges[2 * i], sizeof a);
+        memcpy(b, m.positions + 3 * m.loose_edges[2 * i + 1], sizeof b);
+        add_line(sb, a, b, 0x303030, 0);
+    }
+}
+
+/* Build the scene: the current object with its selection and diagnostics (errors magenta,
+ * warnings orange), and with `all` every other exported object. ts: textures, or NULL. */
+static void build_scene(plob_result *r, int all, const texset *ts, rn_scene *sc, scene_buf *sb, double *sel_center, double *sel_radius) {
+    plob_mesh m;
+    int i, k, nsel = 0, cur = plob_result_current_object(r), nobj = plob_result_object_count(r), face0 = 0;
     uint8_t *fflag;
     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
     memset(sb, 0, sizeof *sb);
-    plob_result_mesh(r, &m);
-    plob_result_tris(r, &t);
+    memset(&m, 0, sizeof m);
+    if (cur >= 0) plob_result_object_mesh(r, cur, &m);
+    sb->tex_used = (uint8_t *)calloc((size_t)(ts ? ts->n : 0) + 1, 1);
     fflag = (uint8_t *)calloc((size_t)m.nfaces + 1, 1);
-    for (i = 0; i < plob_result_diag_count(r); i++) {
+    for (i = 0; cur >= 0 && i < plob_result_diag_count(r); i++) {
         const plob_diag *d = plob_result_diag(r, i);
         uint32_t fl = d->severity == PLOB_ERROR ? RN_ERROR : d->severity == PLOB_WARNING ? RN_WARNING : 0;
         if (!fl || d->transient) continue;
@@ -97,27 +166,17 @@ static void build_scene(plob_result *r, rn_scene *sc, scene_buf *sb, double *sel
                 add_point(sb, m.positions + 3 * d->elems[k], fl == RN_ERROR ? 0xff00ff : 0xff9900, RN_SELECTED);
         }
     }
-    sb->tris = (rn_tri *)calloc((size_t)t.ntris + 1, sizeof(rn_tri));
-    for (i = 0; i < t.ntris; i++) {
-        rn_tri *tr = &sb->tris[i];
-        int f = t.tri_face[i];
-        for (k = 0; k < 3; k++) {
-            int v = t.indices[3 * i + k];
-            memcpy(tr->p[k], t.positions + 3 * v, sizeof(double) * 3);
-            memcpy(tr->n[k], t.normals + 3 * v, sizeof(double) * 3);
-        }
-        {
-            plob_material mt = plob_result_material(r, m.face_material[f]);
-            tr->color = mt.defined ? ((uint32_t)(mt.color[0] * 255 + 0.5) << 16) | ((uint32_t)(mt.color[1] * 255 + 0.5) << 8) |
-                                         (uint32_t)(mt.color[2] * 255 + 0.5)
-                                   : material_color(m.face_material[f]);
-        }
-        tr->face = f;
-        tr->flags = fflag[f];
-        if (m.selection_kind == PLOB_FACE && m.face_selected[f]) tr->flags |= RN_SELECTED;
+    if (cur >= 0) {
+        add_object_tris(r, cur, 1, fflag, ts, 0, sb);
+        face0 = m.nfaces;
     }
-    for (i = 0; i < m.nloose; i++)
-        add_line(sb, m.positions + 3 * m.loose_edges[2 * i], m.positions + 3 * m.loose_edges[2 * i + 1], 0x303030, 0);
+    for (i = 0; all && i < nobj; i++) {
+        plob_mesh om;
+        if (i == cur || !plob_result_object(r, i).exported) continue;
+        plob_result_object_mesh(r, i, &om);
+        add_object_tris(r, i, 0, NULL, ts, face0, sb);
+        face0 += om.nfaces;
+    }
     /* selection: edges and vertices; also its bounds for --focus */
     for (i = 0; i < m.nverts; i++) {
         int on = 0;
@@ -128,12 +187,7 @@ static void build_scene(plob_result *r, rn_scene *sc, scene_buf *sb, double *sel
         for (i = 0; i < m.nselected_edges; i++)
             add_line(sb, m.positions + 3 * m.selected_edges[2 * i], m.positions + 3 * m.selected_edges[2 * i + 1], 0xff7a00, RN_SELECTED);
     for (i = 0; i < m.nverts; i++) {
-        int on = 0;
-        if (m.selection_kind == PLOB_VERT) on = m.vert_selected[i];
-        else if (m.selection_kind == PLOB_FACE) {
-            /* vertices of selected faces */
-        }
-        if (!on) continue;
+        if (!(m.selection_kind == PLOB_VERT && m.vert_selected[i])) continue;
         for (k = 0; k < 3; k++) {
             double x = m.positions[3 * i + k];
             if (!nsel || x < lo[k]) lo[k] = x;
@@ -184,8 +238,14 @@ static void build_scene(plob_result *r, rn_scene *sc, scene_buf *sb, double *sel
     }
     free(fflag);
     memset(sc, 0, sizeof *sc);
+    if (ts && ts->n) {
+        sb->textures = (rn_rgba *)calloc((size_t)ts->n, sizeof(rn_rgba));
+        for (i = 0; i < ts->n; i++) sb->textures[i] = ts->t[i].img;
+        sc->textures = sb->textures;
+        sc->ntextures = ts->n;
+    }
     sc->tris = sb->tris;
-    sc->ntris = t.ntris;
+    sc->ntris = sb->nt;
     sc->lines = sb->lines;
     sc->nlines = sb->nl;
     sc->points = sb->points;
@@ -200,9 +260,11 @@ static void free_scene(scene_buf *sb) {
     free(sb->lines);
     free(sb->points);
     free(sb->labels);
+    free(sb->textures);
+    free(sb->tex_used);
 }
 
-static const char *base_name(const char *path) {
+const char *base_name(const char *path) {
     const char *s = strrchr(path, '/');
 #if defined(_WIN32)
     const char *b = strrchr(path, '\\');
@@ -219,7 +281,8 @@ static int render_file(const char *path, const render_opts *o) {
     rn_view views[6];
     rn_sheet_opts so;
     rn_image img;
-    char out[1024], title[512], footer[4096];
+    texset ts;
+    char out[1024], title[512], footer[8192];
     double sel_c[3] = {0, 0, 0}, sel_r = 0;
     int i, nviews, failed_step = 0, k, shown_state;
     size_t fl = 0;
@@ -252,7 +315,10 @@ static int render_file(const char *path, const render_opts *o) {
             plob_result_free(prev);
         }
     }
-    build_scene(r, &sc, &sb, sel_c, &sel_r);
+    memset(&ts, 0, sizeof ts);
+    if (!o->untextured) texset_load(&ts, r, path, NULL);
+    for (nwatch = 0; nwatch < ts.n && nwatch < WATCH_MAX; nwatch++) snprintf(watch_paths[nwatch], sizeof watch_paths[nwatch], "%s", ts.t[nwatch].path);
+    build_scene(r, o->all, o->untextured ? NULL : &ts, &sc, &sb, sel_c, &sel_r);
     nviews = rn_standard_views(views);
     if (o->focus && sel_r > 0)
         for (i = 0; i < nviews; i++) {
@@ -271,18 +337,37 @@ static int render_file(const char *path, const render_opts *o) {
         else if (m.selection_kind == PLOB_VERT)
             for (i = 0; i < m.nverts; i++) sel += m.vert_selected[i] != 0;
         else sel = m.nselected_edges;
-        snprintf(title, sizeof title, "%s   after step %d/%d%s%s (line %d)   %d verts  %d faces   selected: %d %s", base_name(path), s, n,
-                 si.op ? ": " : "", si.op ? si.op : "", si.line, m.nverts, m.nfaces, sel,
+        char objname[160] = "";
+        int nobj = plob_result_object_count(r), cur = plob_result_current_object(r);
+        if (nobj > 1 || (nobj == 1 && strcmp(plob_result_object(r, 0).name, "main") != 0))
+            snprintf(objname, sizeof objname, "  object '%s'", cur >= 0 ? plob_result_object(r, cur).name : "(empty)");
+        snprintf(title, sizeof title, "%s%s   after step %d/%d%s%s (line %d)   %d verts  %d faces   selected: %d %s", base_name(path), objname,
+                 s, n, si.op ? ": " : "", si.op ? si.op : "", si.line, m.nverts, m.nfaces, sel,
                  m.selection_kind == PLOB_FACE ? "faces" : m.selection_kind == PLOB_EDGE ? "edges" : "verts");
         for (k = 0; k < plob_result_diag_count(r) && fl + 200 < sizeof footer; k++) {
             const plob_diag *d = plob_result_diag(r, k);
             if (d->severity == PLOB_INFO || d->transient) continue;
             fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "%s [%s] %s\n", plob_severity_name(d->severity), d->code, d->message);
         }
-        if (fl + 160 < sizeof footer)
+        /* objects other than the shown ones, textures that can't be drawn */
+        if (nobj > 1 && fl + 600 < sizeof footer) {
+            fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "objects:");
+            for (i = 0; i < nobj && fl + 200 < sizeof footer; i++) {
+                plob_object ob = plob_result_object(r, i);
+                const char *st = i == cur ? "shown, current" : (o->all && ob.exported) ? "shown" : ob.exported ? "hidden: --all shows it" : "not exported, hidden";
+                fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "%s %s (%s)", i ? "," : "", ob.name, st);
+            }
+            fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "\n");
+        }
+        for (i = 0; i < ts.n && fl + 200 < sizeof footer; i++)
+            if (sb.tex_used[i] && ts.t[i].note[0]) fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "%s\n", ts.t[i].note);
+        if (sb.nouv_faces && fl + 200 < sizeof footer)
+            fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "%d face%s of a textured material %s no UVs and show%s the material color (uv.box, uv.fit, uv.unwrap ...)\n",
+                                   sb.nouv_faces, sb.nouv_faces == 1 ? "" : "s", sb.nouv_faces == 1 ? "has" : "have", sb.nouv_faces == 1 ? "s" : "");
+        if (fl + 200 < sizeof footer)
             fl += (size_t)snprintf(footer + fl, sizeof footer - fl,
-                                   "red: selected faces (hatched where hidden)  orange: selected edges  blue tint: back faces%s",
-                                   plob_result_marker_count(r) ? "  blue dots: markers" : "");
+                                   "red: selected faces (%shatched where hidden)  orange: selected edges  blue tint: back faces%s",
+                                   sb.textured_sel ? "textured ones too, " : "", plob_result_marker_count(r) ? "  blue dots: markers" : "");
         if (fl && footer[fl - 1] == '\n') footer[--fl] = 0;
         if (!fl) footer[0] = 0;
     }
@@ -295,6 +380,7 @@ static int render_file(const char *path, const render_opts *o) {
     if (rn_render_sheet(&sc, views, nviews, &so, &img) != 0) {
         fprintf(stderr, "plob: render failed\n");
         free_scene(&sb);
+        texset_free(&ts);
         plob_result_free(r);
         plob_program_free(p);
         return 1;
@@ -317,6 +403,7 @@ static int render_file(const char *path, const render_opts *o) {
     }
     rn_free(&img);
     free_scene(&sb);
+    texset_free(&ts);
     plob_result_free(r);
     plob_program_free(p);
     return k;
@@ -333,6 +420,8 @@ static int parse_render_opts(int argc, char **argv, render_opts *o, const char *
         if (!strcmp(argv[i], "-o") && i + 1 < argc) o->out = argv[++i];
         else if (!strcmp(argv[i], "--at") && i + 1 < argc) o->at = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--focus")) o->focus = 1;
+        else if (!strcmp(argv[i], "--all")) o->all = 1;
+        else if (!strcmp(argv[i], "--untextured")) o->untextured = 1;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d", &o->cell_w, &o->cell_h) != 2) return 0;
         } else if (argv[i][0] == '-') {
@@ -347,7 +436,7 @@ int cmd_render(int argc, char **argv) {
     render_opts o;
     const char *file;
     if (!parse_render_opts(argc, argv, &o, &file)) {
-        fprintf(stderr, "usage: plob render FILE [-o OUT.png] [--at STEP] [--focus] [--size WxH]\n");
+        fprintf(stderr, "usage: plob render FILE [-o OUT.png] [--at STEP] [--focus] [--all] [--untextured] [--size WxH]\n");
         return 2;
     }
     return render_file(file, &o);
@@ -363,6 +452,14 @@ static long long mtime_of(const char *path) {
 #endif
 }
 
+/* The model's and its textures' modification times, folded into one number. */
+static long long watch_stamp(const char *file) {
+    long long s = mtime_of(file);
+    int i;
+    for (i = 0; i < nwatch; i++) s = s * 31 + mtime_of(watch_paths[i]);
+    return s;
+}
+
 int cmd_watch(int argc, char **argv) {
     render_opts o;
     const char *file;
@@ -372,11 +469,11 @@ int cmd_watch(int argc, char **argv) {
         return 2;
     }
     for (;;) {
-        long long t = mtime_of(file);
+        long long t = watch_stamp(file);
         if (t != last) {
-            last = t;
             printf("---- %s\n", file);
             render_file(file, &o);
+            last = watch_stamp(file); /* with the texture list of this render */
             fflush(stdout);
         }
 #if defined(_WIN32)

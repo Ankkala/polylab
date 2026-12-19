@@ -20,6 +20,9 @@ static const opdef OPS[] = {
     {"allow", op_allow, 0, "downgrade warning codes to info", {{"codes", T_STRS, PR, 0}}},
     {"seed", op_seed, 0, "seed for the random operations that follow", {{"value", T_INT, PR, 0}}},
     {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0}}},
+    {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0}}},
+    {"texture", op_texture, 0, "declare a texture: an image file, or a bake target", {{"name", T_STR, PR, 0}, {"file", T_STR, 0, 0},
+        {"size", T_VEC2, 0, 0}, {"tile", T_NUM_OR_VEC2, 0, 0}}},
     {"cursorTo", op_cursor_to, 0, "place the 3D cursor", {{"point", T_VEC3, PR, 0}}},
     {"cursorToSelected", op_cursor_to_selected, 0, "3D cursor to the selection", {{"pivot", T_ENUM, 0, "median|bounds"}}},
 
@@ -109,7 +112,8 @@ static const opdef OPS[] = {
     /* ---------------------------------------------------------------- attributes and shading */
     {"material", op_material, 0, "assign a material to the selected faces", {{"name", T_STR, PR, 0}}},
     {"material.define", op_material_define, 0, "set a material's properties", {{"name", T_STR, PR, 0}, {"color", T_VEC3, 0, 0},
-        {"metallic", T_NUM, 0, 0}, {"roughness", T_NUM, 0, 0}, {"emit", T_VEC3, 0, 0}, {"texture", T_STR, 0, 0}}},
+        {"metallic", T_NUM, 0, 0}, {"roughness", T_NUM, 0, 0}, {"emit", T_VEC3, 0, 0}, {"texture", T_STR, 0, 0},
+        {"alpha", T_ENUM, 0, "opaque|cutout|blend"}}},
     {"tag", op_tag, 0, "tag the selected faces", {{"name", T_STR, PR, 0}}},
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
@@ -122,9 +126,25 @@ static const opdef OPS[] = {
     {"uv.box", op_uv_box, 0, "cube projection", {{"along", T_ENUM, 0, "x|y|z|long"}, {"scale", T_NUM, 0, 0}, {"offset", T_VEC2, 0, 0}, {"center", T_VEC2, 0, 0}}},
     {"uv.planar", op_uv_planar, 0, "planar projection", {{"normal", T_DIR, 0, 0}, {"along", T_DIR, 0, 0}, {"scale", T_NUM, 0, 0}, {"offset", T_VEC2, 0, 0}, {"center", T_VEC2, 0, 0}}},
     {"uv.cylinder", op_uv_cylinder, 0, "cylindrical projection", {{"axis", T_AXIS, 0, 0}, {"center", T_VEC3, 0, 0}, {"radius", T_NUM, 0, 0}}},
+    {"uv.fit", op_uv_fit, 0, "map the selected faces onto a rectangle of the texture", {{"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0},
+        {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}}},
+    {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
+        {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}}},
+    {"uv.unwrap", op_uv_unwrap, 0, "cut charts by angle and seams, project and pack them", {{"angle", T_NUM, 0, 0}, {"margin", T_NUM, 0, 0},
+        {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
+    {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
+        {"rect", T_RECT, 0, 0}, {"turn", T_BOOL, 0, 0}}},
+    {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
     {"uv.scale", op_uv_scale, 0, "scale UVs about the origin", {{"factor", T_NUM_OR_VEC2, PR, 0}}},
-    {"uv.rotate", op_uv_rotate, 0, "rotate UVs about the origin", {{"degrees", T_NUM, PR, 0}}},
+    {"uv.rotate", op_uv_rotate, 0, "rotate UVs about the origin (clockwise in the image)", {{"degrees", T_NUM, PR, 0}}},
+
+    /* ---------------------------------------------------------------- baking */
+    {"bake", op_bake, 0, "render an object onto the selected faces' UVs, into a texture", {{"texture", T_STR, PR, 0}, {"from", T_STR, REQ, 0},
+        {"map", T_ENUM, 0, "lit|albedo|ao|normal"}, {"sun", T_DIR, 0, 0}, {"sunColor", T_VEC3, 0, 0}, {"sky", T_VEC3, 0, 0},
+        {"ground", T_VEC3, 0, 0}, {"sunAngle", T_NUM, 0, 0}, {"aoDistance", T_NUM, 0, 0}, {"samples", T_INT, 0, 0},
+        {"supersample", T_INT, 0, 0}, {"cage", T_NUM, 0, 0}, {"reach", T_NUM, 0, 0}, {"padding", T_INT, 0, 0}, {"seed", T_INT, 0, 0},
+        {"floor", T_BOOL, 0, 0}}},
 };
 
 #undef POS
@@ -171,6 +191,8 @@ static const char *type_name(const pdef *p) {
     case T_REC: return "record {...}";
     case T_INT_OR_VEC3: return "whole number | [nx, ny, nz]";
     case T_INT_OR_VEC2: return "whole number | [nx, ny]";
+    case T_RECT: return "[x0, y0, x1, y1]";
+    case T_VEC2S: return "[[x, y], ...]";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";
     default: return "value";

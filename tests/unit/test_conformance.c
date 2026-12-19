@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 
 static char *slurp(const char *path, size_t *len) {
@@ -22,7 +23,72 @@ static char *slurp(const char *path, size_t *len) {
     return b;
 }
 
-int main(void) {
+/* FNV-1a 64 over every bake of the result, in order (RGBA8 bytes; file textures not loaded). */
+static int bake_hash(plob_result *r, char *out) {
+    uint64_t h = 0xcbf29ce484222325ULL;
+    int i, k;
+    for (i = 0; i < plob_result_bake_count(r); i++) {
+        plob_bake_info b = plob_result_bake(r, i);
+        size_t n = (size_t)b.width * (size_t)b.height * 4, j;
+        uint8_t *px = (uint8_t *)malloc(n);
+        char err[256];
+        if (!px || plob_bake(r, i, NULL, NULL, px, err, sizeof err) != 0) {
+            free(px);
+            return 1;
+        }
+        for (j = 0; j < n; j++) {
+            h ^= px[j];
+            h *= 0x100000001b3ULL;
+        }
+        free(px);
+    }
+    for (k = 0; k < 16; k++) out[k] = "0123456789abcdef"[(h >> (60 - 4 * k)) & 15];
+    out[16] = 0;
+    return 0;
+}
+
+/* tests/conformance/bakes.txt: "HASH  PATH" lines pin the baked images of a model. */
+static int check_bakes(int print) {
+    FILE *f = fopen("tests/conformance/bakes.txt", "r");
+    char line[1200];
+    int total = 0, bad = 0;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        char hash[64], path[1024], got[17];
+        size_t len;
+        char *src;
+        plob_program *p;
+        plob_result *r;
+        if (line[0] == '#' || sscanf(line, "%63s %1023s", hash, path) != 2) continue;
+        total++;
+        src = slurp(path, &len);
+        if (!src) {
+            printf("MISSING  %s\n", path);
+            bad++;
+            continue;
+        }
+        p = plob_load(src, len, path);
+        r = plob_run(p, PLOB_ALL_STEPS);
+        if (!plob_result_ok(r) || bake_hash(r, got)) {
+            printf("ERROR    %s (bakes)\n", path);
+            bad++;
+        } else if (print) {
+            printf("%s  %s\n", got, path);
+        } else if (strcmp(got, hash) != 0) {
+            printf("MISMATCH %s bakes: expected %s, got %s\n", path, hash, got);
+            bad++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+        free(src);
+    }
+    fclose(f);
+    if (!print) printf("bakes: %d/%d files match\n", total - bad, total);
+    return bad;
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--print-bakes")) return check_bakes(1);
     FILE *f = fopen("tests/conformance/expected.txt", "r");
     char line[1200];
     int total = 0, bad = 0;
@@ -63,5 +129,6 @@ int main(void) {
     }
     fclose(f);
     printf("conformance: %d/%d files match\n", total - bad, total);
+    bad += check_bakes(0);
     return bad != 0 || total == 0;
 }

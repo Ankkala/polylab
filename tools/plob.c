@@ -5,7 +5,9 @@
  *   plob steps FILE             one line per step: what it changed
  *   plob hash FILE...           canonical result hash (conformance)
  *   plob dump FILE              canonical text dump of the result
- *   plob export FILE -o OUT     .obj or .glb
+ *   plob export FILE -o OUT     .obj or .glb, with textures
+ *   plob uv FILE [opts]         UV layout sheet: textures, face UVs, pixel rulers
+ *   plob bake FILE [opts]       compute the file's bakes into out/bake/ (tools/paths.c)
  *   plob ops [NAME]             the operations and their options
  *   plob watch FILE [opts]      re-render whenever the file changes
  */
@@ -271,13 +273,23 @@ static int usage(void) {
     fprintf(stderr,
             "usage: plob COMMAND ...\n"
             "  check FILE... [--json]     run, print diagnostics and a summary (exit 1 on errors)\n"
-            "  render FILE [-o OUT.png] [--at STEP] [--focus] [--size WxH]\n"
+            "  render FILE [-o OUT.png] [--at STEP] [--focus] [--all] [--untextured] [--size WxH]\n"
             "                             contact sheet: front/right/top with coordinate grids and three\n"
-            "                             perspective views; the selection is red\n"
+            "                             perspective views; the selection is red; textures drawn from their\n"
+            "                             files (baked ones from out/bake/); --all adds the other\n"
+            "                             exported objects to the current one\n"
+            "  uv FILE [-o OUT.png] [--at STEP]\n"
+            "                             UV layout of the current object over its textures, with pixel\n"
+            "                             rulers (out/NAME.uv.png) and pixel rectangles per UV island\n"
+            "  bake FILE [--threads N] [-o DIR]\n"
+            "                             run the file's bakes; texture T goes to DIR/NAME.T.png (default\n"
+            "                             DIR: out/bake/ at the top of the model's repository, then the\n"
+            "                             model's own path, e.g. out/bake/models/car.carTex.png)\n"
             "  steps FILE                 one line per step: counts and selection after it\n"
             "  hash FILE...               canonical result hash\n"
             "  dump FILE [--at STEP]      canonical text dump of the mesh\n"
-            "  export FILE -o OUT [--zup] .obj (with .mtl) or .glb (binary glTF); Y up unless --zup\n"
+            "  export FILE -o OUT [--zup] .obj (with .mtl) or .glb (binary glTF, textures embedded); the\n"
+            "                             exported objects; Y up unless --zup\n"
             "  ops [NAME]                 the operations and their options\n"
             "  watch FILE [render options] re-render on every change\n");
     return 2;
@@ -293,6 +305,8 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "render")) return cmd_render(argc - 2, argv + 2);
     if (!strcmp(argv[1], "watch")) return cmd_watch(argc - 2, argv + 2);
     if (!strcmp(argv[1], "export")) return cmd_export(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "uv")) return cmd_uv(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "bake")) return cmd_bake(argc - 2, argv + 2);
     return usage();
 }
 

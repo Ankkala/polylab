@@ -108,6 +108,83 @@ render shows the six, instead of silently extruding the wrong faces later.
   make later selections harder.
 - **Name the intent in comments** above each block. People read the file as a recipe.
 
+## Textures and baking: the steps
+
+```
+texture 'page', file: 'page.png', size: [256, 256]      # an image next to the model
+texture 'wallTile', size: [128, 256], tile: [1, 2.4]     # no file: a bake target, 1 m x 2.4 m per repeat
+material.define 'hull', texture: 'page'                  # color defaults to white with a texture
+material.define 'mg', texture: 'page', alpha: 'cutout'   # see-through where the texture is
+object 'high', from: 'low', export: false                # a second mesh: here a copy to add detail to
+object 'low'                                             # switch back
+```
+
+| operation | |
+| --- | --- |
+| `uv.fit pixels: [x0, y0, x1, y1]` | the selected faces, projected flat, fill that rectangle of the texture (`rect:` in 0..1 units; values past 1 repeat the texture). `rotate: 90`, `flip: 'u'` when the image is turned. The way to place a polygon on a texture page. |
+| `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data. |
+| `uv.box`, `uv.planar`, `uv.cylinder` | world-space projections, one repeat per `tile` meters: for tiling textures |
+| `uv.unwrap angle: 45, margin: 2` | cut the faces into flat charts and pack them without overlap: the layout for a bake |
+| `uv.mirror 'x'` | the selected faces take the UVs of their mirror images, so both halves share texels |
+| `uv.pack`, `uv.move`, `uv.scale`, `uv.rotate` | repack islands (mirrored and copied ones stay shared), or nudge UVs |
+| `bake 'wallTile', from: 'high'` | render object `high` onto the selected faces' UVs. `map: 'lit'` (default: sun, sky, ground, a floor and one bounce), `'albedo'`, `'ao'`, `'normal'`; `sun:`, `cage:` and `reach:` (how far from the low surface rays look for the high one) |
+
+Recipes:
+
+- **Remaking a model from a texture atlas:** one `uv.fit pixels:` per polygon group, or
+  `uv.set` with the original polygon's corners and pixels. Find the rectangles with `plob uv`.
+- **High to low bake:** model `low`, unwrap it, `object 'high', from: 'low', export: false`, add
+  detail to `high` (inset, extrude, materials), switch back to `low`, select the faces that own
+  the texture, `bake`. Give `high` its own plain materials first: a face of the copy left in
+  `low`'s textured material bakes as plain white. Keep `high` close to `low`'s surface; raise `cage`/`reach` when detail
+  stands out or sinks in further than 0.1 m.
+- **Symmetry:** unwrap the right half (`where: f => f.x > -0.001`), then select the left half and
+  `uv.mirror 'x'`. Bake with only the right half selected. Copies made after UVs exist (`mirror`,
+  `array`, `duplicate`) keep their UVs and share the texels too.
+- **Repeating tiles:** declare the tile texture with `tile:` and give each wall
+  `uv.fit rect: [0, 0, N, 1]` to repeat it N times. Bake with one wall as the owner: the first repeat of
+  its UVs owns the texels, later repeats only fill what it leaves.
+
+## Textures and baking: the tools
+
+These are the commands you check textured work with.
+
+- **UV conventions.** u goes right, v goes **down**, (0, 0) is the image's top-left corner, so
+  pixel x = u * width and y = v * height, as in an image editor. A face mapped with `uv.fit` or a
+  projection reads upright and unmirrored seen from outside. Outside 0..1 the texture repeats.
+- **`plob uv model.plob`** writes `out/model.uv.png`: one panel per texture the current object
+  uses, the image with rulers and a grid in texture pixels (the units of
+  `uv.fit pixels: [x0, y0, x1, y1]`, which need `size:` on the texture), every face's UV outline,
+  selected faces filled red with their pixel rectangle in the panel header, and faces whose UVs
+  overlap others (mirrored or reused texture space) tinted blue and labelled `shared`. Islands are
+  labelled with their tag and normal direction (`hull +x`). Faces that repeat the texture are
+  listed under the panel. It also prints every island's pixel rectangle as text. The loop:
+  find the region you want in the sheet, read its pixel rectangle off the rulers, select the faces,
+  `uv.fit pixels: [...]`, run `plob uv` again. `--at N` shows the state after step N.
+- **`plob render`** draws textures: file textures are read relative to the model file. Selected
+  faces stay in the selection colour even when textured, so end with `select.none` to see the
+  textures everywhere. A **gray checker** is a bake target that hasn't been baked yet, a **magenta
+  checker** a missing or unreadable file; the footer says which, and also notes faces of a
+  textured material that have no UVs and images whose size differs from the declared `size:`.
+  `--untextured` draws material colours only. Only the current object (the one the last step
+  worked on) is drawn; `--all` adds the other exported objects.
+- **Cutouts.** Materials with `alpha: 'cutout'` drop texels with alpha below 0.5. Palette PNGs
+  without transparency (as some games' texture pages) use palette index 0 as the transparent
+  colour.
+- **`plob bake model.plob [--threads N] [-o DIR]`** runs every `bake` step in order and writes
+  texture T to **`out/bake/` at the top of the repository**, under the model's own path:
+  `models/house.plob` -> `out/bake/models/house.T.png` (outside a repository, `out/bake/` next to
+  the model; `-o DIR` writes `DIR/house.T.png` instead). Baked textures are build outputs, like
+  renders: don't commit them, the `.plob` is the source. `plob render`, `plob uv`, `plob export`
+  and the Studio read them from there. Run it again after changing the source object, the
+  target's UVs or the bake step. It uses every CPU by default and gives the same pixels with any
+  thread count.
+- **`plob export model.plob -o model.glb`** writes the exported objects (not `export: false` ones)
+  with UVs, their textures embedded and cutouts as alpha masks. `.obj` writes `vt` and an MTL whose
+  `map_Kd` points at the image files.
+- In **Polylab Studio**, `T` toggles textures and `O` shows or hides the other objects (ghosted).
+  Textures reload when their files change, so a re-bake shows up by itself.
+
 ## Diagnostics you'll meet
 
 | code | meaning, and what to do |
@@ -118,4 +195,5 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `topology` | the operation can't work on this selection (e.g. a loop cut whose ring leaves the plane: use `near:` or `selected: true`) |
 | `non-manifold-edge`, `flipped`, `zero-area` | the step broke the mesh. Undo the idea or change the selection. |
 | `non-planar`, `coincident`, `bowtie`, `inverted` | warnings: usually a sign of a wrong pivot or a fold. `allow 'code'` silences one on purpose. |
+| `bake-untextured` | faces of the bake's source are in a textured material whose texture the bake can't use (no UVs, or a texture without a file, such as a bake target), so they bake as the plain material color: white by default. Usually the detail object kept the low object's materials: give it its own. |
 | `boundary` | open edges. That's fine for cards and planes, but with `expect closed: true` it's a warning. |

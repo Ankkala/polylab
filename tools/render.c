@@ -4,7 +4,9 @@
  * integer edge functions (top-left fill rule) into a 3x3 supersampled buffer, box-downsample into
  * the sheet, then draw text at final resolution. Depth, colour and coverage are integer after the
  * snap; the double-precision parts use only + - * / sqrt floor in a fixed order with contraction
- * disabled, so the same scene gives the same bytes on every IEEE 754 platform.
+ * disabled, so the same scene gives the same bytes on every IEEE 754 platform. Textures are
+ * sampled perspective-correctly (u/z, v/z and 1/z interpolated, divided per sample, all in
+ * double) from integer mipmaps with integer bilinear weights.
  */
 #pragma STDC FP_CONTRACT OFF
 #if defined(__FAST_MATH__)
@@ -29,6 +31,8 @@ extern const uint8_t rn_font_glyphs[95][10];
 #define DBASE 268435456.0         /* depth values: scene maps into [DBASE, DBASE + DRANGE], larger = nearer */
 #define DRANGE 1073741824.0
 #define DEPTH_BIAS 6000000        /* lines/points beat surfaces within ~0.56% of the depth range */
+#define BACK_BIAS 1500000.0       /* back faces lose depth ties to front faces (two-sided cards made of
+                                     two faces back to back) */
 #define GUARD 268435456.0         /* |coordinate * SUB| beyond this goes through 2D clipping */
 #define MAX_CELL 2048            /* per-view pixel cap (the 3x3 sample buffers grow with its square) */
 #define PERSP_DIST 3.8            /* perspective camera distance in framing radii */
@@ -52,7 +56,8 @@ extern const uint8_t rn_font_glyphs[95][10];
 /* per-sample flags */
 enum { F_GEOM = 1, F_SEL = 2, F_XRAY = 4 };
 /* raster modes */
-enum { M_SURF, M_LINE, M_TOP, M_XRAY, M_OVER };
+enum { M_SURF, M_LINE, M_TOP, M_XRAY, M_OVER, M_TEX };
+#define SHADE_ONE 192             /* M_TEX: shading value that leaves a texel as it is (room for highlights) */
 
 /* ------------------------------------------------------------------ small helpers */
 
@@ -219,12 +224,26 @@ typedef struct rvert {
     double x, y; /* sample units (sample i covers [i, i+1)) */
     double d;    /* depth value, larger = nearer */
     double c[3]; /* colour 0..255 */
+    double q, s, t; /* texture: q = 1/z (1 in ortho views), s = u * q, t = v * q: affine on screen */
 } rvert;
+
+/* A texture with its mipmaps (level 0 is the scene's image, not owned). */
+#define MAX_LEVELS 16
+typedef struct tmip {
+    int nlev;
+    int w[MAX_LEVELS], h[MAX_LEVELS];
+    const uint8_t *px[MAX_LEVELS];
+} tmip;
 
 typedef struct rmode {
     int mode;
-    uint8_t flag; /* M_SURF: flags stored with the sample */
+    uint8_t flag; /* M_SURF, M_TEX: flags stored with the sample */
     int alpha;    /* M_TOP: blend weight (0..256) where the element is hidden */
+    const tmip *tex;  /* M_TEX: texture; the colour planes carry the shading (SHADE_ONE = 1) */
+    uint32_t tint;    /* M_TEX: blended over the shaded texel with weight tint_a (0..256) */
+    int tint_a;
+    int duo;          /* M_TEX: texel brightness in the tint colour (selected faces) */
+    int cut;          /* M_TEX: alpha test, texels with alpha below 128 are holes */
 } rmode;
 
 static int64_t floordiv(int64_t a, int64_t b) { /* b > 0 */
@@ -258,6 +277,100 @@ static uint32_t pack_rgb(const double c[3]) {
 
 static void raster_tri(rbuf *b, const rvert *a0, const rvert *a1, const rvert *a2, const rmode *m);
 
+/* ------------------------------------------------------------------ textures */
+
+/* Texel at (u, v) of a level: wrapped (the texture repeats), nearest or bilinear with 8-bit
+ * integer weights. Returns 0xAARRGGBB. With `cut` (alpha-tested triangles) the colour is
+ * interpolated weighted by alpha, so transparent texels don't bleed their colour into the edge. */
+static uint32_t tex_fetch(const tmip *t, int lev, int nearest, int cut, double u, double v) {
+    int w = t->w[lev], h = t->h[lev], x0, y0, x1, y1, wx, wy, c;
+    const uint8_t *px = t->px[lev], *p00, *p10, *p01, *p11;
+    uint32_t out = 0;
+    double x, y, fx, fy;
+    if (!(u > -1e7 && u < 1e7)) u = 0.0; /* also NaN */
+    if (!(v > -1e7 && v < 1e7)) v = 0.0;
+    u -= floor(u);
+    v -= floor(v);
+    if (nearest) {
+        const uint8_t *p;
+        x0 = (int)(u * (double)w);
+        y0 = (int)(v * (double)h);
+        if (x0 >= w) x0 = w - 1;
+        if (y0 >= h) y0 = h - 1;
+        p = px + 4 * ((size_t)y0 * (size_t)w + (size_t)x0);
+        return ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+    }
+    x = u * (double)w - 0.5;
+    y = v * (double)h - 0.5;
+    fx = floor(x);
+    fy = floor(y);
+    wx = (int)((x - fx) * 256.0);
+    wy = (int)((y - fy) * 256.0);
+    x0 = (int)fx;
+    y0 = (int)fy;
+    if (x0 < 0) x0 += w;
+    if (y0 < 0) y0 += h;
+    if (x0 >= w) x0 -= w;
+    if (y0 >= h) y0 -= h;
+    x1 = x0 + 1 < w ? x0 + 1 : 0;
+    y1 = y0 + 1 < h ? y0 + 1 : 0;
+    p00 = px + 4 * ((size_t)y0 * (size_t)w + (size_t)x0);
+    p10 = px + 4 * ((size_t)y0 * (size_t)w + (size_t)x1);
+    p01 = px + 4 * ((size_t)y1 * (size_t)w + (size_t)x0);
+    p11 = px + 4 * ((size_t)y1 * (size_t)w + (size_t)x1);
+    if (cut) {
+        uint64_t k00 = (uint64_t)(256 - wx) * (uint64_t)(256 - wy) * p00[3], k10 = (uint64_t)wx * (uint64_t)(256 - wy) * p10[3];
+        uint64_t k01 = (uint64_t)(256 - wx) * (uint64_t)wy * p01[3], k11 = (uint64_t)wx * (uint64_t)wy * p11[3], ks = k00 + k10 + k01 + k11;
+        uint32_t a = (uint32_t)((ks + 32768u) >> 16);
+        if (!ks) return 0;
+        for (c = 0; c < 3; c++) {
+            uint64_t val = (k00 * p00[c] + k10 * p10[c] + k01 * p01[c] + k11 * p11[c] + ks / 2) / ks;
+            out = (out << 8) | (uint32_t)(val > 255 ? 255 : val);
+        }
+        return ((a > 255 ? 255u : a) << 24) | out;
+    }
+    for (c = 0; c < 4; c++) {
+        int k = (c + 3) & 3; /* alpha first */
+        uint32_t top = (uint32_t)p00[k] * (uint32_t)(256 - wx) + (uint32_t)p10[k] * (uint32_t)wx;
+        uint32_t bot = (uint32_t)p01[k] * (uint32_t)(256 - wx) + (uint32_t)p11[k] * (uint32_t)wx;
+        uint32_t val = (top * (uint32_t)(256 - wy) + bot * (uint32_t)wy + 32768u) >> 16;
+        out = (out << 8) | (val > 255 ? 255 : val);
+    }
+    return out;
+}
+
+/* Mip level and filter for a triangle from its texel density: texels per sample (by area at
+ * level 0) above 2 go down a level per factor 4; nearest when one texel spans more than 6 samples
+ * (2 pixels), so magnified pixel art stays crisp (the supersampling still smooths texel edges). */
+static void tex_level(const tmip *t, const rvert *const *v, double det, int *lev, int *nearest) {
+    double u[3], w[3], a, r2;
+    int k;
+    *lev = 0;
+    *nearest = 0;
+    for (k = 0; k < 3; k++) {
+        double iq = v[k]->q > 1e-300 ? 1.0 / v[k]->q : 0.0;
+        u[k] = v[k]->s * iq;
+        w[k] = v[k]->t * iq;
+    }
+    a = (u[1] - u[0]) * (w[2] - w[0]) - (u[2] - u[0]) * (w[1] - w[0]);
+    if (a < 0) a = -a;
+    r2 = a * (double)t->w[0] * (double)t->h[0] / det;
+    if (!(r2 < 1e30)) r2 = 1e30;
+    if (r2 < 1.0 / 36.0) {
+        *nearest = 1;
+        return;
+    }
+    while (r2 > 2.0 && *lev < t->nlev - 1) {
+        r2 *= 0.25;
+        (*lev)++;
+    }
+}
+
+static uint32_t shade8(uint32_t texel, int64_t fixed) { /* texel channel times shading (SHADE_ONE = 1) */
+    uint32_t v = (texel * c8(fixed) + SHADE_ONE / 2) / SHADE_ONE;
+    return v > 255 ? 255 : v;
+}
+
 static int clip_poly(const rvert *in, int n, rvert *out, int axis, double lim, int keep_greater) {
     int i, k = 0;
     for (i = 0; i < n; i++) {
@@ -274,6 +387,9 @@ static int clip_poly(const rvert *in, int n, rvert *out, int axis, double lim, i
             r.y = p->y + (q->y - p->y) * t;
             r.d = p->d + (q->d - p->d) * t;
             for (c = 0; c < 3; c++) r.c[c] = p->c[c] + (q->c[c] - p->c[c]) * t;
+            r.q = p->q + (q->q - p->q) * t;
+            r.s = p->s + (q->s - p->s) * t;
+            r.t = p->t + (q->t - p->t) * t;
             if (axis) r.y = lim;
             else r.x = lim;
             out[k++] = r;
@@ -305,8 +421,9 @@ static void raster_tri(rbuf *b, const rvert *a0, const rvert *a1, const rvert *a
     const rvert *v[3];
     int64_t X[3], Y[3], area, minx, maxx, miny, maxy, ia, ib, ja, jb, E[3], A[3], B[3], px, py, j;
     double x0, y0, e1x, e1y, e2x, e2y, det, gdx, gdy, gcx[3], gcy[3];
+    double gqx = 0, gqy = 0, gsx = 0, gsy = 0, gtx = 0, gty = 0;
     uint32_t flat;
-    int k;
+    int k, lev = 0, nearest = 0;
 
     v[0] = a0;
     v[1] = a1;
@@ -377,13 +494,22 @@ static void raster_tri(rbuf *b, const rvert *a0, const rvert *a1, const rvert *a
     det = (double)area / (double)(SUB * SUB);
     gdx = ((v[1]->d - v[0]->d) * e2y - (v[2]->d - v[0]->d) * e1y) / det;
     gdy = ((v[2]->d - v[0]->d) * e1x - (v[1]->d - v[0]->d) * e2x) / det;
-    if (m->mode == M_SURF)
+    if (m->mode == M_SURF || m->mode == M_TEX)
         for (k = 0; k < 3; k++) {
             gcx[k] = ((v[1]->c[k] - v[0]->c[k]) * e2y - (v[2]->c[k] - v[0]->c[k]) * e1y) / det;
             gcy[k] = ((v[2]->c[k] - v[0]->c[k]) * e1x - (v[1]->c[k] - v[0]->c[k]) * e2x) / det;
         }
     else
         for (k = 0; k < 3; k++) gcx[k] = gcy[k] = 0.0;
+    if (m->mode == M_TEX) {
+        gqx = ((v[1]->q - v[0]->q) * e2y - (v[2]->q - v[0]->q) * e1y) / det;
+        gqy = ((v[2]->q - v[0]->q) * e1x - (v[1]->q - v[0]->q) * e2x) / det;
+        gsx = ((v[1]->s - v[0]->s) * e2y - (v[2]->s - v[0]->s) * e1y) / det;
+        gsy = ((v[2]->s - v[0]->s) * e1x - (v[1]->s - v[0]->s) * e2x) / det;
+        gtx = ((v[1]->t - v[0]->t) * e2y - (v[2]->t - v[0]->t) * e1y) / det;
+        gty = ((v[2]->t - v[0]->t) * e1x - (v[1]->t - v[0]->t) * e2x) / det;
+        tex_level(m->tex, v, det, &lev, &nearest);
+    }
 
     for (j = ja; j <= jb; j++) {
         int64_t lo = ia, hi = ib;
@@ -429,6 +555,39 @@ static void raster_tri(rbuf *b, const rvert *a0, const rvert *a1, const rvert *a
                     R += RX;
                     G += GX;
                     Bl += BX;
+                }
+            } break;
+            case M_TEX: {
+                int64_t R = fix16(v[0]->c[0] + gcx[0] * sx + gcy[0] * sy, 1e6), RX = fix16(gcx[0], 1e6);
+                int64_t G = fix16(v[0]->c[1] + gcx[1] * sx + gcy[1] * sy, 1e6), GX = fix16(gcx[1], 1e6);
+                int64_t Bl = fix16(v[0]->c[2] + gcx[2] * sx + gcy[2] * sy, 1e6), BX = fix16(gcx[2], 1e6);
+                double Q = v[0]->q + gqx * sx + gqy * sy, S = v[0]->s + gsx * sx + gsy * sy, T = v[0]->t + gtx * sx + gty * sy;
+                uint8_t fl = m->flag;
+                for (x = xl; x <= xr; x++) {
+                    int32_t dz = d32(D);
+                    if (dz > dp[x]) {
+                        double iq = Q > 1e-300 ? 1.0 / Q : 0.0;
+                        uint32_t tc = tex_fetch(m->tex, lev, nearest, m->cut, S * iq, T * iq), c;
+                        if (m->cut && (tc >> 24) < 128) goto next_tex_sample;
+                        tc &= 0xFFFFFFu;
+                        if (m->duo) { /* duotone: 0.72 .. 0.97 of the tint by the texel's luma */
+                            uint32_t lk = 184 + ((77 * ((tc >> 16) & 255) + 150 * ((tc >> 8) & 255) + 29 * (tc & 255)) >> 10);
+                            tc = ((((m->tint >> 16) & 255) * lk >> 8) << 16) | ((((m->tint >> 8) & 255) * lk >> 8) << 8) | ((m->tint & 255) * lk >> 8);
+                        }
+                        c = (shade8((tc >> 16) & 255, R) << 16) | (shade8((tc >> 8) & 255, G) << 8) | shade8(tc & 255, Bl);
+                        if (m->tint_a > 0 && !m->duo) c = blend(c, m->tint, m->tint_a);
+                        dp[x] = dz;
+                        cp[x] = c;
+                        fp[x] = fl;
+                    }
+                next_tex_sample:
+                    D += DX;
+                    R += RX;
+                    G += GX;
+                    Bl += BX;
+                    Q += gqx;
+                    S += gsx;
+                    T += gtx;
                 }
             } break;
             case M_LINE:
@@ -482,7 +641,11 @@ static void raster_seg(rbuf *b, const rvert *pa, const rvert *pb, double width, 
     q[3].y = pb->y + ey + ny;
     q[0].d = q[1].d = pa->d;
     q[2].d = q[3].d = pb->d;
-    for (i = 0; i < 4; i++) unpack(color, q[i].c);
+    for (i = 0; i < 4; i++) {
+        unpack(color, q[i].c);
+        q[i].q = 1.0;
+        q[i].s = q[i].t = 0.0;
+    }
     raster_tri(b, &q[0], &q[1], &q[2], m);
     raster_tri(b, &q[0], &q[2], &q[3], m);
 }
@@ -552,9 +715,15 @@ typedef struct prep {
     int *sil;      /* pairs (tri*3 + edge, other tri) of edges inside one face: drawn on silhouettes */
     int nsil;
     uint8_t *facing; /* per view: 1 = front face visible */
+    tmip *mips;      /* per scene texture (nlev 0: unusable) */
+    int nmips;
 } prep;
 
 static void prep_free(prep *P) {
+    int i, l;
+    for (i = 0; i < P->nmips; i++)
+        for (l = 1; l < P->mips[i].nlev; l++) free((void *)P->mips[i].px[l]);
+    free(P->mips);
     free(P->pts);
     free(P->tn);
     free(P->tok);
@@ -563,9 +732,50 @@ static void prep_free(prep *P) {
     free(P->facing);
 }
 
+/* Mipmaps by 2x2 box filtering (a level of odd size drops its last row/column), down to 1x1. */
+static int build_mips(const rn_rgba *img, tmip *t) {
+    memset(t, 0, sizeof *t);
+    if (!img->rgba || img->w <= 0 || img->h <= 0 || img->w > 65536 || img->h > 65536) return 0;
+    t->w[0] = img->w;
+    t->h[0] = img->h;
+    t->px[0] = img->rgba;
+    t->nlev = 1;
+    while (t->nlev < MAX_LEVELS && (t->w[t->nlev - 1] > 1 || t->h[t->nlev - 1] > 1)) {
+        int l = t->nlev, pw = t->w[l - 1], ph = t->h[l - 1], w = pw > 1 ? pw / 2 : 1, h = ph > 1 ? ph / 2 : 1, x, y, c;
+        int sx = pw > 1 ? 2 : 1, sy = ph > 1 ? 2 : 1;
+        const uint8_t *src = t->px[l - 1];
+        uint8_t *dst = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
+        if (!dst) return -1;
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                { /* colour weighted by alpha (the same as a plain average for opaque texels) */
+                    const uint8_t *q0 = src + 4 * ((size_t)(y * sy) * (size_t)pw + (size_t)(x * sx)), *q1 = q0 + 4 * (size_t)(sx - 1);
+                    const uint8_t *q2 = q0 + 4 * (size_t)pw * (size_t)(sy - 1), *q3 = q2 + 4 * (size_t)(sx - 1);
+                    uint32_t as = (uint32_t)q0[3] + q1[3] + q2[3] + q3[3];
+                    uint8_t *o = dst + 4 * ((size_t)y * (size_t)w + (size_t)x);
+                    for (c = 0; c < 3; c++)
+                        o[c] = as ? (uint8_t)(((uint32_t)q0[c] * q0[3] + (uint32_t)q1[c] * q1[3] + (uint32_t)q2[c] * q2[3] + (uint32_t)q3[c] * q3[3] + as / 2) / as)
+                                  : (uint8_t)(((uint32_t)q0[c] + q1[c] + q2[c] + q3[c] + 2) >> 2);
+                    o[3] = (uint8_t)((as + 2) >> 2);
+                }
+        t->w[l] = w;
+        t->h[l] = h;
+        t->px[l] = dst;
+        t->nlev++;
+    }
+    return 0;
+}
+
 static int prep_scene(const rn_scene *sc, prep *P) {
     int i, k, n = 0, cap;
     memset(P, 0, sizeof *P);
+    if (sc->ntextures > 0 && sc->textures) {
+        P->mips = (tmip *)calloc((size_t)sc->ntextures, sizeof(tmip));
+        if (!P->mips) return -1;
+        P->nmips = sc->ntextures;
+        for (i = 0; i < sc->ntextures; i++)
+            if (build_mips(&sc->textures[i], &P->mips[i]) != 0) return -1;
+    }
     cap = sc->ntris * 3 + sc->nlines * 2 + sc->npoints + sc->nlabels;
     P->pts = (double *)malloc(sizeof(double) * 3 * (size_t)(cap > 0 ? cap : 1));
     P->tn = (double *)malloc(sizeof(double) * 3 * (size_t)(sc->ntris > 0 ? sc->ntris : 1));
@@ -781,7 +991,7 @@ static void view_to_px(const vlay *L, const double v[3], double *x, double *y, d
     }
 }
 
-static void view_to_rv(const vlay *L, const double v[3], const double c[3], rvert *o) {
+static void view_to_rv(const vlay *L, const double v[3], const double c[3], const double *uv, rvert *o) {
     double x, y;
     view_to_px(L, v, &x, &y, &o->d);
     o->x = x * SS;
@@ -789,6 +999,9 @@ static void view_to_rv(const vlay *L, const double v[3], const double c[3], rver
     o->c[0] = c[0];
     o->c[1] = c[1];
     o->c[2] = c[2];
+    o->q = L->ortho ? 1.0 : 1.0 / v[2];
+    o->s = uv ? uv[0] * o->q : 0.0;
+    o->t = uv ? uv[1] * o->q : 0.0;
 }
 
 static double pow10i(int k) {
@@ -1122,15 +1335,16 @@ typedef struct vctx {
     int gx, gy, glen, gsc, ghb; /* gizmo origin, axis length, letter scale, panel half size */
 } vctx;
 
-/* Project a triangle (with per-corner colours) to a polygon of up to 4 raster vertices, clipping
- * at the perspective near plane. Returns the vertex count. */
-static int project_tri(const vctx *V, const double p[3][3], const double col[3][3], rvert *out) {
+/* Project a triangle (with per-corner colours and optional UVs) to a polygon of up to 4 raster
+ * vertices, clipping at the perspective near plane (UVs are linear in 3D, so they are clipped
+ * there before the perspective divide). Returns the vertex count. */
+static int project_tri(const vctx *V, const double p[3][3], const double col[3][3], const double (*uv)[2], rvert *out) {
     const vlay *L = V->L;
-    double q[3][3], poly[4][6];
+    double q[3][3], poly[4][8];
     int i, n = 0;
     for (i = 0; i < 3; i++) to_view(L, p[i], q[i]);
     if (L->ortho || (q[0][2] >= L->zclip && q[1][2] >= L->zclip && q[2][2] >= L->zclip)) {
-        for (i = 0; i < 3; i++) view_to_rv(L, q[i], col[i], &out[i]);
+        for (i = 0; i < 3; i++) view_to_rv(L, q[i], col[i], uv ? uv[i] : NULL, &out[i]);
         return 3;
     }
     for (i = 0; i < 3; i++) {
@@ -1141,6 +1355,8 @@ static int project_tri(const vctx *V, const double p[3][3], const double col[3][
                 poly[n][c] = q[i][c];
                 poly[n][3 + c] = col[i][c];
             }
+            poly[n][6] = uv ? uv[i][0] : 0.0;
+            poly[n][7] = uv ? uv[i][1] : 0.0;
             n++;
         }
         if (in_i != in_j) {
@@ -1149,11 +1365,13 @@ static int project_tri(const vctx *V, const double p[3][3], const double col[3][
                 poly[n][c] = q[i][c] + (q[j][c] - q[i][c]) * t;
                 poly[n][3 + c] = col[i][c] + (col[j][c] - col[i][c]) * t;
             }
+            poly[n][6] = uv ? uv[i][0] + (uv[j][0] - uv[i][0]) * t : 0.0;
+            poly[n][7] = uv ? uv[i][1] + (uv[j][1] - uv[i][1]) * t : 0.0;
             poly[n][2] = L->zclip;
             n++;
         }
     }
-    for (i = 0; i < n; i++) view_to_rv(L, poly[i], poly[i] + 3, &out[i]);
+    for (i = 0; i < n; i++) view_to_rv(L, poly[i], poly[i] + 3, uv ? poly[i] + 6 : NULL, &out[i]);
     return n;
 }
 
@@ -1181,8 +1399,8 @@ static int project_seg(const vlay *L, const double a[3], const double b[3], rver
             qb[2] = L->zclip;
         }
     }
-    view_to_rv(L, qa, c0, ra);
-    view_to_rv(L, qb, c0, rb);
+    view_to_rv(L, qa, c0, NULL, ra);
+    view_to_rv(L, qb, c0, NULL, rb);
     return 1;
 }
 
@@ -1191,7 +1409,7 @@ static int project_pt(const vlay *L, const double p[3], rvert *o) {
     if (!finite3(p)) return 0;
     to_view(L, p, q);
     if (!L->ortho && q[2] < L->zclip) return 0;
-    view_to_rv(L, q, c0, o);
+    view_to_rv(L, q, c0, NULL, o);
     return 1;
 }
 
@@ -1282,6 +1500,7 @@ static void draw_gizmo_lines(const vctx *V) {
     int xa = imax((V->gx - V->ghb) * SS, 0), xb = imin((V->gx + V->ghb) * SS, b->W);
     int ya = imax((V->gy - V->ghb) * SS, 0), yb = imin((V->gy + V->ghb) * SS, b->H);
     rmode m;
+    memset(&m, 0, sizeof m);
     m.mode = M_OVER;
     m.flag = 0;
     m.alpha = 256;
@@ -1473,13 +1692,19 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
     size_t i, n = (size_t)b->W * (size_t)b->H;
     int t, any_sel = 0;
     irect clip;
-    rmode msurf, mline, mtop, mx;
+    rmode msurf, mline, mtop, mx, mtex;
     double cback[3], csel[3], cerr[3], cwarn[3];
 
     unpack(C_BACK, cback);
     unpack(C_SEL, csel);
     unpack(C_ERROR, cerr);
     unpack(C_WARN, cwarn);
+    memset(&msurf, 0, sizeof msurf);
+    memset(&mline, 0, sizeof mline);
+    memset(&mtop, 0, sizeof mtop);
+    memset(&mx, 0, sizeof mx);
+    memset(&mtex, 0, sizeof mtex);
+    mtex.mode = M_TEX;
     msurf.mode = M_SURF;
     msurf.alpha = 256;
     mline.mode = M_LINE;
@@ -1505,7 +1730,7 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
         const rn_tri *T = &sc->tris[t];
         const double *gn = P->tn + 3 * t;
         double base[3], col[3][3], tv[3];
-        int front, k, bright = 0;
+        int front, k, bright = 0, textured;
         rvert rv[4];
         int nv;
         if (!P->tok[t]) continue;
@@ -1515,8 +1740,30 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
             front = dot3(gn, tv) < 0;
         }
         facing[t] = (uint8_t)front;
+        textured = (T->flags & RN_TEXTURED) && !(T->flags & RN_ERROR) && T->tex >= 0 && T->tex < P->nmips &&
+                   P->mips[T->tex].nlev > 0;
         unpack(T->color, base);
-        if (T->flags & RN_ERROR) {
+        mtex.tint_a = 0;
+        mtex.duo = 0;
+        mtex.cut = (T->flags & RN_CUTOUT) != 0;
+        if (textured) {
+            /* the texel times the shading, then a tint for the state the face is in; selected
+             * faces show the texture's light and dark in the selection colour, so a selection
+             * reads as one even over a red texture */
+            base[0] = base[1] = base[2] = SHADE_ONE;
+            mtex.tex = &P->mips[T->tex];
+            if (T->flags & RN_SELECTED) {
+                mtex.tint = C_SEL;
+                mtex.duo = 1;
+                bright = 1;
+            } else if (!front) {
+                mtex.tint = C_BACK;
+                mtex.tint_a = 184;
+            } else if (T->flags & RN_WARNING) {
+                mtex.tint = C_WARN;
+                mtex.tint_a = 154;
+            }
+        } else if (T->flags & RN_ERROR) {
             memcpy(base, cerr, sizeof base);
             bright = 1;
         } else if (T->flags & RN_SELECTED) {
@@ -1545,8 +1792,11 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
             shade(&V->lt, L, nw, base, bright, col[k]);
         }
         msurf.flag = (uint8_t)(F_GEOM | ((T->flags & RN_SELECTED) ? F_SEL : 0));
-        nv = project_tri(V, T->p, (const double(*)[3])col, rv);
-        draw_poly(b, rv, nv, &msurf);
+        mtex.flag = msurf.flag;
+        nv = project_tri(V, T->p, (const double(*)[3])col, textured ? (const double(*)[2])T->uv : NULL, rv);
+        if (!front)
+            for (k = 0; k < nv; k++) rv[k].d -= BACK_BIAS;
+        draw_poly(b, rv, nv, textured ? &mtex : &msurf);
     }
 
     /* wire edges, silhouettes, plain lines and points: depth tested with a bias */
@@ -1584,7 +1834,7 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
             int nv;
             if (!P->tok[t] || !(T->flags & RN_SELECTED)) continue;
             memset(col, 0, sizeof col);
-            nv = project_tri(V, T->p, (const double(*)[3])col, rv);
+            nv = project_tri(V, T->p, (const double(*)[3])col, NULL, rv);
             draw_poly(b, rv, nv, &mx);
             marked = 1;
         }

@@ -1,10 +1,11 @@
 /* render: software renderer for the agent tools (plob render). Not part of the PLOB3D library and
  * not part of the format: it draws what the engine built so an agent (or a person) can look at it.
  *
- * Input is a flat scene of triangles, lines and points in model space (meters, Z up). Output is an
- * RGB image laid out as a contact sheet of views. The renderer is deterministic (integer
- * rasterization after a double-precision projection, trig from dmath) so identical scenes give
- * identical PNG bytes, which keeps image-based tests stable.
+ * Input is a flat scene of triangles, lines and points in model space (meters, Z up), optionally
+ * textured. Output is an RGB image laid out as a contact sheet of views. The renderer is
+ * deterministic (integer rasterization after a double-precision projection using only + - * /
+ * sqrt floor) so identical scenes give identical PNG bytes on every platform, which keeps
+ * image-based tests stable.
  */
 #ifndef PLOB_RENDER_H
 #define PLOB_RENDER_H
@@ -17,20 +18,31 @@ typedef struct rn_image {
     uint8_t *rgb; /* w*h*3, row-major, top row first */
 } rn_image;
 
+/* An RGBA8 image: textures, decoded PNGs, baked maps. */
+typedef struct rn_rgba {
+    int w, h;
+    uint8_t *rgba; /* w*h*4, row-major, top row first */
+} rn_rgba;
+
 /* Triangle flags. */
 enum {
     RN_SELECTED = 1,   /* drawn in the selection color, visible through other geometry (x-ray tint) */
     RN_ERROR = 2,      /* magenta: element named by a validation error */
     RN_WARNING = 4,    /* orange tint */
     RN_UNLIT = 8,      /* color used as is, no shading */
+    RN_TEXTURED = 16,  /* base color from scene->textures[tex] at uv (texture times shading) */
+    RN_CUTOUT = 32,    /* with RN_TEXTURED: texels with alpha below 0.5 are holes (alpha test) */
 };
 
 typedef struct rn_tri {
     double p[3][3];    /* counter-clockwise seen from the front */
     double n[3][3];    /* per-corner shading normal (unit); all three equal for flat shading */
-    uint32_t color;    /* 0xRRGGBB base color */
+    uint32_t color;    /* 0xRRGGBB base color (untextured, or a texture that can't be drawn) */
     uint32_t flags;
     int32_t face;      /* source face index, or -1; edges of one face are not outlined inside it */
+    int32_t tex;       /* RN_TEXTURED: index into rn_scene.textures */
+    double uv[3][2];   /* RN_TEXTURED: per-corner texture coordinates, u right, v down, (0, 0) = the
+                          image's top-left corner; outside 0..1 the texture repeats */
 } rn_tri;
 
 typedef struct rn_line {
@@ -58,6 +70,9 @@ typedef struct rn_scene {
     const rn_label3d *labels; int nlabels;
     int draw_wire;                        /* outline every triangle edge that is a face boundary
                                              (edges shared by two tris of the same face are skipped) */
+    const rn_rgba *textures; int ntextures; /* sampled with wrap, perspective-correct, bilinear with
+                                             mipmaps (nearest when a texel covers several pixels);
+                                             alpha is only used by RN_CUTOUT triangles */
 } rn_scene;
 
 typedef enum rn_proj { RN_ORTHO, RN_PERSPECTIVE } rn_proj;
@@ -94,8 +109,22 @@ int rn_standard_views(rn_view *views);
 /* Draw text into an image with the built-in bitmap font (ASCII 32..126), scale 1 = 6x10 px cells. */
 void rn_text(rn_image *img, int x, int y, const char *text, uint32_t color, int scale);
 
-/* PNG encoding (8-bit RGB, deflate-compressed, deterministic output). */
+/* PNG encoding (8-bit RGB or RGBA, deflate-compressed, deterministic output). png.c */
 int rn_png_encode(const rn_image *img, uint8_t **out, size_t *out_len); /* *out malloc'd */
 int rn_png_write(const char *path, const rn_image *img);
+int rn_png_encode_rgba(const rn_rgba *img, uint8_t **out, size_t *out_len);
+int rn_png_write_rgba(const char *path, const rn_rgba *img);
+
+/* PNG decoding to RGBA8 (png_read.c): gray, gray + alpha, RGB, RGBA (8 or 16 bit), palette
+ * (1/2/4/8 bit) with tRNS transparency, gray 1/2/4 bit; non-interlaced. Returns 0, or -1 with a
+ * one-line reason in err. out->rgba is malloc'd; free with rn_rgba_free. */
+int rn_png_decode(const uint8_t *data, size_t n, rn_rgba *out, char *err, size_t errlen);
+int rn_png_load(const char *path, rn_rgba *out, char *err, size_t errlen);
+/* RN_PNG_KEY_INDEX0: a palette image without tRNS gets palette index 0 transparent (the colour
+ * key of some games' texture pages). */
+enum { RN_PNG_KEY_INDEX0 = 1 };
+int rn_png_decode_ex(const uint8_t *data, size_t n, int flags, rn_rgba *out, char *err, size_t errlen);
+int rn_png_load_ex(const char *path, int flags, rn_rgba *out, char *err, size_t errlen);
+void rn_rgba_free(rn_rgba *img);
 
 #endif

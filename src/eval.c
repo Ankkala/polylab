@@ -759,6 +759,8 @@ static const char *type_desc(const pdef *pd) {
     case T_REC: return "a record { key: value, ... }";
     case T_INT_OR_VEC3: return "a positive whole number or a vector of three";
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
+    case T_RECT: return "a rectangle [x0, y0, x1, y1]";
+    case T_VEC2S: return "a list of 2D points [[x, y], ...]";
     case T_PIVOT: return "a pivot: 'median', 'bounds', 'origin', 'individual', 'cursor' or a point [x, y, z]";
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
     default: return "a value";
@@ -822,6 +824,12 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         if (!is_vecn(*v, 3)) return 0;
         for (i = 0; i < 3; i++)
             if (!is_int(v->u.l->items[i]) || v->u.l->items[i].u.n < 1) return 0;
+        return 1;
+    case T_RECT: return is_vecn(*v, 4);
+    case T_VEC2S:
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (!is_vecn(v->u.l->items[i], 2)) return 0;
         return 1;
     case T_INT_OR_VEC2:
         if (is_int(*v)) return v->u.n >= 1;

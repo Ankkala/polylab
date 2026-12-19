@@ -2,6 +2,7 @@
  *
  *   model.c   documents (file text, steps, diagnostics), snapshots (render-ready state after a
  *             step), the background worker that runs the engine, the snapshot cache, file watching
+ *   texture.c the texture images models refer to: loaded off the main thread, uploaded, watched
  *   view.c    the 3D viewport: camera, shaders, GPU meshes, grid, gizmo, markers
  *   ui.c      fonts and the 2D interface: step list, info panel, status bar, overlays
  *   studio.c  main: arguments, window, input, the frame loop, screenshot mode
@@ -67,6 +68,27 @@ typedef struct smarker {
     float at[3], dir[3];
 } smarker;
 
+/* A texture the shown object's faces use. File textures load from the path written in the model
+ * (relative to it); a bake target from where `plob bake` writes it (out/bake/, tools/paths.c). */
+enum { STEX_OPAQUE, STEX_CUTOUT, STEX_BLEND };
+
+typedef struct stex {
+    char name[64];
+    int alpha;           /* the material's alpha mode: STEX_* */
+    char file[256];      /* as written in the model; "" for a bake target */
+    char path[1024];     /* the image to load */
+    int baked;           /* a bake target */
+    int w, h;            /* declared size, 0 if not declared */
+    int nfaces;          /* faces that show it (they have UVs) */
+    int nfaces_nouv;     /* faces with its material but without UVs (drawn untextured) */
+} stex;
+
+/* A run of the triangle soup drawn with one texture: soup vertices first .. first + count - 1. */
+typedef struct sgroup {
+    int tex;             /* index into snapshot.texs, -1 for untextured faces */
+    int first, count;
+} sgroup;
+
 /* Everything needed to draw the state after one step, built off the main thread. Floats are
  * world coordinates (meters, Z up). Segments are 6 floats (two points). */
 typedef struct snapshot {
@@ -79,9 +101,20 @@ typedef struct snapshot {
     int sel_count;
     int has_bounds, has_sel_bounds;
     float bmin[3], bmax[3], smin[3], smax[3];
-    int ntv;                    /* triangle soup: 3 * ntris vertices */
+    int ntv;                    /* triangle soup: 3 * ntris vertices, grouped by texture */
     float *tpos, *tnrm, *tsel;  /* tsel: 2 per vertex, x = 1 on selected faces */
-    unsigned char *tcol;        /* RGBA */
+    float *tuv;                 /* 2 per vertex: texture coordinates (u right, v down) */
+    unsigned char *tcol;        /* RGBA: the material color */
+    int ngroups; sgroup *groups;
+    int ntex; stex *texs;
+    /* objects: the shown one is the current object (what the step worked on); the others are
+     * drawn ghosted */
+    int nobjects, cur_object;   /* cur_object -1: the current object is empty */
+    char object_name[64];
+    int nghost_tv; float *ghost_tpos, *ghost_tnrm;
+    int nghost_edge; float *ghost_edge;
+    int has_ghost_bounds;
+    float gmin[3], gmax[3];
     int nsel_tv;                /* selected faces only, for the x-ray pass */
     float *sel_tpos, *sel_tnrm;
     int nedge;  float *edge;    /* polygon edges */
@@ -117,6 +150,23 @@ void model_want(model *m, int step, int ahead); /* ask for a step, prefetch arou
 const char *model_path(const model *m);
 const char *model_name(const model *m);        /* file name without directories */
 
+/* ------------------------------------------------------------------ texture.c */
+
+enum { TEX_LOADING, TEX_OK, TEX_MISSING, TEX_UNBAKED, TEX_BAD };
+
+void tex_init(void);
+void tex_shutdown(void);
+/* Cache slot for an image (loaded on demand). cutout: for a cutout or blend material: 8-bit
+ * pages (palette, no tRNS) get palette index 0 transparent, and transparent texels take their
+ * neighbours' colour so it doesn't bleed into the edges when filtered. */
+int tex_acquire(const char *path, int baked, int cutout);
+int tex_poll(double now);                      /* watch files, upload loaded images; 1 if any changed */
+int tex_busy(void);                            /* images being loaded for the view */
+Texture2D tex_texture(int slot);               /* the image, or a checker while it can't be shown */
+int tex_state(int slot);                       /* TEX_* */
+int tex_size(int slot, int *w, int *h);        /* the loaded image's size; 0 if none */
+const char *tex_error(int slot);               /* why it can't be read, or "" */
+
 /* ------------------------------------------------------------------ view.c */
 
 typedef struct vcam {
@@ -130,16 +180,23 @@ typedef struct vcam {
 
 typedef struct vopts {
     int edges, wire, xray;
+    int textures;        /* T: draw textures (else the material colors) */
+    int others;          /* O: draw the other objects, ghosted */
     float dpi;
 } vopts;
 
 typedef struct gpu_scene {
     int valid;
     int gen, step;
-    Mesh surf, sel_surf, diag_surf;
+    Mesh sel_surf, diag_surf;
     Mesh edge, wire, loose, sel_edge, sel_fedge, diag_edge;
     Mesh sel_vert, diag_vert;
-    int has[12];
+    Mesh ghost, ghost_edge;
+    int has[14];
+    int ngroups;
+    Mesh *group;         /* the surface, one mesh per texture group */
+    int *group_tex;      /* texture cache slot per group, -1 untextured */
+    int *group_alpha;    /* STEX_* per group */
 } gpu_scene;
 
 typedef struct vframe {        /* the camera as resolved for one frame */

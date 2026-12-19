@@ -1,0 +1,45 @@
+plob3d 0.1
+# Textures, atlas fitting, unwrapping and packing, mirrored UV sharing, objects and a bake.
+texture 'atlas', file: 'atlas.png', size: [256, 128]
+texture 'bricks', file: 'bricks.png', size: [512, 512], tile: [2, 1]
+texture 'baked', size: [128, 128]
+material.define 'skin', texture: 'atlas'
+material.define 'wall', texture: 'bricks'
+material.define 'shell', texture: 'baked'
+
+# a box mapped onto pixel rectangles of an atlas
+add.cube size: [1, 2, 0.5]
+material 'skin'
+select.faces '+z'
+uv.fit pixels: [0, 0, 64, 128]
+select.faces '-y'
+uv.fit pixels: [64, 0, 128, 32], rotate: 90
+select.faces '+x'
+uv.fit pixels: [128, 0, 192, 64], flip: 'u'
+
+# a wall with a tiling texture at real scale (2 m x 1 m per repeat)
+add.plane size: [4, 3], rotate: [90, 0, 0], at: [3, 0, 1.5]
+material 'wall'
+uv.planar
+
+# a symmetric shape: unwrap the right half, copy its UVs to the left half
+object 'low'
+add.cube size: [1.6, 3, 1], divisions: [2, 3, 1], at: [0, 6, 0.5]
+select.verts where: v => v.z > 0.9 and abs(v.x) > 0.7
+move [0, 0, -0.3]
+select.all
+material 'shell'
+select.faces where: f => f.x > -0.01
+uv.unwrap angle: 30, margin: 2
+select.faces where: f => f.x < 0
+uv.mirror 'x'
+select.all
+uv.pack margin: 2, turn: false
+
+# a detail object to bake from, not exported
+object 'high', from: 'low', export: false
+select.all
+subsurf
+object 'low'
+select.faces where: f => f.x > -0.01
+bake 'baked', from: 'high', map: 'ao', samples: 16

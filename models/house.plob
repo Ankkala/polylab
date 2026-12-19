@@ -1,0 +1,104 @@
+plob3d 0.1
+# A small house, 2 m (north and south walls) by 3 m (east and west walls), baked PS2 style:
+# one 1 m wall module with a window is modeled in detail, baked once into a wall tile, and the
+# low-poly walls repeat that tile twice on the short walls and three times on the long ones.
+#
+#   high: the walls with recessed, framed windows, a plinth and a roof   (not exported)
+#   low:  a box with a gable roof, about 30 triangles                    (the game model)
+
+let W = 2, D = 3, H = 2.4                 # footprint (x, y) and wall height
+let RH = 1                                # roof height above the walls
+let WIN = 0.6, WZ0 = 0.85, WZ1 = 1.9      # window width and sill/head heights
+let PL = 0.3                              # plinth height
+
+texture 'wallTile', size: [128, 256], tile: [1, H]   # one wall module, baked from 'high'
+texture 'roofTile', size: [128, 128]                 # one roof module, baked from 'high'
+material.define 'wall', texture: 'wallTile'
+material.define 'roof', texture: 'roofTile'
+material.define 'gable', color: [0.74, 0.7, 0.62]
+
+# ---------------------------------------------------------------- the low model
+object 'low'
+add.cube size: [W, D, H], at: [0, 0, H / 2], tag: 'walls'
+material 'wall'
+select.faces tag: 'walls', where: f => abs(f.normal.z) > 0.9, expect: 2
+delete                                     # nobody sees the floor, or the ceiling under the roof
+# gable roof: a prism along y on top of the walls
+add.cylinder segments: 3, radius: 1, depth: D + 0.3, axis: 'y', at: [0, 0, H], tag: 'roof'
+select.verts where: v => v.has('roof') and v.z < H
+align z: H
+select.tagged 'roof'
+scale [W / 2 / cosd(30) * 1.08, 1, 1], pivot: [0, 0, H]
+select.verts where: v => v.has('roof') and v.z > H + 0.1
+align z: H + RH
+select.faces tag: 'roof', where: f => abs(f.normal.y) > 0.9, expect: 2
+material 'gable'
+select.faces tag: 'roof', where: f => abs(f.normal.y) < 0.9 and f.normal.z > 0.1, expect: 2
+material 'roof'
+# the roof tile repeats 3 times along each slope and twice down it (fitted per slope, so u runs
+# along the ridge and v down the slope)
+select.faces tag: 'roof', where: f => f.material == 'roof' and f.normal.x < 0, expect: 1
+uv.fit rect: [0, 0, 3, 2]
+select.faces tag: 'roof', where: f => f.material == 'roof' and f.normal.x > 0, expect: 1
+uv.fit rect: [0, 0, 3, 2]
+select.faces tag: 'roof', normal: '-z', expect: 1
+material 'gable'
+
+# Each wall spans whole repeats of the wall tile: 2 on the short walls, 3 on the long ones.
+select.faces tag: 'walls', normal: '-y', expect: 1
+uv.fit rect: [0, 0, 2, 1]
+select.faces tag: 'walls', normal: '+y', expect: 1
+uv.fit rect: [0, 0, 2, 1]
+select.faces tag: 'walls', normal: '+x', expect: 1
+uv.fit rect: [0, 0, 3, 1]
+select.faces tag: 'walls', normal: '-x', expect: 1
+uv.fit rect: [0, 0, 3, 1]
+
+# ---------------------------------------------------------------- the detail model
+# A copy of the low model, then a window in the middle of every 1 m wall module. The copy gets
+# its own plain materials first: a face left in a textured material would bake as plain white.
+object 'high', from: 'low', export: false
+material.define 'plaster', color: [0.78, 0.66, 0.52]
+material.define 'stone', color: [0.45, 0.43, 0.4]
+material.define 'frame', color: [0.9, 0.88, 0.82]
+material.define 'glass', color: [0.08, 0.12, 0.16], roughness: 0.1
+material.define 'slate', color: [0.3, 0.31, 0.34]
+material.define 'groove', color: [0.1, 0.1, 0.11]
+select.tagged 'walls'
+material 'plaster'
+loopCut x: [-0.5 - WIN / 2, -0.5 + WIN / 2, 0.5 - WIN / 2, 0.5 + WIN / 2], selected: true
+loopCut y: [-1 - WIN / 2, -1 + WIN / 2, -WIN / 2, WIN / 2, 1 - WIN / 2, 1 + WIN / 2], selected: true
+loopCut z: [PL, WZ0, WZ1], selected: true
+let inWindow = f => f.z > WZ0 and f.z < WZ1 and (abs(f.normal.y) > 0.9 and abs(abs(f.x) - 0.5) < WIN / 2 or
+                                                 abs(f.normal.x) > 0.9 and abs(f.y - round(f.y)) < WIN / 2)
+select.faces tag: 'walls', where: inWindow, expect: 10
+inset 0.05, individual: true
+select.last 'ring'
+material 'frame'                           # a white frame around each window
+select.last 'inner'
+extrude -0.12                              # recess the glass (the reveals stay plaster)
+material 'glass'
+select.faces tag: 'walls', where: f => abs(f.normal.z) < 0.1 and f.z < PL
+material 'stone'
+extrude 0.03, mode: 'normals'              # a plinth standing out a little
+# Slate rows on the roof: three per roof-tile repeat down the slope (six in all), each a raised
+# panel with a dark groove around it.
+select.tagged 'roof'
+loopCut z: [H + RH / 6, H + 2 * RH / 6, H + 3 * RH / 6, H + 4 * RH / 6, H + 5 * RH / 6], selected: true
+select.faces tag: 'roof', where: f => f.material == 'roof', expect: 12
+material 'groove'
+inset 0.015, individual: true
+material 'slate'
+select.last 'inner'
+extrude 0.02
+
+# ---------------------------------------------------------------- bake
+# The south wall owns the wall tile (its left module, the first repeat); the roof's west slope
+# owns the roof tile. Every other wall and slope shows the same pixels through its UVs.
+object 'low'
+select.faces tag: 'walls', normal: '-y', expect: 1
+bake 'wallTile', from: 'high', sun: [-0.3, -1, 0.9], cage: 0.15, reach: 0.3
+select.faces tag: 'roof', where: f => f.material == 'roof' and f.normal.x < 0, expect: 1
+bake 'roofTile', from: 'high', sun: [-0.3, -1, 0.9], cage: 0.15, reach: 0.3
+
+select.none

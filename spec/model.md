@@ -2,7 +2,16 @@
 
 ## State
 
-Running a file builds up one **mesh** plus a little state around it.
+Running a file builds up one or more **objects**, each a named **mesh**, plus a little state
+around them.
+
+**Objects** are numbered in order of creation. At the start there is one object, `main`, and
+it is current. `object 'name'` makes another object current, creating it (empty or as a copy)
+if needed (operations.md). Every operation works on the current object's mesh, selection and
+groups. Each object keeps its own mesh and selection. The tables below, the cursor and the
+seed are shared. An object has an *export* flag (true unless created with `export: false`)
+that tells consumers whether it belongs in the exported model or is a helper such as a
+high-poly bake source. Objects that end the run without vertices aren't part of the result.
 
 **Vertices**: an array of positions (binary64 x, y, z).
 
@@ -13,7 +22,9 @@ seen from outside. A face also has:
 - **flags**: *smooth* (shade smooth), *weighted* (smooth normals weighted by face area) and
   *has-UV*;
 - a set of **tags**: indices into the tag table;
-- one UV pair (u, v) per corner, meaningful only while *has-UV* is set.
+- one UV pair (u, v) per corner, meaningful only while *has-UV* is set. UVs are normalized
+  texture coordinates: u to the right, v **down**, (0, 0) at the image's top-left corner, so
+  pixel x = u · width and y = v · height. Outside 0..1 the texture repeats.
 
 **Loose edges**: an array of vertex pairs `(a, b)` with `a < b`. These are edges that belong to no
 face, such as a circle before it is filled.
@@ -23,7 +34,16 @@ with no flags has no entry. Entries are kept sorted by `(a, b)`.
 
 **Material table**: index 0 is `default`. A name gets the next index the first time an operation
 refers to it (`material`, `material.define`). Each entry may carry a definition: color,
-metallic, roughness, emission, texture.
+metallic, roughness, emission, and a texture.
+
+**Texture table**: textures in order of declaration (`texture`). Each has a name, an optional
+file path (kept as written, relative to the model file; the engine never reads it), a declared
+size in pixels (or none), a tile (meters per repeat, used by world-space UV projections) and a
+*baked* flag. A texture without a file is produced by a `bake` step of the file.
+
+**Bakes**: in order of their steps. Each records a target texture, the source object, copies of
+the target and source meshes as they were at the bake step, the owner faces, and the lighting
+and sampling parameters ([bake.md](bake.md)).
 
 **Tag table**: names, numbered in order of first use.
 
@@ -109,8 +129,9 @@ statements are the **steps**, numbered from 1 in file order. Step *k* runs as fo
      are removed, keeping the rest in order. Attributes live only as long as their edge.
 4. **Validation** runs ([validation.md](validation.md)). An error stops the run at this step.
 
-When every step has run without error, the final checks of [validation.md](validation.md) run.
-The resulting mesh and tables are the model ([output.md](output.md)).
+When every step has run without error, the final checks of [validation.md](validation.md) run on
+every object (each non-empty object in order, the current one last). The resulting objects and
+tables are the model ([output.md](output.md)).
 
 An engine may also run only steps 1 … *n*, for tools that show the model step by step. The
 result is exactly the state after step *n*, and the final checks don't run.
