@@ -5,7 +5,7 @@
  *   plob steps FILE             one line per step: what it changed
  *   plob hash FILE...           canonical result hash (conformance)
  *   plob dump FILE              canonical text dump of the result
- *   plob export FILE -o OUT     .obj or .gltf
+ *   plob export FILE -o OUT     .obj or .glb
  *   plob ops [NAME]             the operations and their options
  *   plob watch FILE [opts]      re-render whenever the file changes
  */
@@ -277,7 +277,7 @@ static int usage(void) {
             "  steps FILE                 one line per step: counts and selection after it\n"
             "  hash FILE...               canonical result hash\n"
             "  dump FILE [--at STEP]      canonical text dump of the mesh\n"
-            "  export FILE -o OUT         .obj (with .mtl) or .gltf\n"
+            "  export FILE -o OUT [--zup] .obj (with .mtl) or .glb (binary glTF); Y up unless --zup\n"
             "  ops [NAME]                 the operations and their options\n"
             "  watch FILE [render options] re-render on every change\n");
     return 2;
