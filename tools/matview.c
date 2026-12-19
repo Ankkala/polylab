@@ -416,6 +416,7 @@ typedef struct sheet {
     int node_stretched;   /* node_range isn't 0..1 */
     double bg_lin;     /* the sheet's background, display-linear */
     panel P[P_COUNT];
+    int only;          /* the one panel drawn, or -1 for all six */
     rn_image im;
 } sheet;
 
@@ -762,7 +763,7 @@ static void render_panels(sheet *S, int nthreads) {
     memset(&j, 0, sizeof j);
     j.S = S;
     for (i = 0; i < P_COUNT; i++)
-        if (i != P_MAPS) {
+        if (i != P_MAPS && (S->only < 0 || i == S->only)) {
             j.kinds[j.nk++] = i;
             j.total += S->P[i].h;
         }
@@ -1106,14 +1107,83 @@ static void setup_panels(sheet *S, int cw, int chh) {
     }
 }
 
+static double smooth(double a, double b, double x) {
+    double t = clamp01((x - a) / (b - a));
+    return t * t * (3 - 2 * t);
+}
+
+static void lerp3(const double *a, const double *b, double t, double s, double *o) {
+    int k;
+    for (k = 0; k < 3; k++) o[k] = (a[k] + (b[k] - a[k]) * t) * s;
+}
+
+/* Other lighting (Studio's controls): the outdoor views' sun follows the time of day (rising in the
+ * east at 6:00, south of the scene at noon, setting in the west), warmer and dimmer near the
+ * horizon, with the sky to match; overcast dims the sun into a gray sky; the angle turns the
+ * studio and raking lights about the view. */
+static void apply_light(sheet *S, const mat_light *L) {
+    static const double warm_sun[3] = {1.0, 0.42, 0.18}, noon_sun[3] = {1.0, 0.95, 0.87};
+    static const double dusk_zen[3] = {0.10, 0.12, 0.26}, day_zen[3] = {0.16, 0.32, 0.75};
+    static const double dusk_hor[3] = {0.85, 0.55, 0.38}, day_hor[3] = {0.62, 0.72, 0.86};
+    static const double gray_zen[3] = {0.50, 0.52, 0.55}, gray_hor[3] = {0.62, 0.63, 0.65}, ground[3] = {0.26, 0.23, 0.19};
+    double h = L->hour < 5 ? 5 : L->hour > 19 ? 19 : L->hour, e = 62 * sin(PI * (h - 6) / 12), az = -(h - 6) / 12 * PI;
+    double day = smooth(-3, 12, e), warm = smooth(0, 30, e), o = clamp01(L->overcast), ex = pow(2, L->ev), sun[3], zen[3], hor[3], g[3];
+    double a = L->angle * DEG;
+    int k, p;
+    if (e < 1.5) e = 1.5;
+    lerp3(warm_sun, noon_sun, warm, 3.0 * (0.15 + 0.85 * day) * (1 - 0.92 * o), sun);
+    lerp3(dusk_zen, day_zen, warm, 0.2 + 0.8 * day, zen);
+    lerp3(dusk_hor, day_hor, warm, 0.2 + 0.8 * day, hor);
+    for (k = 0; k < 3; k++) { /* overcast: the sky turns gray, brighter as the sun goes */
+        zen[k] = zen[k] + (gray_zen[k] * (0.3 + 0.7 * day) - zen[k]) * o;
+        hor[k] = hor[k] + (gray_hor[k] * (0.3 + 0.7 * day) - hor[k]) * o;
+        g[k] = ground[k] * (0.25 + 0.75 * day);
+    }
+    for (p = 0; p < P_COUNT; p++) S->P[p].lt.exposure *= ex;
+    { /* the sphere: the sun where the time puts it */
+        lighting *lt = &S->P[P_SPHERE].lt;
+        set3(lt->lt[0].dir, cos(e * DEG) * cos(az), cos(e * DEG) * sin(az), sin(e * DEG));
+        memcpy(lt->lt[0].col, sun, sizeof sun);
+        lt->lt[0].size = 0.02 + 0.25 * o;
+        memcpy(lt->env.zen, zen, sizeof zen);
+        memcpy(lt->env.hor, hor, sizeof hor);
+        memcpy(lt->env.gnd, g, sizeof g);
+        snprintf(S->P[P_SPHERE].label, sizeof S->P[P_SPHERE].label, "sphere 1 m, sun %d deg%s", (int)floor(e + 0.5),
+                 o >= 0.5 ? ", overcast" : " + sky");
+    }
+    { /* the floor: the sun ahead (the view is about gloss toward it), as high as the time puts it */
+        lighting *lt = &S->P[P_GRAZE].lt;
+        double ag = 90 * DEG + (h - 12) * 8 * DEG;
+        set3(lt->lt[0].dir, cos(e * DEG) * cos(ag), cos(e * DEG) * sin(ag), sin(e * DEG));
+        memcpy(lt->lt[0].col, sun, sizeof sun);
+        lt->lt[0].size = 0.02 + 0.25 * o;
+        memcpy(lt->env.zen, zen, sizeof zen);
+        memcpy(lt->env.hor, hor, sizeof hor);
+        memcpy(lt->env.gnd, g, sizeof g);
+    }
+    { /* the cube's key light, turned about the vertical */
+        lighting *lt = &S->P[P_CUBE].lt;
+        double x = lt->lt[0].pos[0], y = lt->lt[0].pos[1];
+        lt->lt[0].pos[0] = x * cos(a) - y * sin(a);
+        lt->lt[0].pos[1] = x * sin(a) + y * cos(a);
+    }
+    { /* the raking light, turned in the wall's plane (from the upper left at 0) */
+        lighting *lt = &S->P[P_RAKE].lt;
+        double t = 35 * DEG + a;
+        set3(lt->lt[0].dir, cos(8 * DEG) * -sin(t), -sin(8 * DEG), cos(8 * DEG) * cos(t));
+    }
+}
+
 /* ------------------------------------------------------------------ the command */
 
+
+const char *const mat_view_names[MAT_VIEW_COUNT] = {"cube", "sphere", "tiles", "raking", "grazing", "maps"};
 
 /* The contact sheet of a loaded material (its params already set) into *out (rgb, malloc'd). times
  * (if given) gets the evaluation and drawing seconds and the evaluated grid's size. 0, or 1 with a
  * message in err. */
-int mat_sheet(const plob_mat *m, const char *file, const char *node, int cw, int chh, int cap, int nthreads, rn_image *out, double *times,
-              char *err, size_t errlen) {
+int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, const mat_light *light, int cw, int chh, int cap, int nthreads,
+              rn_image *out, double *times, char *err, size_t errlen) {
     int i, k, w, h, cols = 3, rows = 2, W, H, head_h, foot_h;
     plob_mat_info info;
     plob_mat_eval *e;
@@ -1248,6 +1318,12 @@ int mat_sheet(const plob_mat *m, const char *file, const char *node, int cw, int
             }
         }
     }
+    if (light) { /* other lighting than the fixed setup */
+        int hh = (int)light->hour, mm = (int)((light->hour - hh) * 60 + 0.5);
+        if (mm == 60) hh++, mm = 0;
+        cat_f(hbuf, sizeof hbuf, &hl, "\nlight: %02d:%02d, overcast %d%%, exposure %+.1f EV, studio and raking lights turned %d deg", hh, mm,
+              (int)(light->overcast * 100 + 0.5), light->ev, (int)floor(light->angle + 0.5));
+    }
     /* the footer: how to read the views */
     {
         char lo[32], hi[32];
@@ -1260,6 +1336,13 @@ int mat_sheet(const plob_mat *m, const char *file, const char *node, int cw, int
                                    "stretched when they use a sliver of 0..1 or leave it; colors as linear colors; the 3D views use it as the base "
                                    "color.   One tile is %g x %g m on every surface.",
                                    node, info.tile[0], info.tile[1]);
+        else if (light && floor(light->angle + 0.5) != 0)
+            cat_f(fbuf, sizeof fbuf, &fl,
+                  "One tile is %g x %g m on every surface.   The cube's key light and the raking light are turned %d deg from the upper "
+                  "left; the sphere and the floor are lit by the sun of the time of day.   tiles: base color x ao x the normal's facing, "
+                  "dashes on the tile edges.   maps as exported: normal RGB = xyz/2 + 0.5 (+y up), height black %s .. white %s, * = not in "
+                  "the material (its default).   Lambert + GGX, metallic workflow, ACES.",
+                  info.tile[0], info.tile[1], (int)floor(light->angle + 0.5), lo, hi);
         else
             cat_f(fbuf, sizeof fbuf, &fl,
                                    "One tile is %g x %g m on every surface.   The cube, sphere and raking views are lit from the upper left "
@@ -1269,6 +1352,9 @@ int mat_sheet(const plob_mat *m, const char *file, const char *node, int cw, int
                                    "GGX, metallic workflow, ACES.",
                                    info.tile[0], info.tile[1], lo, hi);
     }
+    if (only >= 0 && only < P_COUNT) cols = rows = 1; /* one view, the cell its size */
+    else only = -1;
+    S.only = only;
     W = cols * cw;
     head = wrap(hbuf, (W - 16) / 12);
     foot = wrap(fbuf, (W - 16) / 12);
@@ -1282,21 +1368,24 @@ int mat_sheet(const plob_mat *m, const char *file, const char *node, int cw, int
     if (!S.im.rgb) goto oom;
     fill(&S.im, 0, 0, W, H, C_BG, 256);
     setup_panels(&S, cw, chh);
+    if (light) apply_light(&S, light);
     for (i = 0; i < P_COUNT; i++) {
-        S.P[i].x = (i % cols) * cw;
-        S.P[i].y = head_h + (i / cols) * chh;
+        int slot = only >= 0 ? 0 : i;
+        S.P[i].x = (slot % cols) * cw;
+        S.P[i].y = head_h + (slot / cols) * chh;
     }
     render_panels(&S, nthreads);
-    draw_maps(&S, &S.P[P_MAPS], m, e, w, h, &info, node, stats);
+    if (only < 0 || only == P_MAPS) draw_maps(&S, &S.P[P_MAPS], m, e, w, h, &info, node, stats);
     t2 = mat_seconds();
 
     /* overlays, labels, separators, header, footer */
-    draw_tile_edges(&S.im, &S.P[P_TILES]);
-    draw_scale_bar(&S.im, &S.P[P_RAKE], 0.1, "10 cm");
+    if (only < 0 || only == P_TILES) draw_tile_edges(&S.im, &S.P[P_TILES]);
+    if (only < 0 || only == P_RAKE) draw_scale_bar(&S.im, &S.P[P_RAKE], 0.1, "10 cm");
     if (node) snprintf(S.P[P_MAPS].label, sizeof S.P[P_MAPS].label, "node '%s', one tile", node);
     for (i = 0; i < P_COUNT; i++) {
         const panel *p = &S.P[i];
         int sc = text_w(p->label, 2) + 12 > p->w ? 1 : 2;
+        if (only >= 0 && i != only) continue;
         label_box(&S.im, p->x + 6, p->y + 5, p->label, sc);
     }
     for (i = 1; i < cols; i++) fill(&S.im, i * cw - 1, head_h, i * cw + 1, head_h + rows * chh, C_SEP, 256);

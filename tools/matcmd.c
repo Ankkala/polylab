@@ -284,7 +284,7 @@ int mat_parse_param(const char *arg, char *name, size_t nn, double *v, int *n) {
 
 int mat_render(int argc, char **argv) {
     const char *file = NULL, *outp = NULL, *node = NULL, *pargs[MAT_MAX_PARAMS];
-    int npargs = 0, cw = 480, chh = 400, cap = 0, nthreads = 0, i, k, rc = 0;
+    int npargs = 0, cw = 480, chh = 400, cap = 0, nthreads = 0, i, k, rc = 0, view = -1;
     plob_mat *m;
     rn_image im;
     double tm[4];
@@ -292,7 +292,17 @@ int mat_render(int argc, char **argv) {
     for (i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) outp = argv[++i];
         else if (!strcmp(argv[i], "--node") && i + 1 < argc) node = argv[++i];
-        else if (!strcmp(argv[i], "--param") && i + 1 < argc) {
+        else if (!strcmp(argv[i], "--view") && i + 1 < argc) {
+            const char *vn = argv[++i];
+            for (view = 0; view < MAT_VIEW_COUNT && strcmp(mat_view_names[view], vn); view++) {
+            }
+            if (view == MAT_VIEW_COUNT) {
+                fprintf(stderr, "plob: --view is one of cube, sphere, tiles, raking, grazing, maps\n");
+                return 2;
+            }
+            cw = 960; /* one view, larger */
+            chh = 800;
+        } else if (!strcmp(argv[i], "--param") && i + 1 < argc) {
             if (npargs < MAT_MAX_PARAMS) pargs[npargs++] = argv[i + 1];
             i++;
         } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
@@ -308,7 +318,7 @@ int mat_render(int argc, char **argv) {
         } else file = argv[i];
     }
     if (!file) {
-        fprintf(stderr, "usage: plob mat render FILE [-o OUT.png] [--node NAME] [--param NAME=VALUE]... [--size WxH] [-r N] [--threads N]\n");
+        fprintf(stderr, "usage: plob mat render FILE [-o OUT.png] [--node NAME] [--view NAME] [--param NAME=VALUE]... [--size WxH] [-r N] [--threads N]\n");
         return 2;
     }
     if (nthreads <= 0) nthreads = mat_cpus();
@@ -333,7 +343,7 @@ int mat_render(int argc, char **argv) {
             return 1;
         }
     }
-    if (mat_sheet(m, file, node, cw, chh, cap, nthreads, &im, tm, err, sizeof err) != 0) {
+    if (mat_sheet(m, file, node, view, NULL, cw, chh, cap, nthreads, &im, tm, err, sizeof err) != 0) {
         fprintf(stderr, "plob: %s\n", err);
         if (node) {
             fprintf(stderr, "nodes:");
@@ -347,8 +357,10 @@ int mat_render(int argc, char **argv) {
     else {
         model_stem(file, stem, sizeof stem);
         if (strlen(stem) > 8 && !strcmp(stem + strlen(stem) - 8, ".plobmat")) stem[strlen(stem) - 8] = 0;
-        if (node) snprintf(out, sizeof out, "out/mat/%s.node.%s.png", stem, node);
-        else snprintf(out, sizeof out, "out/mat/%s.png", stem);
+        char vs[32] = "";
+        if (view >= 0) snprintf(vs, sizeof vs, ".%s", mat_view_names[view]);
+        if (node) snprintf(out, sizeof out, "out/mat/%s.node.%s%s.png", stem, node, vs);
+        else snprintf(out, sizeof out, "out/mat/%s%s.png", stem, vs);
     }
     if (make_parent_dirs(out) != 0 || rn_png_write(out, &im) != 0) {
         fprintf(stderr, "plob: can't write %s\n", out);

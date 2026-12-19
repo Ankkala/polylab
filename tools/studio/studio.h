@@ -6,7 +6,7 @@
  *   view.c    the 3D viewport: camera, shaders, GPU meshes, grid, gizmo, markers
  *   ui.c      fonts and the 2D interface: step list, info panel, status bar, overlays
  *   studio.c  main: arguments, window, input, the frame loop, screenshot mode
- *   material.c the material view: a .plobmat file's parameters, nodes and contact sheet
+ *   material.c the material view: a .plobmat file's code, its nodes and contact sheet, lighting controls
  */
 #ifndef PLOB_STUDIO_H
 #define PLOB_STUDIO_H
@@ -257,7 +257,7 @@ void ui_panel(Rectangle r, Color fill, Color border);
 
 /* ------------------------------------------------------------------ material.c */
 
-int material_main(const char *path, const char *screenshot, int step, int w, int h, double wait);
+int material_main(const char *path, const char *screenshot, int step, const char *keys, const char *light, int w, int h, double wait);
 
 /* ------------------------------------------------------------------ the application (studio.c) */
 

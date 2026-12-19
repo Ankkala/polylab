@@ -19,6 +19,7 @@
 #include "studio.h"
 
 #include "render.h"
+#include "matview.h"
 #include "rlgl.h"
 
 #include <pthread.h>
@@ -35,7 +36,6 @@
 #define MATSEP '\x1f'    /* separates a material file's path from its params */
 #define MAT_PREVIEW 512
 
-int mat_preview(const plob_mat *m, int cap, rn_rgba *out, char *err, size_t errlen); /* matpreview.c */
 
 typedef struct stamp {
     long long sec, nsec, size;

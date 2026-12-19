@@ -256,9 +256,9 @@ adjust, repeat. Things to check:
 `--node NAME` shows one `let` (or a generator's output, `b.mortar`) instead, the way
 `plob render --at` shows one step; `--param age=0.9` tries a parameter value without editing the
 file. `plob mat export FILE` writes the maps (`out/mat/NAME.CHANNEL.png`, `-r 2048` for a size),
-and `plob mat hash` prints the hash the conformance suite pins. People tune materials in
-`plob-studio FILE.plobmat`: its sliders rewrite the `param` values in the file, so pick up the
-file's current values before you edit it again.
+and `plob mat hash` prints the hash the conformance suite pins. `--view raking` (or cube, sphere,
+tiles, grazing, maps) draws one view larger. People look at materials in
+`plob-studio FILE.plobmat`, which follows the file as you change it.
 
 **Using a material in a model** (`models/wall.plob`):
 

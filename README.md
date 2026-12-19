@@ -41,8 +41,9 @@ every platform.
   keep instances as nodes sharing meshes, ready for an engine's scene instances.
 - **Polylab Studio** (`plob-studio`) is a desktop viewer. It lists the steps on the left, shows
   the model after any step with that step's selection, and reloads whenever the file changes.
-  Opened on a `.plobmat` file it shows the material's contact sheet, any node by itself, and its
-  parameters as sliders that edit the file.
+  Opened on a `.plobmat` file it shows the file's code beside the material's contact sheet: select
+  a line to see that node by itself, and change the time of day, overcast, exposure and light angle
+  to see the material under other lighting. It only views; edit the file anywhere and it follows.
 
 ## Build
 
@@ -70,6 +71,7 @@ plob ops [name]                       # the vocabulary: every operation and its 
 plob hash models/*.plob               # canonical result hashes
 plob mat check models/materials/red_brick.plobmat    # a material: diagnostics, channels, params, nodes
 plob mat render models/materials/red_brick.plobmat   # out/mat/red_brick.png: cube, sphere, tiles, raking light, maps
+plob mat render models/materials/red_brick.plobmat --view raking   # one of the views, larger
 plob mat export models/materials/red_brick.plobmat   # its maps: out/mat/red_brick.baseColor.png, ...
 ```
 
