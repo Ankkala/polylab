@@ -182,9 +182,9 @@ These are the commands you check textured work with.
   textured material that have no UVs and images whose size differs from the declared `size:`.
   `--untextured` draws material colours only. Only the current object (the one the last step
   worked on) is drawn; `--all` adds the other exported objects.
-- **Cutouts.** Materials with `alpha: 'cutout'` drop texels with alpha below 0.5. Palette PNGs
-  without transparency (as some games' texture pages) use palette index 0 as the transparent
-  colour.
+- **Cutouts.** Materials with `alpha: 'cutout'` drop texels with alpha below 0.5. A palette PNG
+  that marks holes with a colour instead of transparency (old games' texture pages) declares the
+  index: `texture 'page', file: 'page.png', key: 0`.
 - **`plob bake model.plob [--threads N] [-o DIR]`** runs every `bake` step in order and writes
   texture T to **`out/bake/` at the top of the repository**, under the model's own path:
   `models/house.plob` -> `out/bake/models/house.T.png` (outside a repository, `out/bake/` next to

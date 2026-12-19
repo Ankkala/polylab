@@ -468,6 +468,7 @@ static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, c
             snprintf(e->file, sizeof e->file, "%s", e->baked || !tx.file ? "" : tx.file);
             if (e->baked) baked_texture_path(path ? path : "", NULL, e->name, e->path, sizeof e->path);
             else texture_file_path(path ? path : "", tx.file, e->path, sizeof e->path);
+            e->key = tx.key;
             e->w = tx.width;
             e->h = tx.height;
             seen[3 * ti + am] = ++s->ntex;

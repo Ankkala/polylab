@@ -78,6 +78,7 @@ typedef struct stex {
     char file[256];      /* as written in the model; "" for a bake target */
     char path[1024];     /* the image to load */
     int baked;           /* a bake target */
+    int key;             /* transparent palette index, or -1 */
     int w, h;            /* declared size, 0 if not declared */
     int nfaces;          /* faces that show it (they have UVs) */
     int nfaces_nouv;     /* faces with its material but without UVs (drawn untextured) */
@@ -158,10 +159,10 @@ enum { TEX_LOADING, TEX_OK, TEX_MISSING, TEX_UNBAKED, TEX_BAD };
 
 void tex_init(void);
 void tex_shutdown(void);
-/* Cache slot for an image (loaded on demand). cutout: for a cutout or blend material: 8-bit
- * pages (palette, no tRNS) get palette index 0 transparent, and transparent texels take their
- * neighbours' colour so it doesn't bleed into the edges when filtered. */
-int tex_acquire(const char *path, int baked, int cutout);
+/* Cache slot for an image (loaded on demand). cutout: for a cutout or blend material: transparent
+ * texels take their neighbours' colour so it doesn't bleed into the edges when filtered. key >= 0:
+ * that palette index is transparent (the texture's `key:`). */
+int tex_acquire(const char *path, int baked, int cutout, int key);
 int tex_poll(double now);                      /* watch files, upload loaded images; 1 if any changed */
 int tex_busy(void);                            /* images being loaded for the view */
 Texture2D tex_texture(int slot);               /* the image, or a checker while it can't be shown */

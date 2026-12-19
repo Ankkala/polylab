@@ -7,9 +7,8 @@
  * model's directory, baked ones from out/bake/, tools/paths.c); OBJ's MTL points at the files
  * with map_Kd. Faces of a textured
  * material that have no UVs get an untextured variant of the material. Materials with alpha
- * 'cutout' / 'blend' get glTF alphaMode MASK (cutoff 0.5) / BLEND; their palette PNGs without
- * tRNS (pages whose index 0 is the colour key) are embedded re-encoded as RGBA with
- * index 0 transparent. */
+ * 'cutout' / 'blend' get glTF alphaMode MASK (cutoff 0.5) / BLEND. A palette PNG whose texture
+ * declares a transparent index (`key:`) is embedded re-encoded as RGBA with that index transparent. */
 #if !defined(_WIN32)
 #define _DEFAULT_SOURCE 1 /* realpath under -std=c11 */
 #define _DARWIN_C_SOURCE 1
@@ -197,7 +196,7 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
                 relative_path(dir, src, rel, sizeof rel);
                 fprintf(fm, "Kd 1 1 1\nmap_Kd %s\n", rel);
                 if (material_see_through(&mt)) /* OBJ has no alpha test; say what the texture means */
-                    fprintf(fm, "# alpha %s: texels with alpha < 0.5%s are holes\n", mt.alpha, tx.file ? " (palette PNGs without tRNS: index 0)" : "");
+                    fprintf(fm, "# alpha %s: texels with alpha < 0.5 are holes%s\n", mt.alpha, tx.key >= 0 ? " (and the palette index the texture's key: names)" : "");
             } else fprintf(fm, "Kd %.4f %.4f %.4f\n", c[0], c[1], c[2]);
             if (mt.emit[0] > 0 || mt.emit[1] > 0 || mt.emit[2] > 0) fprintf(fm, "Ke %.4f %.4f %.4f\n", mt.emit[0], mt.emit[1], mt.emit[2]);
             fprintf(fm, "\n");
@@ -275,22 +274,12 @@ static void put_f32(buf *b, double x) {
 typedef struct glb {
     buf bin, views, acc, meshes, mats, images, textures;
     int nview, nacc, nmesh, nmat, nimage;
-    uint8_t *keyed;  /* per texture: used by a cutout/blend material */
 } glb;
 
-/* A palette PNG without tRNS (its transparency, if any, is a colour key the file can't say). */
-static int png_keyable(const char *d, size_t n) {
-    size_t pos = 8;
-    int palette = 0;
-    while (pos + 12 <= n) {
-        const unsigned char *p = (const unsigned char *)d + pos;
-        size_t len = ((size_t)p[0] << 24) | ((size_t)p[1] << 16) | ((size_t)p[2] << 8) | p[3];
-        if (!memcmp(p + 4, "IHDR", 4) && len >= 13) palette = p[8 + 9] == 3;
-        if (!memcmp(p + 4, "tRNS", 4)) return 0;
-        if (!memcmp(p + 4, "IDAT", 4)) break;
-        pos += 12 + len;
-    }
-    return palette;
+/* A palette PNG (a texture's `key:` names a transparent palette index). */
+static int png_is_palette(const char *d, size_t n) {
+    const unsigned char *p = (const unsigned char *)d;
+    return n >= 8 + 8 + 13 && !memcmp(p + 12, "IHDR", 4) && p[8 + 8 + 9] == 3;
 }
 
 static int add_view(glb *g, size_t off, size_t len, int target) {
@@ -320,12 +309,12 @@ static int gl_material(glb *g, plob_result *r, const char *model, int mat, int u
             else if (len >= 8 && (!memcmp(data, "\x89PNG", 4) || ((unsigned char)data[0] == 0xFF && (unsigned char)data[1] == 0xD8))) {
                 size_t off;
                 int view;
-                if (g->keyed && g->keyed[ti] && data[0] == (char)0x89 && png_keyable(data, len)) {
+                if (tx.key >= 0 && data[0] == (char)0x89 && png_is_palette(data, len)) { /* the declared transparent index */
                     rn_rgba img;
                     uint8_t *png;
                     size_t plen;
                     char err[200];
-                    if (rn_png_decode_ex((const uint8_t *)data, len, RN_PNG_KEY_INDEX0, &img, err, sizeof err) == 0 &&
+                    if (rn_png_decode_ex((const uint8_t *)data, len, tx.key, &img, err, sizeof err) == 0 &&
                         rn_png_encode_rgba(&img, &png, &plen) == 0) {
                         free(data);
                         data = (char *)png;
@@ -458,7 +447,6 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
     imgmap = (int *)malloc(sizeof(int) * (size_t)(plob_result_texture_count(r) + 1));
     for (i = 0; i < nmat2; i++) matmap[i] = -1;
     for (i = 0; i <= plob_result_texture_count(r); i++) imgmap[i] = -1;
-    g.keyed = textures_with_alpha(r);
     for (i = 0; i < nobj; i++) {
         objnode[i] = -1;
         if (!plob_result_object(r, i).exported) continue;
@@ -528,7 +516,6 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
     free(matmap);
     free(imgmap);
     free(objnode);
-    free(g.keyed);
     if (i) return 1;
     printf("wrote %s (%d object%s, %d material%s, %d image%s)\n", path, child, child == 1 ? "" : "s", g.nmat, g.nmat == 1 ? "" : "s", g.nimage,
            g.nimage == 1 ? "" : "s");

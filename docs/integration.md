@@ -9,9 +9,16 @@ validation, and typical props take a few milliseconds. The result is identical o
 platform, so asset loading stays deterministic even with simulation or lockstep networking.
 
 **Bake at build time.** Run `plob export model.plob -o model.glb`, or a small tool of your own
-that uses the library, and convert to the game's format. The result hash
-(`plob_result_hash`, or `plob hash`) changes exactly when the geometry changes, so it works as a
-cache key for baked assets.
+that uses the library, and convert to the game's format. Use the **build hash**
+(`plob_result_build_hash`, or `plob deps`) as the cache key: it changes when the model or any file
+it uses changes. The result hash (`plob_result_hash`, `plob hash`) covers the model's own result
+only.
+
+**Files the model uses.** The library reads no files. A model names images by relative path
+(`plob_program_reference` lists them, known from the text). To bake, or to compute the build hash,
+pass a `plob_host` to `plob_run_with`: `resolve` turns a path into an id of your choosing (an
+absolute path, an engine resource path), `fetch` returns the bytes. The library decodes PNGs
+itself (`plob_png_decode`, also available to you), so every platform gets the same pixels.
 
 ## What you get
 

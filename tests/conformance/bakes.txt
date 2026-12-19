@@ -1,4 +1,5 @@
-# Baked images: FNV-1a 64 of every bake's RGBA8 bytes, in order (spec/bake.md), file textures
-# not loaded. Regenerate: build/test_conformance --print-bakes > (keep these lines)
+# Baked images: FNV-1a 64 of every bake's RGBA8 bytes, in order (spec/bake.md); file textures are
+# read relative to the model. Regenerate: build/test_conformance --print-bakes > (keep these lines)
 83620ca799a7d271  tests/conformance/texturing.plob
 48f78c6bc523bb42  models/house.plob
+888a374df6a966e5  tests/conformance/filebake.plob

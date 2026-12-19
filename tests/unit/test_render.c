@@ -1074,13 +1074,9 @@ static void test_textures(void) {
             CHECK(d.rgba[4 * 3 + 1] == 200 && d.rgba[4 * 5 + 2] == 0);                         /* (0,1): 2, (2,1): 0 */
         }
         rn_rgba_free(&d);
-        CHECK(rn_png_decode_ex(png, n, RN_PNG_KEY_INDEX0, &d, err, sizeof err) == 0);
+        CHECK(rn_png_decode_ex(png, n, 0, &d, err, sizeof err) == 0);
         if (d.rgba) CHECK(d.rgba[3] == 0 && d.rgba[7] == 255 && d.rgba[4 * 5 + 3] == 0); /* index 0 keyed out */
         rn_rgba_free(&d);
-        ihdr[12] = 1; /* interlaced: rejected with a reason */
-        n = 8;
-        CHUNK("IHDR", ihdr, 13);
-        CHECK(rn_png_decode(png, n, &d, err, sizeof err) != 0 && strstr(err, "interlaced") != NULL);
 #undef CHUNK
 #undef PUT32
     }

@@ -3,8 +3,8 @@
 A `bake` step ([operations.md](operations.md), "bake") records a job: render the **source**
 object onto the UV layout of the **owner faces** of the **target** object, into a texture. This
 chapter defines the pixels of that texture. They are a function of the result and, when source
-materials have file textures, of the pixels the host supplies for them. Like geometry, they are
-bit-identical on every conforming platform.
+materials have file textures, of those files' bytes, decoded as [files.md](files.md) says. Like
+geometry, they are bit-identical on every conforming platform.
 
 The arithmetic is that of [operations.md](operations.md) §1.1 and §1.2: binary64, every formula
 evaluated as written, left to right, one rounding per operation, vector formulas per component,
@@ -31,7 +31,7 @@ component. Integers are exact.
 **Materials** are read from the material table at the end of the run (a material may be defined
 after the bake step). A face's **color** is its material's color if the material is defined, else
 (0.8, 0.8, 0.8); its **emission** is the material's `emit`, else (0, 0, 0). Its **file texture** is
-the material's texture when that texture has a `file` and the host supplies its pixels (§10).
+the material's texture when that texture has a `file` and the host supplies the file (§10).
 Textures produced by bakes are never read. Metallic and roughness are not used: shading is
 diffuse.
 
@@ -172,13 +172,14 @@ barycentrics (u, v):
 
     fu = u - floor(u);  fv = v - floor(v)        (0 if not within 0..1, i.e. u not finite)
     x = fu * w - 0.5;  y = fv * h - 0.5;  x0 = floor(x);  y0 = floor(y);  fx = x - x0;  fy = y - y0
-    T(a, b) = the texel at column (a mod w), row (b mod h), as LIN of its R, G, B bytes
+    T(a, b) = the texel at column (a mod w), row (b mod h): its R, G, B samples as linear values
     top = T(x0, y0) * (1 - fx) + T(x0 + 1, y0) * fx
     bot = T(x0, y0 + 1) * (1 - fx) + T(x0 + 1, y0 + 1) * fx
     tex = top * (1 - fy) + bot * fy
 
-Alpha is ignored. `LIN[k]` for a byte k is, with `x = k / 255`: `x / 12.92` if `x <= 0.04045`,
-else `pow((x + 0.055) / 1.055, 2.4)`.
+Alpha is ignored. A sample's linear value is as the texture's color space says
+([files.md](files.md)): `LIN(s / 65535)` for `'srgb'`, `s / 65535` for `'linear'`. (An 8-bit file's
+byte k is the sample `257 k`, so its value is `LIN(k / 255)` exactly.)
 
 ## 6. Sample sequences
 
@@ -305,12 +306,13 @@ or 2 texels wide) counts twice. Rounds stop early when one changes nothing.
 
 ## 10. Library interface (informative)
 
-`plob_bake_begin` prepares a bake and asks the host's loader for the pixels of each file texture
-the bake reads: the file textures of the materials of HIGH faces that have UVs and of the owner
-faces, ascending by texture index, once each. Images are RGBA8, rows top to bottom, in sRGB; their
-own size is used, whatever size the texture declares. Without a loader, file textures are not
-applied (as if the material had none). A loader failure, an owner UV beyond ±65536, too many
-candidates or α ≥ 180 make `plob_bake_begin` fail.
+`plob_bake_begin` prepares a bake and fetches, through the host the result was run with
+([files.md](files.md)), each file texture the bake reads: the file textures of the materials of
+HIGH faces that have UVs and of the owner faces, ascending by texture index, once each. It decodes
+them itself; their own size is used, whatever size the texture declares. Without a host, file
+textures are not applied (as if the material had none). A file the host can't supply or that
+isn't a valid PNG, an owner UV beyond ±65536, too many candidates or α ≥ 180 make
+`plob_bake_begin` fail.
 
 `plob_bake_rows` computes whole rows. Each row depends only on its own coordinates and the
 prepared data, so calls for disjoint ranges may run on different threads, and the bytes are the

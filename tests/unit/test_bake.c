@@ -150,11 +150,11 @@ typedef struct model {
     plob_result *r;
 } model;
 
-static model load_model(const char *name, const char *src) {
+static model load_model_with(const char *name, const char *src, const plob_host *host) {
     model m;
     int i;
     m.p = plob_load(src, strlen(src), name);
-    m.r = plob_run(m.p, PLOB_ALL_STEPS);
+    m.r = plob_run_with(m.p, PLOB_ALL_STEPS, host);
     if (!plob_result_ok(m.r)) {
         fprintf(stderr, "%s: the model doesn't run\n", name);
         for (i = 0; i < plob_result_diag_count(m.r); i++) {
@@ -165,6 +165,8 @@ static model load_model(const char *name, const char *src) {
     }
     return m;
 }
+
+static model load_model(const char *name, const char *src) { return load_model_with(name, src, NULL); }
 
 static void free_model(model *m) {
     plob_result_free(m->r);
@@ -184,7 +186,7 @@ typedef struct image {
 } image;
 
 /* Bake by texture name with plob_bake; record the bytes in the overall hash and write a PNG. */
-static image bake(model *m, const char *texture, plob_image_loader load, void *user, const char *png) {
+static image bake(model *m, const char *texture, const char *png) {
     image im;
     char err[256], path[512];
     int i = bake_index(m->r, texture);
@@ -196,7 +198,7 @@ static image bake(model *m, const char *texture, plob_image_loader load, void *u
     im.w = info.width;
     im.h = info.height;
     im.px = (uint8_t *)calloc((size_t)im.w * (size_t)im.h * 4, 1);
-    if (plob_bake(m->r, i, load, user, im.px, err, sizeof err)) {
+    if (plob_bake(m->r, i, im.px, err, sizeof err)) {
         fprintf(stderr, "bake '%s': %s\n", texture, err);
         failures++;
     }
@@ -255,7 +257,7 @@ static uint8_t *bake_split(model *m, int i, int mode) {
     plob_bake_info info = plob_result_bake(m->r, i);
     uint8_t *out = (uint8_t *)calloc((size_t)info.width * (size_t)info.height * 4, 1);
     char err[256];
-    plob_baker *b = plob_bake_begin(m->r, i, NULL, NULL, err, sizeof err);
+    plob_baker *b = plob_bake_begin(m->r, i, err, sizeof err);
     int y, h = info.height;
     CHECK(b != NULL);
     if (!b) return out;
@@ -421,16 +423,92 @@ static const char *TEXTURED =
     "object 'low'\n"
     "bake 'out', from: 'high', map: 'albedo', padding: 0, supersample: 1\n";
 
-typedef struct loader_state {
-    int calls;
-    uint8_t px[8 * 8 * 4];
-} loader_state;
+/* A PNG of RGBA8 pixels with uncompressed (stored) deflate blocks: enough to hand the library
+ * real file bytes without an encoder. */
+static uint32_t crc_png(const uint8_t *p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    size_t i;
+    int b;
+    for (i = 0; i < n; i++) {
+        c ^= p[i];
+        for (b = 0; b < 8; b++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    }
+    return ~c;
+}
 
-static int pattern_loader(void *user, const plob_texture *t, plob_image *out) {
-    loader_state *s = (loader_state *)user;
+static size_t put_chunk(uint8_t *o, const char *type, const uint8_t *d, uint32_t len) {
+    uint32_t c;
+    o[0] = (uint8_t)(len >> 24), o[1] = (uint8_t)(len >> 16), o[2] = (uint8_t)(len >> 8), o[3] = (uint8_t)len;
+    memcpy(o + 4, type, 4);
+    if (len) memcpy(o + 8, d, len);
+    c = crc_png(o + 4, len + 4);
+    o[8 + len] = (uint8_t)(c >> 24), o[9 + len] = (uint8_t)(c >> 16), o[10 + len] = (uint8_t)(c >> 8), o[11 + len] = (uint8_t)c;
+    return 12 + len;
+}
+
+static uint8_t *png_stored(int w, int h, const uint8_t *rgba, size_t *size) {
+    size_t raw_n = (size_t)h * (size_t)(1 + 4 * w), i, n = 0;
+    uint8_t *raw = (uint8_t *)malloc(raw_n), *z = (uint8_t *)malloc(raw_n + 16), *o = (uint8_t *)malloc(raw_n + 128), ihdr[13];
+    uint32_t a = 1, b = 0;
+    int y;
+    for (y = 0; y < h; y++) {
+        raw[(size_t)y * (size_t)(1 + 4 * w)] = 0;
+        memcpy(raw + (size_t)y * (size_t)(1 + 4 * w) + 1, rgba + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+    }
+    for (i = 0; i < raw_n; i++) a = (a + raw[i]) % 65521, b = (b + a) % 65521;
+    z[0] = 0x78, z[1] = 0x01, z[2] = 1; /* zlib header; one final stored block (raw_n < 65536) */
+    z[3] = (uint8_t)raw_n, z[4] = (uint8_t)(raw_n >> 8), z[5] = (uint8_t)~raw_n, z[6] = (uint8_t)(~raw_n >> 8);
+    memcpy(z + 7, raw, raw_n);
+    z[7 + raw_n] = (uint8_t)(b >> 8), z[8 + raw_n] = (uint8_t)b, z[9 + raw_n] = (uint8_t)(a >> 8), z[10 + raw_n] = (uint8_t)a;
+    memcpy(o, "\x89PNG\r\n\x1a\n", 8);
+    n = 8;
+    memset(ihdr, 0, sizeof ihdr);
+    ihdr[3] = (uint8_t)w, ihdr[7] = (uint8_t)h, ihdr[8] = 8, ihdr[9] = 6;
+    n += put_chunk(o + n, "IHDR", ihdr, 13);
+    n += put_chunk(o + n, "IDAT", z, (uint32_t)(raw_n + 11));
+    n += put_chunk(o + n, "IEND", NULL, 0);
+    free(raw);
+    free(z);
+    *size = n;
+    return o;
+}
+
+/* A host that serves one in-memory file, pattern.png, and counts what it is asked for. */
+typedef struct pattern_host {
+    int fetches, fail;
+    uint8_t px[8 * 8 * 4];
+    uint8_t *png;
+    size_t size;
+} pattern_host;
+
+static int ph_resolve(void *user, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
+    (void)user;
+    (void)from;
+    if (strcmp(path, "pattern.png") != 0) {
+        snprintf(err, errlen, "no file %s", path);
+        return 1;
+    }
+    snprintf(id, idlen, "mem:%s", path);
+    return 0;
+}
+
+static int ph_fetch(void *user, const char *id, plob_bytes *out, char *err, size_t errlen) {
+    pattern_host *s = (pattern_host *)user;
+    (void)id;
+    s->fetches++;
+    if (s->fail) {
+        snprintf(err, errlen, "unreadable");
+        return 1;
+    }
+    out->data = s->png;
+    out->size = s->size;
+    return 0;
+}
+
+static plob_host pattern_host_init(pattern_host *s) {
+    plob_host h;
     int x, y;
-    s->calls++;
-    if (strcmp(t->name, "pattern") != 0) return 1;
+    memset(s, 0, sizeof *s);
     for (y = 0; y < 8; y++)
         for (x = 0; x < 8; x++) {
             uint8_t *p = s->px + 4 * (y * 8 + x);
@@ -439,18 +517,20 @@ static int pattern_loader(void *user, const plob_texture *t, plob_image *out) {
             p[2] = (uint8_t)(100 + x * y);
             p[3] = 255;
         }
-    out->width = 8;
-    out->height = 8;
-    out->rgba = s->px;
-    return 0;
+    s->png = png_stored(8, 8, s->px, &s->size);
+    memset(&h, 0, sizeof h);
+    h.user = s;
+    h.resolve = ph_resolve;
+    h.fetch = ph_fetch;
+    return h;
 }
 
 /* ------------------------------------------------------------------ tests */
 
 static void test_cube(void) {
     model m = load_model("cube", CUBE);
-    image lit = bake(&m, "lit", NULL, NULL, "cube_lit"), alb = bake(&m, "albedo", NULL, NULL, "cube_albedo");
-    image ao = bake(&m, "ao", NULL, NULL, "cube_ao"), nrm = bake(&m, "normal", NULL, NULL, "cube_normal");
+    image lit = bake(&m, "lit", "cube_lit"), alb = bake(&m, "albedo", "cube_albedo");
+    image ao = bake(&m, "ao", "cube_ao"), nrm = bake(&m, "normal", "cube_normal");
     const double T = 1.0 / 3;
     int mode, i, all255 = 1;
     /* determinism: every way of splitting the rows gives the same bytes */
@@ -530,7 +610,7 @@ static void test_cube(void) {
 
 static void test_mirror(void) {
     model m = load_model("mirror", MIRROR);
-    image r = bake(&m, "right", NULL, NULL, "mirror_right"), l = bake(&m, "left", NULL, NULL, "mirror_left");
+    image r = bake(&m, "right", "mirror_right"), l = bake(&m, "left", "mirror_left");
     int i, n = 0, bad_r = 0, bad_l = 0, mask = 0;
     for (i = 0; i < r.w * r.h; i++) {
         const uint8_t *p = r.px + 4 * i, *q = l.px + 4 * i;
@@ -550,7 +630,7 @@ static void test_mirror(void) {
 
 static void test_tiled(void) {
     model m = load_model("tiled", TILED);
-    image t = bake(&m, "wall", NULL, NULL, "tiled");
+    image t = bake(&m, "wall", "tiled");
     int i, owned = 0, green = 0;
     for (i = 0; i < t.w * t.h; i++) {
         const uint8_t *p = t.px + 4 * i;
@@ -566,7 +646,7 @@ static void test_tiled(void) {
 
 static void test_corner(void) {
     model m = load_model("corner", CORNER);
-    image a = bake(&m, "ao", NULL, NULL, "corner_ao");
+    image a = bake(&m, "ao", "corner_ao");
     /* floor: v 0 .. 0.5, the corner at v = 0; wall: v 0.5 .. 1, the corner at v = 1 */
     double floor_near = mean_uv(&a, 0.25, 0, 0.75, 0.04, 0), floor_far = mean_uv(&a, 0.25, 0.38, 0.75, 0.45, 0);
     double wall_near = mean_uv(&a, 0.25, 0.96, 0.75, 1, 0), wall_far = mean_uv(&a, 0.25, 0.55, 0.75, 0.62, 0);
@@ -580,7 +660,7 @@ static void test_corner(void) {
 
 static void test_fallback(void) {
     model m = load_model("fallback", FALLBACK);
-    image t = bake(&m, "t", NULL, NULL, "fallback");
+    image t = bake(&m, "t", "fallback");
     int x, y = 32, ok = 1;
     /* texel centers x = -1 + (col + 0.5) / 32: the high covers |x| <= 0.8 (cols 6 .. 57); the
      * nearest point reaches |x| <= 0.8 + sqrt(0.15^2 - 0.05^2) = 0.941 (cols 2 .. 61) */
@@ -598,29 +678,34 @@ static void test_fallback(void) {
 }
 
 static void test_textured(void) {
-    model m = load_model("textured", TEXTURED);
-    loader_state st;
+    pattern_host st;
+    plob_host host = pattern_host_init(&st);
+    model m = load_model_with("textured", TEXTURED, &host);
     image t;
     int x, y, same = 1;
-    memset(&st, 0, sizeof st);
-    t = bake(&m, "out", pattern_loader, &st, "textured");
-    CHECK(st.calls == 1);
+    t = bake(&m, "out", "textured");
+    CHECK(st.fetches == 1); /* fetched through the host and decoded by the library */
     /* texel centers land on pattern texel centers: the sRGB round trip returns the bytes */
     for (y = 0; y < 8; y++)
         for (x = 0; x < 8; x++)
             if (memcmp(texel(&t, x, y), st.px + 4 * (y * 8 + x), 4) != 0) same = 0;
     CHECK(same);
-    /* a loader that fails makes plob_bake fail */
+    free(t.px);
+    free_model(&m);
     {
         char err[256];
         uint8_t buf[8 * 8 * 4];
-        CHECK(plob_bake(m.r, 0, NULL, NULL, buf, err, sizeof err) == 0); /* no loader: untextured */
-        CHECK(buf[0] == buf[4 * 7] && buf[0] > 200);                     /* plain white (1, 1, 1) */
-        memset(&st, 0, sizeof st);
-        CHECK(plob_bake(m.r, 5, pattern_loader, &st, buf, err, sizeof err) != 0);
+        model u = load_model("textured_no_host", TEXTURED); /* no host: file textures aren't applied */
+        CHECK(plob_bake(u.r, 0, buf, err, sizeof err) == 0);
+        CHECK(buf[0] == buf[4 * 7] && buf[0] > 200); /* plain white (1, 1, 1) */
+        free_model(&u);
+        st.fail = 1; /* a host that can't provide the file makes the bake fail */
+        u = load_model_with("textured_failing_host", TEXTURED, &host);
+        CHECK(plob_bake(u.r, 0, buf, err, sizeof err) != 0 && strstr(err, "pattern") != NULL);
+        CHECK(plob_bake(u.r, 5, buf, err, sizeof err) != 0); /* no such bake */
+        free_model(&u);
     }
-    free(t.px);
-    free_model(&m);
+    free(st.png);
 }
 
 /* ------------------------------------------------------------------ performance and models */
@@ -670,7 +755,7 @@ static void test_perf(void) {
             printf("  perf: source has %d triangles\n", t.ntris);
         }
     t0 = now();
-    im = bake(&m, "big", NULL, NULL, "perf_lit");
+    im = bake(&m, "big", "perf_lit");
     t1 = now();
     printf("  perf: 512 x 512 lit, 64 samples, supersample 2: %.2f s on one thread\n", t1 - t0);
     free(im.px);
@@ -700,7 +785,7 @@ static void bake_file(const char *path) {
         plob_bake_info info = plob_result_bake(m.r, i);
         const char *name = plob_result_texture(m.r, info.texture).name;
         double t0 = now(), t1;
-        image im = bake(&m, name, NULL, NULL, name);
+        image im = bake(&m, name, name);
         t1 = now();
         printf("  %s: bake %d '%s' (%s, %d x %d) %.2f s\n", path, i, name, info.map, info.width, info.height, t1 - t0);
         free(im.px);

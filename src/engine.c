@@ -24,6 +24,12 @@ struct plob_result {
     plob_tris *tris;
     double **cnormals;
     char hash[17];
+    /* the host's files (spec/files.md) */
+    int has_host;
+    plob_host host;
+    char build_hash[17];
+    int ndeps;
+    plob_dependency *deps;
 };
 
 /* ------------------------------------------------------------------ diagnostics */
@@ -33,6 +39,7 @@ static plob_diag *diag_push(pl_ctx *c) {
     PL_RESERVE(plob_diag, c->diags, c->capdiags, c->ndiags + 1);
     d = &c->diags[c->ndiags++];
     memset(d, 0, sizeof *d);
+    d->file = c->prog ? c->prog->filename : NULL;
     return d;
 }
 
@@ -210,6 +217,11 @@ void op_texture(pl_ctx *c, const value *a, const uint8_t *g) {
         t->w = (int)w;
         t->h = (int)h;
     }
+    t->linear = !strcmp(opt_str(c, "space", "srgb"), "linear");
+    t->key = opt_int(c, "key", -1);
+    if (opt(c, "key") && (t->key < 0 || t->key > 255))
+        pl_fail(c, "arguments", "key is a palette index, 0..255");
+    if (opt(c, "key") && !file) pl_fail(c, "arguments", "key applies to an image file; a baked texture has no palette");
     t->tile[0] = t->tile[1] = 1;
     if (tile) {
         if (tile->k == V_NUM) t->tile[0] = t->tile[1] = tile->u.n;
@@ -406,7 +418,9 @@ static void finish_result(plob_result *r) {
     r->cnormals = PL_NEW(&r->out, double *, c->nobjs + 1);
 }
 
-plob_result *plob_run(const plob_program *pp, int last) {
+plob_result *plob_run(const plob_program *pp, int last) { return plob_run_with(pp, last, NULL); }
+
+plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *host) {
     plob_result *r = (plob_result *)pl_realloc(NULL, sizeof(plob_result));
     const program *p = &pp->p;
     pl_ctx *c = &r->c;
@@ -414,6 +428,10 @@ plob_result *plob_run(const plob_program *pp, int last) {
     memset(r, 0, sizeof *r);
     ctx_init(c, p);
     r->prog = p;
+    if (host && host->resolve && host->fetch) {
+        r->host = *host;
+        r->has_host = 1;
+    }
     for (k = 0; k < p->ndiags; k++) {
         plob_diag *d = diag_push(c);
         *d = p->diags[k];
@@ -461,6 +479,7 @@ plob_program *plob_load(const char *source, size_t len, const char *filename) {
 void plob_program_free(plob_program *pp) {
     if (!pp) return;
     pl_free(pp->p.diags);
+    pl_free(pp->p.refs);
     pl_arena_free(&pp->p.arena);
     pl_free(pp);
 }
@@ -470,6 +489,10 @@ const char *plob_program_version(const plob_program *p) { return p->p.version; }
 int plob_program_diag_count(const plob_program *p) { return p->p.ndiags; }
 const plob_diag *plob_program_diag(const plob_program *p, int i) { return &p->p.diags[i]; }
 int plob_program_step_count(const plob_program *p) { return p->p.nsteps; }
+
+int plob_program_reference_count(const plob_program *pp) { return pp->p.nrefs; }
+
+plob_reference plob_program_reference(const plob_program *pp, int i) { return pp->p.refs[i]; }
 
 plob_step_info plob_program_step(const plob_program *pp, int step) {
     plob_step_info si;
@@ -513,6 +536,7 @@ void plob_result_free(plob_result *r) {
     pl_arena_free(&c->keep);
     pl_arena_free(&c->group_arena);
     pl_arena_free(&r->out);
+    pl_free(r->deps);
     pl_free(r);
 }
 
@@ -630,6 +654,8 @@ plob_texture plob_result_texture(const plob_result *r, int i) {
     t.tile[0] = s->tile[0];
     t.tile[1] = s->tile[1];
     t.baked = s->baked;
+    t.space = s->linear ? "linear" : "srgb";
+    t.key = s->key;
     return t;
 }
 
@@ -740,6 +766,86 @@ static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
     ph_u32(h, (uint32_t)b->floor);
 }
 
+/* ------------------------------------------------------------------ the host's files */
+
+int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *size, char *idout, size_t idlen, char *err,
+                    size_t errlen) {
+    char id[1024];
+    plob_bytes b;
+    *data = NULL;
+    *size = 0;
+    if (err && errlen) err[0] = 0;
+    if (!r->has_host) {
+        if (err && errlen) snprintf(err, errlen, "no host was given to fetch '%s'", path);
+        return 0;
+    }
+    id[0] = 0;
+    if (r->host.resolve(r->host.user, r->prog->filename, path, id, sizeof id, err, errlen) != 0) {
+        if (err && errlen && !err[0]) snprintf(err, errlen, "can't resolve '%s'", path);
+        return 0;
+    }
+    memset(&b, 0, sizeof b);
+    if (r->host.fetch(r->host.user, id, &b, err, errlen) != 0 || (!b.data && b.size)) {
+        if (err && errlen && !err[0]) snprintf(err, errlen, "can't read '%s'", path);
+        return 0;
+    }
+    *data = (uint8_t *)pl_realloc(NULL, b.size + 1);
+    if (b.size) memcpy(*data, b.data, b.size);
+    *size = b.size;
+    if (r->host.release) r->host.release(r->host.user, id, &b);
+    if (idout && idlen) snprintf(idout, idlen, "%s", id);
+    return 1;
+}
+
+static void hex16(uint64_t x, char *out) {
+    static const char hexd[] = "0123456789abcdef";
+    int i;
+    for (i = 0; i < 16; i++) out[i] = hexd[(x >> (60 - 4 * i)) & 15];
+    out[16] = 0;
+}
+
+static const char *ref_kind_name(plob_ref_kind k) { return k == PLOB_REF_IMAGE ? "image" : "?"; }
+
+const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
+    const program *p = r->prog;
+    pl_hash h;
+    int i;
+    if (r->build_hash[0]) return r->build_hash;
+    ph_init(&h);
+    ph_str(&h, "plob3d-build");
+    ph_str(&h, plob_result_hash(r));
+    ph_u32(&h, (uint32_t)p->nrefs);
+    pl_free(r->deps);
+    r->deps = (plob_dependency *)pl_realloc(NULL, sizeof(plob_dependency) * (size_t)(p->nrefs + 1));
+    r->ndeps = 0;
+    for (i = 0; i < p->nrefs; i++) {
+        uint8_t *data;
+        size_t size;
+        char id[1024], hx[17];
+        pl_hash ch;
+        if (!pl_result_fetch(r, p->refs[i].path, &data, &size, id, sizeof id, err, errlen)) return NULL;
+        ph_init(&ch);
+        ph_bytes(&ch, data, size);
+        pl_free(data);
+        hex16(ch.h, hx);
+        ph_str(&h, ref_kind_name(p->refs[i].kind));
+        ph_str(&h, p->refs[i].path);
+        ph_str(&h, hx);
+        r->deps[r->ndeps].id = pl_strndup(&r->out, id, strlen(id));
+        r->deps[r->ndeps].path = p->refs[i].path;
+        r->deps[r->ndeps].hash = pl_strndup(&r->out, hx, 16);
+        r->ndeps++;
+    }
+    hex16(h.h, r->build_hash);
+    return r->build_hash;
+}
+
+int plob_result_dependency_count(const plob_result *r) { return r->ndeps; }
+
+int pl_result_has_host(const plob_result *r) { return r->has_host; }
+
+plob_dependency plob_result_dependency(const plob_result *r, int i) { return r->deps[i]; }
+
 const char *plob_result_hash(plob_result *r) {
     pl_hash h;
     const pl_ctx *c = &r->c;
@@ -793,6 +899,8 @@ const char *plob_result_hash(plob_result *r) {
         ph_f64(&h, tx->tile[0]);
         ph_f64(&h, tx->tile[1]);
         ph_u32(&h, (uint32_t)tx->baked);
+        ph_str(&h, tx->linear ? "linear" : "srgb");
+        ph_u32(&h, (uint32_t)tx->key);
     }
     ph_u32(&h, (uint32_t)c->nmats);
     for (i = 0; i < c->nmats; i++) {

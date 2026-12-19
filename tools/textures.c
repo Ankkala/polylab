@@ -51,26 +51,8 @@ static void placeholder(tex_entry *e, uint32_t a, uint32_t b) {
 
 int material_see_through(const plob_material *mt) { return mt->alpha && strcmp(mt->alpha, "opaque") != 0; }
 
-/* Per texture: 1 if a cutout or blend material uses it (its pages then get the index-0 colour
- * key when they are palette PNGs without tRNS). malloc'd. */
-uint8_t *textures_with_alpha(const plob_result *r) {
-    int n = plob_result_texture_count(r), i, nm = 0;
-    uint8_t *k = (uint8_t *)calloc((size_t)n + 1, 1);
-    if (plob_result_object_count(r) > 0) {
-        plob_mesh m;
-        plob_result_object_mesh(r, 0, &m);
-        nm = m.nmaterials;
-    }
-    for (i = 0; k && i < nm; i++) {
-        plob_material mt = plob_result_material(r, i);
-        if (mt.texture_index >= 0 && mt.texture_index < n && material_see_through(&mt)) k[mt.texture_index] = 1;
-    }
-    return k;
-}
-
 void texset_load(texset *ts, const plob_result *r, const char *model, const char *bake_dir) {
     int i, n = plob_result_texture_count(r);
-    uint8_t *keyed = textures_with_alpha(r);
     memset(ts, 0, sizeof *ts);
     ts->n = n;
     ts->t = (tex_entry *)calloc((size_t)(n > 0 ? n : 1), sizeof(tex_entry));
@@ -80,11 +62,18 @@ void texset_load(texset *ts, const plob_result *r, const char *model, const char
     }
     for (i = 0; i < n; i++) {
         tex_entry *e = &ts->t[i];
-        char err[256];
+        char err[256], id[1200];
         e->info = plob_result_texture(r, i);
-        if (e->info.file) texture_file_path(model, e->info.file, e->path, sizeof e->path);
-        else baked_texture_path(model, bake_dir, e->info.name, e->path, sizeof e->path);
-        if (rn_png_load_ex(e->path, keyed && keyed[i] ? RN_PNG_KEY_INDEX0 : 0, &e->img, err, sizeof err) == 0) {
+        if (e->info.file) {
+            texture_file_path(model, e->info.file, e->path, sizeof e->path);
+            if (tools_resolve(model, e->info.file, id, sizeof id, err, sizeof err) != 0) { /* the path rules, on disk */
+                e->status = TEX_MISSING;
+                snprintf(e->note, sizeof e->note, "texture '%s': %s (magenta checker)", e->info.name, err);
+                placeholder(e, 0xff00ff, 0x202020);
+                continue;
+            }
+        } else baked_texture_path(model, bake_dir, e->info.name, e->path, sizeof e->path);
+        if (rn_png_load_ex(e->path, e->info.key, &e->img, err, sizeof err) == 0) {
             e->status = TEX_LOADED;
             if ((e->info.width && e->info.width != e->img.w) || (e->info.height && e->info.height != e->img.h))
                 snprintf(e->note, sizeof e->note, "texture '%s': %s is %dx%d but its declared size is [%d, %d] (uv.fit pixels: use the declared size)",
@@ -112,7 +101,6 @@ void texset_load(texset *ts, const plob_result *r, const char *model, const char
             placeholder(e, 0xff00ff, 0x202020);
         }
     }
-    free(keyed);
 }
 
 void texset_free(texset *ts) {

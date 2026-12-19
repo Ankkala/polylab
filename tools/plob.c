@@ -4,6 +4,7 @@
  *   plob render FILE [opts]     PNG contact sheet with the selection highlighted
  *   plob steps FILE             one line per step: what it changed
  *   plob hash FILE...           canonical result hash (conformance)
+ *   plob deps FILE...           the files a model uses, their hashes, and the build hash
  *   plob dump FILE              canonical text dump of the result
  *   plob export FILE -o OUT     .obj or .glb, with textures
  *   plob uv FILE [opts]         UV layout sheet: textures, face UVs, pixel rulers
@@ -191,6 +192,41 @@ static int cmd_hash(int argc, char **argv) {
     return bad;
 }
 
+/* The files a model uses (spec/files.md): each reference, the file it resolves to, its content
+ * hash, and the build hash, for build scripts and engine importers. */
+static int cmd_deps(int argc, char **argv) {
+    int i, bad = 0;
+    for (i = 0; i < argc; i++) {
+        plob_program *p = load_program(argv[i]);
+        plob_host host = tools_host();
+        plob_result *r;
+        const char *bh;
+        char err[600];
+        int k;
+        if (!p) {
+            bad = 1;
+            continue;
+        }
+        r = plob_run_with(p, PLOB_ALL_STEPS, &host);
+        if (!plob_result_ok(r)) {
+            printf("%s: error (run plob check)\n", argv[i]);
+            bad = 1;
+        } else if (!(bh = plob_result_build_hash(r, err, sizeof err))) {
+            printf("%s: %s\n", argv[i], err);
+            bad = 1;
+        } else {
+            printf("%s  build %s  result %s\n", argv[i], bh, plob_result_hash(r));
+            for (k = 0; k < plob_result_dependency_count(r); k++) {
+                plob_dependency d = plob_result_dependency(r, k);
+                printf("  %s  %-6s %s -> %s\n", d.hash, plob_program_reference(p, k).kind == PLOB_REF_IMAGE ? "image" : "?", d.path, d.id);
+            }
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    return bad;
+}
+
 /* Canonical text dump: every number printed exactly (%a would be exact but unreadable; %.17g
  * round-trips). */
 static int cmd_dump(int argc, char **argv) {
@@ -287,6 +323,8 @@ static int usage(void) {
             "                             model's own path, e.g. out/bake/models/car.carTex.png)\n"
             "  steps FILE                 one line per step: counts and selection after it\n"
             "  hash FILE...               canonical result hash\n"
+            "  deps FILE...               the files a model uses (resolved, with content hashes) and the build\n"
+            "                             hash: the cache key for anything built from the model\n"
             "  dump FILE [--at STEP]      canonical text dump of the mesh\n"
             "  export FILE -o OUT [--zup] .obj (with .mtl) or .glb (binary glTF, textures embedded); the\n"
             "                             exported objects; Y up unless --zup\n"
@@ -299,6 +337,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return usage();
     if (!strcmp(argv[1], "check")) return cmd_check(argc - 2, argv + 2);
     if (!strcmp(argv[1], "hash")) return cmd_hash(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "deps")) return cmd_deps(argc - 2, argv + 2);
     if (!strcmp(argv[1], "dump")) return cmd_dump(argc - 2, argv + 2);
     if (!strcmp(argv[1], "steps")) return cmd_steps(argc - 2, argv + 2);
     if (!strcmp(argv[1], "ops")) return cmd_ops(argc - 2, argv + 2);

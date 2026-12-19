@@ -20,6 +20,7 @@ will be the first one frozen.
 | [validation.md](validation.md) | topology checks after every step, and on the finished model |
 | [output.md](output.md) | the result: triangulation, shading normals, the canonical serialization and its hash |
 | [bake.md](bake.md) | baking: how a source object is rendered onto owner faces' UVs into a texture, deterministically |
+| [files.md](files.md) | the files a model uses: references and path rules, resolving, decoding images, color spaces, the build hash |
 | [numerics.md](numerics.md) | binary64 arithmetic, the elementary functions, number literals, the random number generator |
 
 ## Conformance
@@ -58,7 +59,9 @@ such gap is a defect in the spec, to be closed before 1.0.
 
 ## Determinism
 
-The result is a function of the file's text only, and is the same on every platform. Engines
+The result is a function of the file's text only, and is the same on every platform. (Bakes
+also read the image files a model names; their results are a function of the text and those
+files' bytes, [files.md](files.md).) Engines
 compute in IEEE 754 binary64 with round-to-nearest-even. Operations are never fused (no FMA
 contraction), never evaluated in extended precision, and never reordered. Elementary functions
 are the ones defined in [numerics.md](numerics.md), never a platform library. Iteration orders

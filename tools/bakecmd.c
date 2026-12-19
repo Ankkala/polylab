@@ -1,8 +1,8 @@
 /* plob bake: compute every bake of a file, in order, and write each texture T of name.plob to
  * name.T.png in the model's project's out/bake/ (tools/paths.c), or in DIR with -o DIR. Rows are
- * split over threads (pthreads; one thread on Windows); the pixels don't depend on the split. A
- * bake that samples a texture gets file textures from disk (relative to the model) and baked ones
- * from earlier bakes of the same run, else from where an earlier `plob bake` wrote them. */
+ * split over threads (pthreads; one thread on Windows); the pixels don't depend on the split. The
+ * file textures a bake samples come through the tools' host (tools_host), which reads them from
+ * disk; bakes never read textures other bakes produce (spec/bake.md). */
 #if !defined(_WIN32)
 #define _DEFAULT_SOURCE 1  /* glibc: POSIX + sysconf(_SC_NPROCESSORS_ONLN) under -std=c11 */
 #define _DARWIN_C_SOURCE 1
@@ -39,44 +39,6 @@ static int cpu_count(void) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
     return n > 0 ? (int)n : 1;
 #endif
-}
-
-/* ------------------------------------------------------------------ the image loader */
-
-typedef struct bake_ctx {
-    const plob_result *r;
-    const char *model, *dir;
-    int ntex;
-    rn_rgba *img;      /* per texture: pixels baked in this run or loaded (kept until the end) */
-    int *have;
-    uint8_t *keyed;    /* per texture: used by a cutout/blend material (palette index 0 transparent) */
-} bake_ctx;
-
-static int texture_index(const plob_result *r, const char *name) {
-    int i;
-    for (i = 0; i < plob_result_texture_count(r); i++)
-        if (!strcmp(plob_result_texture(r, i).name, name)) return i;
-    return -1;
-}
-
-static int load_image(void *user, const plob_texture *tex, plob_image *out) {
-    bake_ctx *c = (bake_ctx *)user;
-    int i = texture_index(c->r, tex->name);
-    char path[1200], err[256];
-    if (i < 0) return 1;
-    if (!c->have[i]) {
-        if (tex->file) texture_file_path(c->model, tex->file, path, sizeof path);
-        else baked_texture_path(c->model, c->dir, tex->name, path, sizeof path);
-        if (rn_png_load_ex(path, c->keyed && c->keyed[i] ? RN_PNG_KEY_INDEX0 : 0, &c->img[i], err, sizeof err) != 0) {
-            fprintf(stderr, "plob: texture '%s': %s\n", tex->name, err);
-            return 1;
-        }
-        c->have[i] = 1;
-    }
-    out->width = c->img[i].w;
-    out->height = c->img[i].h;
-    out->rgba = c->img[i].rgba;
-    return 0;
 }
 
 /* ------------------------------------------------------------------ threads */
@@ -139,7 +101,7 @@ int cmd_bake(int argc, char **argv) {
     int nthreads = 0, i, rc = 0, n;
     plob_program *p;
     plob_result *r;
-    bake_ctx ctx;
+    plob_host host;
     double t_all;
     for (i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--threads") && i + 1 < argc) nthreads = atoi(argv[++i]);
@@ -161,7 +123,8 @@ int cmd_bake(int argc, char **argv) {
     if (nthreads > 256) nthreads = 256;
     p = load_program(file);
     if (!p) return 1;
-    r = plob_run(p, PLOB_ALL_STEPS);
+    host = tools_host();
+    r = plob_run_with(p, PLOB_ALL_STEPS, &host); /* file textures the bakes read come through the host */
     for (i = 0; i < plob_result_diag_count(r); i++)
         if (plob_result_diag(r, i)->severity == PLOB_ERROR) print_diag(stderr, file, plob_result_diag(r, i), p);
     if (!plob_result_ok(r)) {
@@ -177,14 +140,6 @@ int cmd_bake(int argc, char **argv) {
         plob_program_free(p);
         return 0;
     }
-    memset(&ctx, 0, sizeof ctx);
-    ctx.r = r;
-    ctx.model = file;
-    ctx.dir = dir;
-    ctx.ntex = plob_result_texture_count(r);
-    ctx.img = (rn_rgba *)calloc((size_t)ctx.ntex + 1, sizeof(rn_rgba));
-    ctx.have = (int *)calloc((size_t)ctx.ntex + 1, sizeof(int));
-    ctx.keyed = textures_with_alpha(r);
     t_all = now_s();
     for (i = 0; i < n; i++) {
         plob_bake_info bi = plob_result_bake(r, i);
@@ -197,7 +152,7 @@ int cmd_bake(int argc, char **argv) {
         printf("bake %d/%d (step %d): '%s' %s map of '%s' onto '%s', %dx%d", i + 1, n, bi.step, tx.name, bi.map, bi.source, bi.target, bi.width, bi.height);
         fflush(stdout);
         err[0] = 0;
-        b = plob_bake_begin(r, i, load_image, &ctx, err, sizeof err);
+        b = plob_bake_begin(r, i, err, sizeof err);
         if (!b) {
             printf("\n");
             fprintf(stderr, "plob: bake %d failed: %s\n", i + 1, err[0] ? err : "unknown error");
@@ -225,18 +180,9 @@ int cmd_bake(int argc, char **argv) {
             continue;
         }
         printf(": %.2f s (prepare %.2f s, rows %.2f s on %d thread%s) -> %s\n", t2 - t0, t1 - t0, t2 - t1, nthreads, nthreads == 1 ? "" : "s", path);
-        /* later bakes that sample this texture get these pixels */
-        if (bi.texture >= 0 && bi.texture < ctx.ntex) {
-            rn_rgba_free(&ctx.img[bi.texture]);
-            ctx.img[bi.texture] = out;
-            ctx.have[bi.texture] = 1;
-        } else rn_rgba_free(&out);
+        rn_rgba_free(&out);
     }
     printf("baked %d texture%s in %.2f s\n", n, n == 1 ? "" : "s", now_s() - t_all);
-    for (i = 0; i < ctx.ntex; i++) rn_rgba_free(&ctx.img[i]);
-    free(ctx.img);
-    free(ctx.have);
-    free(ctx.keyed);
     plob_result_free(r);
     plob_program_free(p);
     return rc;

@@ -37,9 +37,10 @@ refers to it (`material`, `material.define`). Each entry may carry a definition:
 metallic, roughness, emission, and a texture.
 
 **Texture table**: textures in order of declaration (`texture`). Each has a name, an optional
-file path (kept as written, relative to the model file; the engine never reads it), a declared
-size in pixels (or none), a tile (meters per repeat, used by world-space UV projections) and a
-*baked* flag. A texture without a file is produced by a `bake` step of the file.
+file path (kept as written, relative to the model file; running never reads it, see
+[files.md](files.md)), a declared size in pixels (or none), a tile (meters per repeat, used by
+world-space UV projections), a color space (`srgb` or `linear`), a transparent palette index (or
+none) and a *baked* flag. A texture without a file is produced by a `bake` step of the file.
 
 **Bakes**: in order of their steps. Each records a target texture, the source object, copies of
 the target and source meshes as they were at the bake step, the owner faces, and the lighting

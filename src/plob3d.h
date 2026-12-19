@@ -60,6 +60,7 @@ typedef struct plob_diag {
     int has_at;
     double at[3];          /* a representative position */
     int transient;         /* warnings: a later step resolved it */
+    const char *file;      /* id of the file it belongs to (the name given to plob_load for the root) */
 } plob_diag;
 
 /* ------------------------------------------------------------------ loading */
@@ -80,11 +81,45 @@ typedef struct plob_step_info {
 PLOB_API int plob_program_step_count(const plob_program *p);
 PLOB_API plob_step_info plob_program_step(const plob_program *p, int step); /* 1-based */
 
+/* References: the other files a file uses, known from its text (paths are string literals), in
+ * text order. A host can fetch them, or declare them as dependencies, before running. */
+typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1 } plob_ref_kind;
+typedef struct plob_reference {
+    plob_ref_kind kind;
+    const char *path;      /* as written: relative to the file, '/' separators */
+    int line, step;
+} plob_reference;
+PLOB_API int plob_program_reference_count(const plob_program *p);
+PLOB_API plob_reference plob_program_reference(const plob_program *p, int i);
+
+/* ------------------------------------------------------------------ the host's files
+ *
+ * The library reads no files. A host that wants referenced files used (images for bakes, and
+ * later materials and models) supplies a resolver (spec/files.md): resolve turns a path, as
+ * written in the file with id `from`, into an id of the host's choosing that is equal for equal
+ * files (an absolute path, a res:// path, an archive entry); fetch gives the bytes of an id. The
+ * root file's id is the name given to plob_load. Ids never enter a hash. */
+typedef struct plob_bytes {
+    const uint8_t *data;
+    size_t size;
+} plob_bytes;
+typedef struct plob_host {
+    void *user;
+    /* 0 on success; on failure a message in err */
+    int (*resolve)(void *user, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen);
+    int (*fetch)(void *user, const char *id, plob_bytes *out, char *err, size_t errlen);
+    /* optional: called when the library is done with fetched bytes (it copies what it keeps) */
+    void (*release)(void *user, const char *id, plob_bytes *bytes);
+} plob_host;
+
 /* ------------------------------------------------------------------ running */
 
 /* Run steps 1..last (PLOB_ALL_STEPS for all). Final-state checks (expect, self-intersection)
  * run only when the whole program ran. Never NULL unless out of memory. */
 PLOB_API plob_result *plob_run(const plob_program *p, int last);
+/* plob_run with a host for referenced files; the result keeps a copy of *host (its user pointer
+ * must stay valid while the result is used for bakes or the build hash). host may be NULL. */
+PLOB_API plob_result *plob_run_with(const plob_program *p, int last, const plob_host *host);
 PLOB_API void plob_result_free(plob_result *r);
 PLOB_API int plob_result_ok(const plob_result *r);           /* no errors */
 PLOB_API int plob_result_steps_run(const plob_result *r);    /* steps completed */
@@ -148,6 +183,8 @@ typedef struct plob_texture {
     int width, height;         /* declared size in pixels (0 when not declared) */
     double tile[2];            /* meters per repeat used by world-space UV projections */
     int baked;                 /* produced by a bake step of this file */
+    const char *space;         /* "srgb" (default) or "linear": what the file's samples mean */
+    int key;                   /* palette index that is transparent, or -1 */
 } plob_texture;
 PLOB_API int plob_result_texture_count(const plob_result *r);
 PLOB_API plob_texture plob_result_texture(const plob_result *r, int i);
@@ -212,7 +249,8 @@ PLOB_API void plob_result_object_tris(plob_result *r, int obj, plob_tris *out);
  * A `bake` step renders a source object (typically a high-poly detail model) onto the UV
  * layout of selected faces of a target object into a texture of the model. plob_run only
  * records the bake; computing its pixels is a separate, deterministic call. The library reads
- * no files: when a source material uses a file texture, the baker asks `load` for its pixels. */
+ * no files: when a source material uses a file texture, the baker fetches its bytes through the
+ * host given to plob_run_with and decodes them itself. */
 
 typedef struct plob_bake_info {
     int texture;               /* target texture index (plob_result_texture) */
@@ -225,29 +263,45 @@ typedef struct plob_bake_info {
 PLOB_API int plob_result_bake_count(const plob_result *r);
 PLOB_API plob_bake_info plob_result_bake(const plob_result *r, int i);
 
-typedef struct plob_image {
-    int width, height;
-    const uint8_t *rgba;       /* width * height * 4 bytes, RGBA8, rows top to bottom */
-} plob_image;
-/* Supplies the pixels of a file texture; returns 0 on success. The pixels must stay valid until
- * plob_bake_end. With a NULL loader (or one that fails for a texture) file textures are simply
- * not applied: such materials bake with their color alone. */
-typedef int (*plob_image_loader)(void *user, const plob_texture *texture, plob_image *out);
-
 typedef struct plob_baker plob_baker;
-/* Prepare bake `i`; NULL on failure with a message in err. */
-PLOB_API plob_baker *plob_bake_begin(plob_result *r, int i, plob_image_loader load, void *user, char *err, size_t errlen);
+/* Prepare bake `i`; NULL on failure with a message in err. File textures the bake reads are
+ * fetched through the result's host; without a host they aren't applied (such materials bake
+ * with their color alone), and a host that fails to provide one makes the bake fail. */
+PLOB_API plob_baker *plob_bake_begin(plob_result *r, int i, char *err, size_t errlen);
 /* Compute rows y0 .. y1-1. Calls for disjoint row ranges may run on different threads at once;
  * the result doesn't depend on how rows are split. */
 PLOB_API void plob_bake_rows(plob_baker *b, int y0, int y1);
 /* Finish (edge padding), write width*height*4 bytes of RGBA8 to out, and free the baker. */
 PLOB_API void plob_bake_end(plob_baker *b, uint8_t *rgba_out);
 /* All of the above on one thread. Returns 0 on success. */
-PLOB_API int plob_bake(plob_result *r, int i, plob_image_loader load, void *user, uint8_t *rgba_out, char *err, size_t errlen);
+PLOB_API int plob_bake(plob_result *r, int i, uint8_t *rgba_out, char *err, size_t errlen);
 
 /* 64-bit hash of the canonical serialization of the result (spec/output.md). Two engines agree
  * on a file exactly when they agree on this hash. Returned as 16 lowercase hex digits. */
 PLOB_API const char *plob_result_hash(plob_result *r);
+
+/* The build hash (spec/output.md): the result hash combined with the content of every file the
+ * result uses, so it changes when any of them does: the cache key for anything built from the
+ * model. Fetches every reference through the host; NULL on failure, with a message in err. */
+PLOB_API const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen);
+/* The files the build hash read, in reference order (after plob_result_build_hash). */
+typedef struct plob_dependency {
+    const char *id;            /* the host's id */
+    const char *path;          /* as written */
+    const char *hash;          /* FNV-1a 64 of the bytes, 16 hex digits */
+} plob_dependency;
+PLOB_API int plob_result_dependency_count(const plob_result *r);
+PLOB_API plob_dependency plob_result_dependency(const plob_result *r, int i);
+
+/* ------------------------------------------------------------------ images
+ *
+ * The library's PNG decoder (spec/files.md), used for referenced images and available to hosts:
+ * any color type and bit depth, interlaced or not, to RGBA16 (8-bit samples are scaled by 257),
+ * rows top to bottom. key >= 0 makes that palette index transparent. Gamma and color-profile
+ * chunks are ignored. Returns 0 on success; free *rgba with plob_free. */
+PLOB_API int plob_png_decode(const uint8_t *data, size_t size, int key, int *width, int *height, uint16_t **rgba,
+                             char *err, size_t errlen);
+PLOB_API void plob_free(void *p);
 
 /* The state of the engine (cursor) for tools. */
 PLOB_API void plob_result_cursor(const plob_result *r, double out[3]);

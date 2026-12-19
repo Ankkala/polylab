@@ -109,8 +109,10 @@ dist/       generated single-header library (scripts/amalgamate.py)
 ## Texturing and baking
 
 Scope: the library turns a file into geometry, UVs, material and texture references, and baked
-images. It reads no files. Consumers (an offline asset script, an engine importer) load
-textures and write images. The tools do this for our own workflow.
+images. It reads no files: when it needs one (an image a bake samples), the host's resolver gives
+it the bytes and the library decodes them itself, so bakes don't depend on the host's PNG decoder
+(spec/files.md). Consumers (an offline asset script, an engine importer) supply the files and
+write the images. The tools do this for our own workflow.
 
 - **Objects.** A file can build several named meshes (`object 'high'`). A high-poly detail
   model and its low-poly game model live in one file. Helper objects are marked

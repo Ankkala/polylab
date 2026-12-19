@@ -101,7 +101,8 @@ u32  edge attribute count
      (end of the object)
 u32  texture count
      per texture: str name, str file ("" if none), u32 width, u32 height,
-                  f64 tile u, f64 tile v, u32 baked
+                  f64 tile u, f64 tile v, u32 baked, str space ("srgb" or "linear"),
+                  u32 key (0xFFFFFFFF if none)
 u32  material count
      per material: str name, u32 defined (0 or 1)
                    if defined: f64 color r, g, b, f64 metallic, f64 roughness,
@@ -118,7 +119,9 @@ u32  bake count
                   32 bits, u32 floor
 ```
 
-The selection, the cursor, groups and diagnostics aren't part of the result.
+The selection, the cursor, groups and diagnostics aren't part of the result. Neither is the
+content of image files: the result covers their paths, and the **build hash**
+([files.md](files.md)) adds their bytes.
 
 ## Exports (informative)
 

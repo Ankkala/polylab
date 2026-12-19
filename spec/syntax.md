@@ -84,7 +84,7 @@ control flow:
 | `if`, `else` | no conditionals: each step runs once |
 | `def`, `function`, `return` | no procedures: helpers are one-expression `let` functions that compute values |
 | `const`, `var` | use `let` |
-| `import`, `include` | files can't import anything |
+| `import`, `include` | no textual inclusion: files name other files only through path arguments ([files.md](files.md)) |
 
 ## Errors
 

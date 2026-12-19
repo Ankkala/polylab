@@ -1,0 +1,23 @@
+plob3d 0.1
+# A bake that samples image files, so their decoding and color spaces are pinned: a 16-bit sRGB
+# gradient and an interlaced linear gray pattern, side by side, baked to albedo.
+texture 'colors', file: 'images/colors16.png', size: [16, 16]
+texture 'rough', file: 'images/rough.png', size: [16, 16], space: 'linear'
+texture 'out', size: [32, 16]
+material.define 'a', texture: 'colors'
+material.define 'b', texture: 'rough'
+material.define 'dst', texture: 'out'
+object 'low'
+add.grid size: [2, 1], divisions: [2, 1]
+material 'dst'
+uv.fit rect: [0, 0, 1, 1]
+object 'high', from: 'low', export: false
+select.faces where: f => f.x < 0, expect: 1
+material 'a'
+uv.fit rect: [0, 0, 1, 1]
+select.faces where: f => f.x > 0, expect: 1
+material 'b'
+uv.fit rect: [0, 0, 1, 1]
+object 'low'
+select.all
+bake 'out', from: 'high', map: 'albedo', supersample: 2, padding: 0

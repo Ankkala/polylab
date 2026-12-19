@@ -18,7 +18,7 @@ SRC = os.path.join(ROOT, 'src')
 HEADERS = ['dmath.h', 'internal.h', 'ops.h', 'topo.h']
 SOURCES = ['util.c', 'dmath.c', 'mesh.c', 'parse.c', 'eval.c', 'ops.c', 'engine.c', 'tri.c', 'validate.c',
            'topo.c', 'ops_basic.c', 'ops_prim.c', 'ops_select.c', 'ops_xform.c', 'ops_cut.c', 'ops_mod.c',
-           'ops_bevel.c', 'ops_uv.c', 'intersect.c', 'bake.c']
+           'ops_bevel.c', 'ops_uv.c', 'intersect.c', 'bake.c', 'image.c']
 LOCAL = re.compile(r'^\s*#\s*include\s+"[^"]+"\s*$', re.M)
 
 

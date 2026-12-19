@@ -396,18 +396,22 @@ isn't a selection or attribute step or `symmetry`).
 
 ### texture
 
-`texture name, file:, size:, tile:`
+`texture name, file:, size:, tile:, space:, key:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | name | string | | pos, req |
-| file | string (path) | – | |
+| file | path ([files.md](files.md)) | – | |
 | size | [w, h] | – (0 × 0) | |
 | tile | number or [w, h] (meters) | 1 | |
+| space | one of `'srgb' \| 'linear'` | `'srgb'` | |
+| key | whole number | – (none) | |
 
 Declares a texture (model.md, Textures). `name` must be new (`redefined`). `file` is a path
-relative to the model file, kept as written; the engine never opens it. A texture without
-`file` is produced by a bake of this file. `size` is in whole pixels, 1..16384 per axis
+relative to the model file, a string literal, kept as written ([files.md](files.md)); running the
+model never reads it. A texture without `file` is produced by a bake of this file. `space` says
+what the image's samples mean ([files.md](files.md), Color spaces). `key` names a palette index
+that is transparent (0..255, `arguments` otherwise; only with `file`, `arguments` otherwise). `size` is in whole pixels, 1..16384 per axis
 (`arguments`). `tile` is the size in meters one repeat of the texture covers in world-space UV
 projections; a number means the same for both; both must be greater than 0 (`arguments`).
 

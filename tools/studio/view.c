@@ -555,7 +555,7 @@ void gpu_scene_upload(gpu_scene *g, const snapshot *s) {
         const stex *tx = G->tex >= 0 && G->tex < s->ntex ? &s->texs[G->tex] : NULL;
         g->group[i] = mesh_tris(s->tpos + 3 * G->first, s->tnrm + 3 * G->first, s->tsel + 2 * G->first, s->tuv + 2 * G->first,
                                 s->tcol + 4 * G->first, G->count, 0);
-        g->group_tex[i] = tx ? tex_acquire(tx->path, tx->baked, tx->alpha != STEX_OPAQUE) : -1;
+        g->group_tex[i] = tx ? tex_acquire(tx->path, tx->baked, tx->alpha != STEX_OPAQUE, tx->key) : -1;
         g->group_alpha[i] = tx ? tx->alpha : STEX_OPAQUE;
     }
     g->ngroups = s->ngroups;

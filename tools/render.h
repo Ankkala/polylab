@@ -116,16 +116,13 @@ int rn_png_write(const char *path, const rn_image *img);
 int rn_png_encode_rgba(const rn_rgba *img, uint8_t **out, size_t *out_len);
 int rn_png_write_rgba(const char *path, const rn_rgba *img);
 
-/* PNG decoding to RGBA8 (png_read.c): gray, gray + alpha, RGB, RGBA (8 or 16 bit), palette
- * (1/2/4/8 bit) with tRNS transparency, gray 1/2/4 bit; non-interlaced. Returns 0, or -1 with a
- * one-line reason in err. out->rgba is malloc'd; free with rn_rgba_free. */
+/* PNG decoding to RGBA8 (png_read.c, on the library's decoder): every PNG, any bit depth,
+ * interlaced or not. Returns 0, or -1 with a one-line reason in err. out->rgba is malloc'd; free
+ * with rn_rgba_free. key >= 0: that palette index is transparent (a texture's `key:`). */
 int rn_png_decode(const uint8_t *data, size_t n, rn_rgba *out, char *err, size_t errlen);
 int rn_png_load(const char *path, rn_rgba *out, char *err, size_t errlen);
-/* RN_PNG_KEY_INDEX0: a palette image without tRNS gets palette index 0 transparent (the colour
- * key of some games' texture pages). */
-enum { RN_PNG_KEY_INDEX0 = 1 };
-int rn_png_decode_ex(const uint8_t *data, size_t n, int flags, rn_rgba *out, char *err, size_t errlen);
-int rn_png_load_ex(const char *path, int flags, rn_rgba *out, char *err, size_t errlen);
+int rn_png_decode_ex(const uint8_t *data, size_t n, int key, rn_rgba *out, char *err, size_t errlen);
+int rn_png_load_ex(const char *path, int key, rn_rgba *out, char *err, size_t errlen);
 void rn_rgba_free(rn_rgba *img);
 
 #endif

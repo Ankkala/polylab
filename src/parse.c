@@ -33,6 +33,7 @@ void prog_diag(program *p, int severity, const char *code, int line, int col, co
     d->message = pl_strndup(&p->arena, buf, strlen(buf));
     d->line = line;
     d->col = col;
+    d->file = p->filename;
     if (severity == PLOB_ERROR) p->ok = 0;
 }
 

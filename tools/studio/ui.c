@@ -566,7 +566,7 @@ static void textures_block(app *a, float x, float *y, float w, int draw) {
     *y += 20;
     for (i = 0; i < s->ntex; i++) {
         const stex *t = &s->texs[i];
-        int slot = tex_acquire(t->path, t->baked, t->alpha != STEX_OPAQUE);
+        int slot = tex_acquire(t->path, t->baked, t->alpha != STEX_OPAQUE, t->key);
         Color c = tex_note(t, slot, buf, sizeof buf);
         float nw;
         if (draw) {
@@ -848,7 +848,7 @@ void ui_overlays(app *a, const vframe *f) {
                 int i, shown = 0, bad = 0;
                 for (i = 0; i < s->ntex; i++) {
                     const stex *t = &s->texs[i];
-                    int slot = tex_acquire(t->path, t->baked, t->alpha != STEX_OPAQUE), st = tex_state(slot);
+                    int slot = tex_acquire(t->path, t->baked, t->alpha != STEX_OPAQUE, t->key), st = tex_state(slot);
                     if (st == TEX_OK || st == TEX_LOADING || !t->nfaces) continue;
                     bad++;
                     if (shown == 3) continue;

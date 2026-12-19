@@ -386,6 +386,8 @@ typedef struct program {
     int nsteps;
     stmt **steps;         /* op statements in order */
     env *globals;
+    int nrefs, caprefs;   /* references to other files, in text order (spec/files.md) */
+    plob_reference *refs;
     /* diagnostics from loading */
     int ndiags, capdiags;
     plob_diag *diags;
@@ -397,7 +399,8 @@ typedef struct program {
 typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
-    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S
+    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S,
+    T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;
 
 enum { P_POS = 1, P_REQ = 2 };
@@ -447,6 +450,8 @@ typedef struct pl_texture {
     int w, h;             /* declared size, 0 when not given */
     double tile[2];       /* meters per repeat for world projections */
     int baked;
+    int linear;           /* space: 'linear' (else sRGB) */
+    int key;              /* transparent palette index, or -1 */
 } pl_texture;
 
 typedef struct pl_object {
@@ -560,6 +565,11 @@ PLOB_INTERNAL void pl_diag_elems(pl_ctx *c, plob_diag *d, int kind, const int *i
 PLOB_INTERNAL int pl_material(pl_ctx *c, const char *name);
 PLOB_INTERNAL int pl_texture_find(const pl_ctx *c, const char *name);
 PLOB_INTERNAL pl_ctx *pl_result_ctx(plob_result *r); /* engine.c */
+/* Resolve `path` (as written in the root file) and fetch its bytes through the result's host:
+ * a copy in *data (free with pl_free). 0 on failure, with a message (engine.c). */
+PLOB_INTERNAL int pl_result_has_host(const plob_result *r);
+PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *size, char *id, size_t idlen,
+                                  char *err, size_t errlen);
 PLOB_INTERNAL const mesh *pl_object_mesh(const pl_ctx *c, int obj);
 PLOB_INTERNAL void pl_switch_object(pl_ctx *c, int obj);
 /* meters per texture repeat for world-space UV projections of face f (its material's texture's

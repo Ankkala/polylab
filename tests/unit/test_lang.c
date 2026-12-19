@@ -81,7 +81,118 @@ static void expect_no_warning(const char *name, const char *src, const char *cod
     plob_program_free(p);
 }
 
+/* A host with in-memory files, for references and the build hash. */
+typedef struct mem_host {
+    const char *names[4];
+    const char *data[4];
+    int fetches;
+} mem_host;
+
+static int mem_resolve(void *user, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
+    mem_host *h = (mem_host *)user;
+    int i;
+    for (i = 0; i < 4 && h->names[i]; i++)
+        if (!strcmp(h->names[i], path)) {
+            snprintf(id, idlen, "mem:%s:%s", from, path);
+            return 0;
+        }
+    snprintf(err, errlen, "no file %s", path);
+    return 1;
+}
+
+static int mem_fetch(void *user, const char *id, plob_bytes *out, char *err, size_t errlen) {
+    mem_host *h = (mem_host *)user;
+    int i;
+    h->fetches++;
+    for (i = 0; i < 4 && h->names[i]; i++)
+        if (strstr(id, h->names[i])) {
+            out->data = (const uint8_t *)h->data[i];
+            out->size = strlen(h->data[i]);
+            return 0;
+        }
+    snprintf(err, errlen, "gone");
+    return 1;
+}
+
+static plob_host mem_host_of(mem_host *h) {
+    plob_host host;
+    memset(&host, 0, sizeof host);
+    host.user = h;
+    host.resolve = mem_resolve;
+    host.fetch = mem_fetch;
+    return host;
+}
+
+static void test_references(void) {
+    const char *src = "plob3d 0.1\ntexture 'a', file: 'img/a.png'\ntexture 'b', file: '../shared/b.png', space: 'linear'\n"
+                      "texture 'baked', size: [8, 8]\nadd.cube\n";
+    plob_program *p = plob_load(src, strlen(src), "models/m.plob");
+    mem_host mh;
+    plob_host host;
+    plob_result *r;
+    const char *h1, *h2;
+    char b1[17], err[256];
+    memset(&mh, 0, sizeof mh);
+    mh.names[0] = "img/a.png", mh.data[0] = "first image";
+    mh.names[1] = "../shared/b.png", mh.data[1] = "second image";
+    host = mem_host_of(&mh);
+    if (plob_program_reference_count(p) != 2 || strcmp(plob_program_reference(p, 0).path, "img/a.png") ||
+        plob_program_reference(p, 1).kind != PLOB_REF_IMAGE || plob_program_reference(p, 1).line != 3) {
+        printf("FAIL references: %d listed\n", plob_program_reference_count(p));
+        failures++;
+    }
+    r = plob_run_with(p, PLOB_ALL_STEPS, &host);
+    if (mh.fetches != 0) { /* running needs no image */
+        printf("FAIL references: the run fetched %d files\n", mh.fetches);
+        failures++;
+    }
+    h1 = plob_result_build_hash(r, err, sizeof err);
+    if (!h1 || plob_result_dependency_count(r) != 2 || strcmp(plob_result_dependency(r, 1).path, "../shared/b.png") ||
+        !strstr(plob_result_dependency(r, 1).id, "models/m.plob")) {
+        printf("FAIL build hash: %s\n", h1 ? "dependencies" : err);
+        failures++;
+    }
+    snprintf(b1, sizeof b1, "%s", h1 ? h1 : "");
+    plob_result_free(r);
+    mh.data[1] = "second image, changed"; /* a referenced file changes: the build hash does, the result hash doesn't */
+    r = plob_run_with(p, PLOB_ALL_STEPS, &host);
+    h2 = plob_result_build_hash(r, err, sizeof err);
+    if (!h2 || !strcmp(b1, h2)) {
+        printf("FAIL build hash doesn't follow a referenced file\n");
+        failures++;
+    }
+    plob_result_free(r);
+    r = plob_run(p, PLOB_ALL_STEPS); /* no host: no build hash */
+    if (plob_result_build_hash(r, err, sizeof err) != NULL || !strstr(err, "no host")) {
+        printf("FAIL build hash without a host: %s\n", err);
+        failures++;
+    }
+    if (strcmp(plob_result_texture(r, 1).space, "linear") || plob_result_texture(r, 0).key != -1) {
+        printf("FAIL texture space and key\n");
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 int main(void) {
+    test_references();
+    expect_error("absolute path", "plob3d 0.1\ntexture 't', file: '/tmp/t.png'\n", "path", 2);
+    expect_error("backslash in a path", "plob3d 0.1\ntexture 't', file: 'a\\\\t.png'\n", "path", 2);
+    expect_error("'#' in a path", "plob3d 0.1\ntexture 't', file: 'a#b.png'\n", "path", 2);
+    expect_error("empty path segment", "plob3d 0.1\ntexture 't', file: 'a//t.png'\n", "path", 2);
+    expect_error("'.' path segment", "plob3d 0.1\ntexture 't', file: './t.png'\n", "path", 2);
+    expect_error("path from an expression", "plob3d 0.1\nlet f = 't.png'\ntexture 't', file: f\n", "path", 3);
+    expect_error("key on a baked texture", "plob3d 0.1\ntexture 't', size: [4, 4], key: 0\n", "arguments", 2);
+    {
+        const char *src = "plob3d 0.1\nadd.cub\n";
+        plob_program *p = plob_load(src, strlen(src), "named.plob");
+        if (!plob_program_diag_count(p) || !plob_program_diag(p, 0)->file || strcmp(plob_program_diag(p, 0)->file, "named.plob")) {
+            printf("FAIL diagnostics name their file\n");
+            failures++;
+        }
+        plob_program_free(p);
+    }
     /* version line */
     expect_error("no version", "add.cube\n", "version", 1);
     expect_error("unknown version", "plob3d 9.9\nadd.cube\n", "version", 1);

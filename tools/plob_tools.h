@@ -42,7 +42,6 @@ void texset_free(texset *ts);
 void checker_image(rn_rgba *img, int w, int h, int cell, uint32_t a, uint32_t b);
 double *face_corner_uvs(const plob_mesh *m, const plob_tris *t); /* 2 per corner, malloc'd */
 int material_see_through(const plob_material *mt);                 /* alpha 'cutout' or 'blend' */
-uint8_t *textures_with_alpha(const plob_result *r);                /* per texture: used see-through */
 const char *base_name(const char *path);
 
 #endif

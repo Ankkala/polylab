@@ -23,7 +23,48 @@ static char *slurp(const char *path, size_t *len) {
     return b;
 }
 
-/* FNV-1a 64 over every bake of the result, in order (RGBA8 bytes; file textures not loaded). */
+/* A host over the repository: a path resolves against the referencing file's directory. The id is
+ * the joined path, so it works the same on every platform. */
+static int dir_resolve(void *user, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
+    const char *slash = strrchr(from, '/');
+    (void)user;
+    (void)err;
+    (void)errlen;
+    if (slash) snprintf(id, idlen, "%.*s/%s", (int)(slash - from), from, path);
+    else snprintf(id, idlen, "%s", path);
+    return 0;
+}
+
+static int dir_fetch(void *user, const char *id, plob_bytes *out, char *err, size_t errlen) {
+    size_t len;
+    char *d = slurp(id, &len);
+    (void)user;
+    if (!d) {
+        snprintf(err, errlen, "can't read %s", id);
+        return 1;
+    }
+    out->data = (const uint8_t *)d;
+    out->size = len;
+    return 0;
+}
+
+static void dir_release(void *user, const char *id, plob_bytes *b) {
+    (void)user;
+    (void)id;
+    free((void *)b->data);
+}
+
+static plob_host dir_host(void) {
+    plob_host h;
+    memset(&h, 0, sizeof h);
+    h.resolve = dir_resolve;
+    h.fetch = dir_fetch;
+    h.release = dir_release;
+    return h;
+}
+
+/* FNV-1a 64 over every bake of the result, in order (RGBA8 bytes; file textures through the
+ * directory host). */
 static int bake_hash(plob_result *r, char *out) {
     uint64_t h = 0xcbf29ce484222325ULL;
     int i, k;
@@ -32,7 +73,7 @@ static int bake_hash(plob_result *r, char *out) {
         size_t n = (size_t)b.width * (size_t)b.height * 4, j;
         uint8_t *px = (uint8_t *)malloc(n);
         char err[256];
-        if (!px || plob_bake(r, i, NULL, NULL, px, err, sizeof err) != 0) {
+        if (!px || plob_bake(r, i, px, err, sizeof err) != 0) {
             free(px);
             return 1;
         }
@@ -68,7 +109,10 @@ static int check_bakes(int print) {
             continue;
         }
         p = plob_load(src, len, path);
-        r = plob_run(p, PLOB_ALL_STEPS);
+        {
+            plob_host host = dir_host();
+            r = plob_run_with(p, PLOB_ALL_STEPS, &host);
+        }
         if (!plob_result_ok(r) || bake_hash(r, got)) {
             printf("ERROR    %s (bakes)\n", path);
             bad++;

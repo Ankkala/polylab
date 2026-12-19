@@ -761,6 +761,7 @@ static const char *type_desc(const pdef *pd) {
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
     case T_RECT: return "a rectangle [x0, y0, x1, y1]";
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
+    case T_PATH: return "a path, as a string literal";
     case T_PIVOT: return "a pivot: 'median', 'bounds', 'origin', 'individual', 'cursor' or a point [x, y, z]";
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
     default: return "a value";
@@ -774,7 +775,8 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
     case T_NUM: return v->k == V_NUM;
     case T_INT: return is_int(*v);
     case T_BOOL: return v->k == V_BOOL;
-    case T_STR: return v->k == V_STR;
+    case T_STR:
+    case T_PATH: return v->k == V_STR;
     case T_ENUM: return v->k == V_STR && enum_has(pd->enums, v->u.s);
     case T_VEC2: return is_vecn(*v, 2);
     case T_VEC3: return is_vecn(*v, 3);
@@ -913,6 +915,47 @@ static int guarded_eval(pl_eval *E, const expr *e, env *scope, value *out) {
 }
 
 /* Evaluate every `let` and every operation argument, and type-check the arguments. */
+/* What is wrong with a path to another file (spec/files.md), or NULL. */
+static const char *path_problem(const char *s) {
+    const char *seg = s, *q;
+    if (!*s) return "is empty";
+    if (*s == '/') return "is absolute: paths are relative to the file";
+    for (q = s;; q++) {
+        if (*q == '\\') return "contains a backslash: separate directories with '/'";
+        if (*q == ':') return "contains ':' (a drive letter or a URL): paths are relative to the file";
+        if (*q == '#') return "contains '#', which is reserved";
+        if ((unsigned char)*q < 32 && *q) return "contains a control character";
+        if (*q == '/' || !*q) {
+            size_t n = (size_t)(q - seg);
+            if (n == 0) return "has an empty segment ('//' or a trailing '/')";
+            if (n == 1 && seg[0] == '.') return "has a '.' segment";
+            if (!*q) break;
+            seg = q + 1;
+        }
+    }
+    return NULL;
+}
+
+/* A path argument: a string literal that follows the path rules, recorded as a reference. */
+static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, const char *path) {
+    const char *why;
+    if (a->e->k != E_STR) {
+        prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "%s's file must be written as a string literal, so the files a model uses are "
+                  "known from its text", d->name);
+        return;
+    }
+    if ((why = path_problem(path)) != NULL) {
+        prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "the path '%s' %s", path, why);
+        return;
+    }
+    PL_RESERVE(plob_reference, p->refs, p->caprefs, p->nrefs + 1);
+    p->refs[p->nrefs].kind = PLOB_REF_IMAGE;
+    p->refs[p->nrefs].path = path;
+    p->refs[p->nrefs].line = a->line;
+    p->refs[p->nrefs].step = s->step;
+    p->nrefs++;
+}
+
 void pl_bind_program(program *p) {
     char errbuf[1024];
     pl_eval E;
@@ -1036,6 +1079,7 @@ void pl_bind_program(program *p) {
                 }
                 s->bound[pi] = v;
                 s->given[pi] = 1;
+                if (d->params[pi].type == T_PATH) bind_path(p, s, d, a, v.u.s);
             }
             for (j = 0; j < npar; j++)
                 if ((d->params[j].flags & P_REQ) && !s->given[j]) {

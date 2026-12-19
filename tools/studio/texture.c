@@ -1,7 +1,7 @@
 /* The texture images a model refers to. The library never opens files: a model names an image
  * (relative to itself) or a bake target, whose image `plob bake` writes to out/bake/. Here
- * each distinct path (and use: opaque or cutout) gets a cache slot. A loader thread decodes the
- * files (PNG with the tools' decoder, tools/png_read.c, which knows the palette colour key;
+ * each distinct path (and use: opaque or cutout, transparent palette index) gets a cache slot. A
+ * loader thread decodes the files (PNG with the library's decoder through tools/png_read.c;
  * anything else with raylib's LoadImage); the main thread uploads them, and polls the files so a
  * re-saved or re-baked image shows within half a second. Until an image can be shown, its slot
  * gives a checker: neutral gray for a bake target that hasn't been baked, magenta for a missing or
@@ -37,6 +37,7 @@ typedef struct tentry {
     char *path;
     int baked;
     int cutout;          /* decoded for a cutout/blend material */
+    int key;             /* transparent palette index, or -1 */
     char err[200];       /* why the last load failed */
     int state;           /* TEX_* */
     Texture2D tex;       /* id 0: none uploaded */
@@ -50,7 +51,7 @@ typedef struct tentry {
 typedef struct tjob {
     int slot;
     char *path;
-    int cutout;
+    int cutout, key;
     Image img;
     int ok;
     stamp st;
@@ -158,7 +159,7 @@ static int decode(tjob *j) {
     rn_rgba im;
     memset(&j->img, 0, sizeof j->img);
     j->err[0] = 0;
-    if (rn_png_load_ex(j->path, j->cutout ? RN_PNG_KEY_INDEX0 : 0, &im, j->err, sizeof j->err) == 0) {
+    if (rn_png_load_ex(j->path, j->key, &im, j->err, sizeof j->err) == 0) {
         size_t bytes = (size_t)im.w * (size_t)im.h * 4;
         j->img.data = MemAlloc((unsigned int)bytes);
         if (!j->img.data) {
@@ -224,6 +225,7 @@ static void enqueue(int slot) {
         T.req[T.nreq].slot = slot;
         T.req[T.nreq].path = p;
         T.req[T.nreq].cutout = e->cutout;
+        T.req[T.nreq].key = e->key;
         T.nreq++;
         e->pending = 1;
         pthread_cond_signal(&T.cv);
@@ -312,12 +314,12 @@ static int check(int slot) {
     return e->state != old;
 }
 
-int tex_acquire(const char *path, int baked, int cutout) {
+int tex_acquire(const char *path, int baked, int cutout, int key) {
     int i;
     if (!T.ready || !path || !*path) return -1;
     cutout = cutout != 0;
     for (i = 0; i < T.n; i++)
-        if (T.e[i].baked == baked && T.e[i].cutout == cutout && !strcmp(T.e[i].path, path)) {
+        if (T.e[i].baked == baked && T.e[i].cutout == cutout && T.e[i].key == key && !strcmp(T.e[i].path, path)) {
             T.e[i].used = T.now;
             if (!T.e[i].tex.id && !T.e[i].pending && T.e[i].state != TEX_MISSING && T.e[i].state != TEX_UNBAKED) check(i);
             return i;
@@ -333,6 +335,7 @@ int tex_acquire(const char *path, int baked, int cutout) {
     strcpy(T.e[i].path, path);
     T.e[i].baked = baked;
     T.e[i].cutout = cutout;
+    T.e[i].key = key;
     T.e[i].state = TEX_LOADING;
     T.e[i].used = T.now;
     check(i);

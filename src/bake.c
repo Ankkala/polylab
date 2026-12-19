@@ -65,7 +65,8 @@ typedef struct bk_entry { /* an owner triangle at one tile offset, with its samp
 
 typedef struct bk_tex {
     int w, h;
-    uint8_t *rgba;
+    uint16_t *rgba;      /* RGBA16 as decoded */
+    const double *lin;   /* sample to linear value: the sRGB table, or the linear one */
 } bk_tex;
 
 typedef struct bk_ray {
@@ -106,7 +107,7 @@ struct plob_baker {
     /* file textures */
     int ntex;
     bk_tex *tex;
-    double lut[256];
+    double *lut_srgb, *lut_lin; /* 65536 entries each, made when a texture needs them */
     uint8_t *out;
     pl_arena A;
 };
@@ -201,8 +202,9 @@ static double bk_srgb_to_linear(double x) {
 static int bk_wrap(int i, int n) { return i < 0 ? i + n : i >= n ? i - n : i; }
 
 static v3 bk_texel(const plob_baker *b, const bk_tex *t, int x, int y) {
-    const uint8_t *p = t->rgba + 4 * ((size_t)y * (size_t)t->w + (size_t)x);
-    return V3(b->lut[p[0]], b->lut[p[1]], b->lut[p[2]]);
+    const uint16_t *p = t->rgba + 4 * ((size_t)y * (size_t)t->w + (size_t)x);
+    (void)b;
+    return V3(t->lin[p[0]], t->lin[p[1]], t->lin[p[2]]);
 }
 
 /* Bilinear, repeating, linear color. */
@@ -669,12 +671,10 @@ static void bk_material(const pl_ctx *c, const int *slot, int mat, v3 *color, v3
 }
 
 /* File textures used by the source's faces with UVs and by the owner faces, ascending. */
-static int bk_load_textures(plob_baker *b, const pl_ctx *c, const pl_bake *bk, plob_image_loader load, void *user,
-                            int *slot, char *err, size_t errlen) {
+static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, const pl_bake *bk, int *slot, char *err, size_t errlen) {
     uint8_t *need = PL_NEW(&b->A, uint8_t, c->ntextures + 1);
     int f, t;
     for (t = 0; t < c->ntextures; t++) slot[t] = -1;
-    if (!load) return 1;
     for (f = 0; f < bk->high.nf; f++) {
         t = c->matdefs[bk->high.fmat[f]].texture;
         if (t >= 0 && c->textures[t].file && (bk->high.fflags[f] & FF_HAS_UV)) need[t] = 1;
@@ -685,28 +685,43 @@ static int bk_load_textures(plob_baker *b, const pl_ctx *c, const pl_bake *bk, p
     }
     b->tex = PL_NEW(&b->A, bk_tex, c->ntextures + 1);
     for (t = 0; t < c->ntextures; t++) {
-        plob_texture pt;
-        plob_image img;
+        const pl_texture *tx = &c->textures[t];
+        uint8_t *data;
+        size_t size;
+        uint16_t *px;
+        int w, h, k;
+        char why[300];
         bk_tex *bt;
-        if (!need[t]) continue;
-        memset(&pt, 0, sizeof pt);
-        memset(&img, 0, sizeof img);
-        pt.name = c->textures[t].name;
-        pt.file = c->textures[t].file;
-        pt.width = c->textures[t].w;
-        pt.height = c->textures[t].h;
-        pt.tile[0] = c->textures[t].tile[0];
-        pt.tile[1] = c->textures[t].tile[1];
-        pt.baked = c->textures[t].baked;
-        if (load(user, &pt, &img) != 0 || img.width < 1 || img.height < 1 || !img.rgba) {
-            if (err && errlen) snprintf(err, errlen, "texture '%s' (%s) could not be loaded", pt.name, pt.file);
+        if (!need[t] || !r) continue;
+        if (!pl_result_fetch(r, tx->file, &data, &size, NULL, 0, why, sizeof why)) {
+            if (err && errlen) snprintf(err, errlen, "texture '%s' (%s): %s", tx->name, tx->file, why);
+            return 0;
+        }
+        k = plob_png_decode(data, size, tx->key, &w, &h, &px, why, sizeof why);
+        pl_free(data);
+        if (k != 0) {
+            if (err && errlen) snprintf(err, errlen, "texture '%s' (%s): %s", tx->name, tx->file, why);
             return 0;
         }
         bt = &b->tex[b->ntex];
-        bt->w = img.width;
-        bt->h = img.height;
-        bt->rgba = PL_NEW(&b->A, uint8_t, (size_t)img.width * (size_t)img.height * 4);
-        memcpy(bt->rgba, img.rgba, (size_t)img.width * (size_t)img.height * 4);
+        bt->w = w;
+        bt->h = h;
+        bt->rgba = PL_NEW(&b->A, uint16_t, (size_t)w * (size_t)h * 4);
+        memcpy(bt->rgba, px, sizeof(uint16_t) * (size_t)w * (size_t)h * 4);
+        pl_free(px);
+        if (tx->linear) {
+            if (!b->lut_lin) {
+                b->lut_lin = PL_NEW(&b->A, double, 65536);
+                for (k = 0; k < 65536; k++) b->lut_lin[k] = k / 65535.0;
+            }
+            bt->lin = b->lut_lin;
+        } else {
+            if (!b->lut_srgb) {
+                b->lut_srgb = PL_NEW(&b->A, double, 65536);
+                for (k = 0; k < 65536; k++) b->lut_srgb[k] = bk_srgb_to_linear(k / 65535.0);
+            }
+            bt->lin = b->lut_srgb;
+        }
         slot[t] = b->ntex++;
     }
     return 1;
@@ -929,7 +944,7 @@ static int bk_prepare_owners(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
     return 1;
 }
 
-plob_baker *plob_bake_begin(plob_result *r, int i, plob_image_loader load, void *user, char *err, size_t errlen) {
+plob_baker *plob_bake_begin(plob_result *r, int i, char *err, size_t errlen) {
     pl_ctx *c = pl_result_ctx(r);
     pl_bake *bk;
     plob_baker *b;
@@ -981,9 +996,8 @@ plob_baker *plob_bake_begin(plob_result *r, int i, plob_image_loader load, void 
         b->vdc[k] = bk_bitrev((uint32_t)k);
         b->sob[k] = bk_sobol2((uint32_t)k);
     }
-    for (k = 0; k < 256; k++) b->lut[k] = bk_srgb_to_linear(k / 255.0);
     slot = PL_NEW(&b->A, int, c->ntextures + 1);
-    if (!bk_load_textures(b, c, bk, load, user, slot, err, errlen)) {
+    if (!bk_load_textures(b, pl_result_has_host(r) ? r : NULL, c, bk, slot, err, errlen)) {
         bk_fail(b, NULL, 0, "", "");
         return NULL;
     }
@@ -1290,8 +1304,8 @@ void plob_bake_end(plob_baker *b, uint8_t *rgba_out) {
     pl_free(b);
 }
 
-int plob_bake(plob_result *r, int i, plob_image_loader load, void *user, uint8_t *rgba_out, char *err, size_t errlen) {
-    plob_baker *b = plob_bake_begin(r, i, load, user, err, errlen);
+int plob_bake(plob_result *r, int i, uint8_t *rgba_out, char *err, size_t errlen) {
+    plob_baker *b = plob_bake_begin(r, i, err, errlen);
     if (!b) return 1;
     plob_bake_rows(b, 0, b->h);
     plob_bake_end(b, rgba_out);

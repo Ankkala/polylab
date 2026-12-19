@@ -23,8 +23,8 @@ static const opdef OPS[] = {
         {{"axis", T_ENUM, PR, "x|y|z|none"}, {"at", T_NUM, 0, 0}}},
     {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0}}},
     {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0}}},
-    {"texture", op_texture, 0, "declare a texture: an image file, or a bake target", {{"name", T_STR, PR, 0}, {"file", T_STR, 0, 0},
-        {"size", T_VEC2, 0, 0}, {"tile", T_NUM_OR_VEC2, 0, 0}}},
+    {"texture", op_texture, 0, "declare a texture: an image file, or a bake target", {{"name", T_STR, PR, 0}, {"file", T_PATH, 0, 0},
+        {"size", T_VEC2, 0, 0}, {"tile", T_NUM_OR_VEC2, 0, 0}, {"space", T_ENUM, 0, "srgb|linear"}, {"key", T_INT, 0, 0}}},
     {"cursorTo", op_cursor_to, 0, "place the 3D cursor", {{"point", T_VEC3, PR, 0}}},
     {"cursorToSelected", op_cursor_to_selected, 0, "3D cursor to the selection", {{"pivot", T_ENUM, 0, "median|bounds"}}},
 
@@ -195,6 +195,7 @@ static const char *type_name(const pdef *p) {
     case T_INT_OR_VEC2: return "whole number | [nx, ny]";
     case T_RECT: return "[x0, y0, x1, y1]";
     case T_VEC2S: return "[[x, y], ...]";
+    case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";
     default: return "value";
