@@ -115,7 +115,7 @@ static const opdef OPS[] = {
     {"material", op_material, 0, "assign a material to the selected faces", {{"name", T_STR, PR, 0}}},
     {"material.define", op_material_define, 0, "set a material's properties", {{"name", T_STR, PR, 0}, {"color", T_VEC3, 0, 0},
         {"metallic", T_NUM, 0, 0}, {"roughness", T_NUM, 0, 0}, {"emit", T_VEC3, 0, 0}, {"texture", T_STR, 0, 0},
-        {"alpha", T_ENUM, 0, "opaque|cutout|blend"}}},
+        {"alpha", T_ENUM, 0, "opaque|cutout|blend"}, {"from", T_PATH, 0, 0}, {"params", T_REC, 0, 0}}},
     {"tag", op_tag, 0, "tag the selected faces", {{"name", T_STR, PR, 0}}},
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
@@ -143,10 +143,10 @@ static const opdef OPS[] = {
 
     /* ---------------------------------------------------------------- baking */
     {"bake", op_bake, 0, "render an object onto the selected faces' UVs, into a texture", {{"texture", T_STR, PR, 0}, {"from", T_STR, REQ, 0},
-        {"map", T_ENUM, 0, "lit|albedo|ao|normal"}, {"sun", T_DIR, 0, 0}, {"sunColor", T_VEC3, 0, 0}, {"sky", T_VEC3, 0, 0},
+        {"map", T_ENUM, 0, "lit|albedo|ao|normal|roughness|metallic|emission|opacity|height"}, {"sun", T_DIR, 0, 0}, {"sunColor", T_VEC3, 0, 0}, {"sky", T_VEC3, 0, 0},
         {"ground", T_VEC3, 0, 0}, {"sunAngle", T_NUM, 0, 0}, {"aoDistance", T_NUM, 0, 0}, {"samples", T_INT, 0, 0},
         {"supersample", T_INT, 0, 0}, {"cage", T_NUM, 0, 0}, {"reach", T_NUM, 0, 0}, {"padding", T_INT, 0, 0}, {"seed", T_INT, 0, 0},
-        {"floor", T_BOOL, 0, 0}}},
+        {"floor", T_BOOL, 0, 0}, {"range", T_VEC2, 0, 0}}},
 };
 
 #undef POS

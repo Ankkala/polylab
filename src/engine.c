@@ -28,7 +28,7 @@ struct plob_result {
     int has_host;
     plob_host host;
     char build_hash[17];
-    int ndeps;
+    int ndeps, capdeps;
     plob_dependency *deps;
 };
 
@@ -170,7 +170,13 @@ int pl_texture_find(const pl_ctx *c, const char *name) {
 }
 
 void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv) {
-    int t = c->matdefs[m->fmat[f]].texture;
+    const matdef *md = &c->matdefs[m->fmat[f]];
+    int t = md->texture;
+    if (md->file) { /* a material file: its tile */
+        *tu = md->tile[0];
+        *tv = md->tile[1];
+        return;
+    }
     *tu = t >= 0 ? c->textures[t].tile[0] : 1;
     *tv = t >= 0 ? c->textures[t].tile[1] : 1;
 }
@@ -526,6 +532,10 @@ void plob_result_free(plob_result *r) {
     pl_free(c->textures);
     pl_free(c->bakes);
     pl_free(c->mats);
+    {
+        int i;
+        for (i = 0; i < c->nmats; i++) plob_mat_free(c->matdefs[i].mat);
+    }
     pl_free(c->matdefs);
     pl_free(c->tags);
     pl_free(c->markers);
@@ -676,7 +686,16 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.texture_index = md->texture;
     mt.alpha = md->defined && md->alpha ? md->alpha : "opaque";
     mt.texture = md->texture >= 0 ? r->c.textures[md->texture].name : NULL;
+    mt.file = md->defined ? md->file : NULL;
+    if (mt.file) {
+        mt.tile[0] = md->tile[0];
+        mt.tile[1] = md->tile[1];
+    }
     return mt;
+}
+
+const plob_mat *plob_result_material_file(const plob_result *r, int i) {
+    return i >= 0 && i < r->c.nmats && r->c.matdefs[i].defined && r->c.matdefs[i].file ? r->c.matdefs[i].mat : NULL;
 }
 
 int plob_result_tag_count(const plob_result *r) { return r->c.ntags; }
@@ -764,12 +783,16 @@ static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
     ph_u32(h, (uint32_t)(b->seed & 0xffffffffu));
     ph_u32(h, (uint32_t)(b->seed >> 32));
     ph_u32(h, (uint32_t)b->floor);
+    ph_f64(h, b->range[0]);
+    ph_f64(h, b->range[1]);
 }
 
 /* ------------------------------------------------------------------ the host's files */
 
-int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *size, char *idout, size_t idlen, char *err,
-                    size_t errlen) {
+plob_result *pl_ctx_result(pl_ctx *c) { return (plob_result *)(void *)c; } /* c is the result's first member */
+
+int pl_result_fetch(plob_result *r, const char *from, const char *path, uint8_t **data, size_t *size, char *idout, size_t idlen,
+                    char *err, size_t errlen) {
     char id[1024];
     plob_bytes b;
     *data = NULL;
@@ -780,7 +803,7 @@ int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *si
         return 0;
     }
     id[0] = 0;
-    if (r->host.resolve(r->host.user, r->prog->filename, path, id, sizeof id, err, errlen) != 0) {
+    if (r->host.resolve(r->host.user, from ? from : r->prog->filename, path, id, sizeof id, err, errlen) != 0) {
         if (err && errlen && !err[0]) snprintf(err, errlen, "can't resolve '%s'", path);
         return 0;
     }
@@ -804,7 +827,54 @@ static void hex16(uint64_t x, char *out) {
     out[16] = 0;
 }
 
-static const char *ref_kind_name(plob_ref_kind k) { return k == PLOB_REF_IMAGE ? "image" : "?"; }
+static const char *ref_kind_name(plob_ref_kind k) { return k == PLOB_REF_IMAGE ? "image" : k == PLOB_REF_MATERIAL ? "material" : "?"; }
+
+/* The content hash of a reference (spec/files.md) into hx, listing it and what it uses in r->deps.
+ * An image's is the hash of its bytes; a material's also covers the files it uses. */
+static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, const char *path, char *hx, char *err, size_t errlen) {
+    uint8_t *data;
+    size_t size;
+    char id[1024], bytes_hex[17];
+    pl_hash ch;
+    int slot, k;
+    if (!pl_result_fetch(r, from, path, &data, &size, id, sizeof id, err, errlen)) return 0;
+    ph_init(&ch);
+    ph_bytes(&ch, data, size);
+    hex16(ch.h, bytes_hex);
+    PL_RESERVE(plob_dependency, r->deps, r->capdeps, r->ndeps + 1);
+    slot = r->ndeps++;
+    r->deps[slot].id = pl_strndup(&r->out, id, strlen(id));
+    r->deps[slot].path = pl_strndup(&r->out, path, strlen(path));
+    r->deps[slot].from = pl_strndup(&r->out, from ? from : r->prog->filename, strlen(from ? from : r->prog->filename));
+    r->deps[slot].kind = kind;
+    if (kind == PLOB_REF_MATERIAL) {
+        plob_mat *m = plob_mat_load((const char *)data, size, id);
+        const char *mid = r->deps[slot].id;
+        pl_hash mh;
+        pl_free(data);
+        data = NULL;
+        ph_init(&mh);
+        ph_str(&mh, "plobmat-content");
+        ph_str(&mh, bytes_hex);
+        ph_u32(&mh, (uint32_t)plob_mat_reference_count(m));
+        for (k = 0; k < plob_mat_reference_count(m); k++) {
+            plob_reference ref = plob_mat_reference(m, k);
+            char sub[17];
+            if (!content_hash(r, mid, ref.kind, ref.path, sub, err, errlen)) {
+                plob_mat_free(m);
+                return 0;
+            }
+            ph_str(&mh, ref_kind_name(ref.kind));
+            ph_str(&mh, ref.path);
+            ph_str(&mh, sub);
+        }
+        plob_mat_free(m);
+        hex16(mh.h, hx);
+    } else memcpy(hx, bytes_hex, 17);
+    pl_free(data);
+    r->deps[slot].hash = pl_strndup(&r->out, hx, 16);
+    return 1;
+}
 
 const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
     const program *p = r->prog;
@@ -816,25 +886,15 @@ const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
     ph_str(&h, plob_result_hash(r));
     ph_u32(&h, (uint32_t)p->nrefs);
     pl_free(r->deps);
-    r->deps = (plob_dependency *)pl_realloc(NULL, sizeof(plob_dependency) * (size_t)(p->nrefs + 1));
+    r->deps = NULL;
     r->ndeps = 0;
+    r->capdeps = 0;
     for (i = 0; i < p->nrefs; i++) {
-        uint8_t *data;
-        size_t size;
-        char id[1024], hx[17];
-        pl_hash ch;
-        if (!pl_result_fetch(r, p->refs[i].path, &data, &size, id, sizeof id, err, errlen)) return NULL;
-        ph_init(&ch);
-        ph_bytes(&ch, data, size);
-        pl_free(data);
-        hex16(ch.h, hx);
+        char hx[17];
+        if (!content_hash(r, NULL, p->refs[i].kind, p->refs[i].path, hx, err, errlen)) return NULL;
         ph_str(&h, ref_kind_name(p->refs[i].kind));
         ph_str(&h, p->refs[i].path);
         ph_str(&h, hx);
-        r->deps[r->ndeps].id = pl_strndup(&r->out, id, strlen(id));
-        r->deps[r->ndeps].path = p->refs[i].path;
-        r->deps[r->ndeps].hash = pl_strndup(&r->out, hx, 16);
-        r->ndeps++;
     }
     hex16(h.h, r->build_hash);
     return r->build_hash;
@@ -843,6 +903,7 @@ const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
 int plob_result_dependency_count(const plob_result *r) { return r->ndeps; }
 
 int pl_result_has_host(const plob_result *r) { return r->has_host; }
+const plob_host *pl_result_host(const plob_result *r) { return r->has_host ? &r->host : NULL; }
 
 plob_dependency plob_result_dependency(const plob_result *r, int i) { return r->deps[i]; }
 
@@ -918,6 +979,15 @@ const char *plob_result_hash(plob_result *r) {
         ph_f64(&h, md->emit.z);
         ph_str(&h, md->texture >= 0 ? c->textures[md->texture].name : "");
         ph_str(&h, md->alpha ? md->alpha : "opaque");
+        ph_str(&h, md->file ? md->file : "");
+        if (md->file) {
+            ph_u32(&h, (uint32_t)md->nparams);
+            for (k = 0; k < md->nparams; k++) {
+                ph_str(&h, md->pnames[k]);
+                ph_u32(&h, (uint32_t)md->pncomp[k]);
+                for (t = 0; t < md->pncomp[k]; t++) ph_f64(&h, md->pvals[3 * k + t]);
+            }
+        }
     }
     ph_u32(&h, (uint32_t)c->nmarkers);
     for (i = 0; i < c->nmarkers; i++) {
@@ -940,77 +1010,10 @@ const char *plob_result_hash(plob_result *r) {
 
 
 static void object_tris(plob_result *r, int obj, plob_tris *o) {
-    mesh *m = (mesh *)pl_object_mesh(&r->c, obj);
-    pl_arena *A = &r->out;
     if (!r->tris_built[obj]) {
-        v3 *cn = PL_NEW(A, v3, m->nc + 1);
-        int *cmap = PL_NEW(A, int, m->nc + 1);
-        int ntris = 0, f, k, nv = 0;
-        int *tri, *tface;
-        double *pos, *nor, *uv;
-        int *src;
-        int *head = PL_NEW(A, int, m->nv + 1), *nextv = PL_NEW(A, int, m->nc + 1);
-        corner_normals(m, A, cn);
-        /* unique (vertex, normal, uv) in corner order; candidates kept in a list per source vertex */
-        for (f = 0; f < m->nv; f++) head[f] = -1;
-        pos = PL_NEW(A, double, 3 * m->nc + 3);
-        nor = PL_NEW(A, double, 3 * m->nc + 3);
-        uv = PL_NEW(A, double, 2 * m->nc + 2);
-        src = PL_NEW(A, int, m->nc + 1);
-        for (f = 0; f < m->nf; f++) {
-            for (k = 0; k < m->fn[f]; k++) {
-                int ci = m->fc[f] + k, v = m->cv[ci], j, found = -1;
-                double u0 = 0, u1 = 0;
-                if (m->fflags[f] & FF_HAS_UV) {
-                    u0 = m->cuv[2 * ci];
-                    u1 = m->cuv[2 * ci + 1];
-                }
-                for (j = head[v]; j >= 0; j = nextv[j])
-                    if (nor[3 * j] == cn[ci].x && nor[3 * j + 1] == cn[ci].y && nor[3 * j + 2] == cn[ci].z &&
-                        uv[2 * j] == u0 && uv[2 * j + 1] == u1) {
-                        found = j;
-                        break;
-                    }
-                if (found < 0) {
-                    found = nv++;
-                    src[found] = v;
-                    pos[3 * found] = m->co[v].x;
-                    pos[3 * found + 1] = m->co[v].y;
-                    pos[3 * found + 2] = m->co[v].z;
-                    nor[3 * found] = cn[ci].x;
-                    nor[3 * found + 1] = cn[ci].y;
-                    nor[3 * found + 2] = cn[ci].z;
-                    uv[2 * found] = u0;
-                    uv[2 * found + 1] = u1;
-                    nextv[found] = head[v];
-                    head[v] = found;
-                }
-                cmap[ci] = found;
-            }
-            ntris += m->fn[f] - 2;
-        }
-        tri = PL_NEW(A, int, 3 * ntris + 3);
-        tface = PL_NEW(A, int, ntris + 1);
-        ntris = 0;
-        for (f = 0; f < m->nf; f++) {
-            int *loc = PL_NEW(A, int, 3 * m->fn[f]);
-            int nt = triangulate_face(m, f, loc, A), t;
-            for (t = 0; t < nt; t++) {
-                tri[3 * ntris] = cmap[m->fc[f] + loc[3 * t]];
-                tri[3 * ntris + 1] = cmap[m->fc[f] + loc[3 * t + 1]];
-                tri[3 * ntris + 2] = cmap[m->fc[f] + loc[3 * t + 2]];
-                tface[ntris] = f;
-                ntris++;
-            }
-        }
-        r->tris[obj].nverts = nv;
-        r->tris[obj].positions = pos;
-        r->tris[obj].normals = nor;
-        r->tris[obj].uvs = uv;
-        r->tris[obj].source_vert = src;
-        r->tris[obj].ntris = ntris;
-        r->tris[obj].indices = tri;
-        r->tris[obj].tri_face = tface;
+        const mesh *m = pl_object_mesh(&r->c, obj);
+        int *cmap = PL_NEW(&r->out, int, m->nc + 1);
+        pl_render_tris(m, &r->out, &r->tris[obj], cmap);
         r->tris_built[obj] = 1;
     }
     *o = r->tris[obj];

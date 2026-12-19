@@ -18,5 +18,8 @@ PLOB_INTERNAL v3 region_normal(const mesh *m, const int *faces, int n);
 PLOB_INTERNAL void even_normals(const mesh *m, pl_arena *A, const int *faces, int n, v3 *dirs);
 PLOB_INTERNAL int triangulate_face(const mesh *m, int f, int *out_tris, pl_arena *A);
 PLOB_INTERNAL void corner_normals(const mesh *m, pl_arena *A, v3 *out);
+/* Render-ready triangles (spec/output.md): output vertices, triangles and tangents, allocated in A;
+ * cmap (m->nc entries) gets each corner's output vertex. */
+PLOB_INTERNAL void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap);
 
 #endif

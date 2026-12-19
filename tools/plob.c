@@ -139,7 +139,7 @@ static int cmd_check(int argc, char **argv) {
             bad = 1;
             continue;
         }
-        r = plob_run(p, PLOB_ALL_STEPS);
+        r = tools_run(p, PLOB_ALL_STEPS);
         if (json) {
             plob_mesh m;
             plob_result_mesh(r, &m);
@@ -182,7 +182,7 @@ static int cmd_hash(int argc, char **argv) {
             bad = 1;
             continue;
         }
-        r = plob_run(p, PLOB_ALL_STEPS);
+        r = tools_run(p, PLOB_ALL_STEPS);
         if (plob_result_ok(r)) printf("%s  %s\n", plob_result_hash(r), argv[i]);
         else {
             printf("%-16s  %s\n", "error", argv[i]);
@@ -220,7 +220,18 @@ static int cmd_deps(int argc, char **argv) {
             printf("%s  build %s  result %s\n", argv[i], bh, plob_result_hash(r));
             for (k = 0; k < plob_result_dependency_count(r); k++) {
                 plob_dependency d = plob_result_dependency(r, k);
-                printf("  %s  %-6s %s -> %s\n", d.hash, plob_program_reference(p, k).kind == PLOB_REF_IMAGE ? "image" : "?", d.path, d.id);
+                int depth = 0, j;
+                /* nested: a file used by an earlier one (a material's images) is indented under it */
+                for (j = k - 1; j >= 0; j--)
+                    if (!strcmp(plob_result_dependency(r, j).id, d.from)) {
+                        const char *f = plob_result_dependency(r, j).from;
+                        int q;
+                        depth = 1;
+                        for (q = j - 1; q >= 0; q--)
+                            if (!strcmp(plob_result_dependency(r, q).id, f)) depth++, f = plob_result_dependency(r, q).from;
+                        break;
+                    }
+                printf("  %s  %*s%-8s %s -> %s\n", d.hash, 2 * depth, "", d.kind == PLOB_REF_MATERIAL ? "material" : "image", d.path, d.id);
             }
         }
         plob_result_free(r);
@@ -241,7 +252,7 @@ static int cmd_dump(int argc, char **argv) {
         if (!strcmp(argv[i], "--at")) at = atoi(argv[i + 1]);
     p = load_program(argv[0]);
     if (!p) return 1;
-    r = plob_run(p, at);
+    r = tools_run(p, at);
     for (k = 0; k < plob_result_diag_count(r); k++) print_diag(stderr, argv[0], plob_result_diag(r, k), p);
     plob_result_mesh(r, &m);
     printf("plob3d-dump %s\nvertices %d\n", plob_program_version(p), m.nverts);
@@ -278,7 +289,7 @@ static int cmd_steps(int argc, char **argv) {
     }
     n = plob_program_step_count(p);
     for (s = 1; s <= n; s++) {
-        plob_result *r = plob_run(p, s);
+        plob_result *r = tools_run(p, s);
         plob_step_info si = plob_program_step(p, s);
         plob_mesh m;
         int sel = 0, i;

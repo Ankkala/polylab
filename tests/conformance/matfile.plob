@@ -1,0 +1,13 @@
+plob3d 0.1
+# Conformance: materials from material files, one with params. Their tiles drive world-space UVs:
+# bricks.plobmat is 2 m x 1.2 m, image.plobmat 0.5 m, so the same projection repeats differently.
+material.define 'brick', from: 'materials/bricks.plobmat', params: { seed: 4, age: 0.8 }
+material.define 'swatch', from: 'materials/image.plobmat', alpha: 'cutout'
+
+add.cube size: [3, 2, 1.5]
+material 'brick'
+uv.box
+
+add.cylinder radius: 0.4, depth: 1, segments: 12, at: [2.5, 0, 0]
+material 'swatch'
+uv.cylinder axis: 'z'

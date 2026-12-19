@@ -5,7 +5,11 @@
  * anything else with raylib's LoadImage); the main thread uploads them, and polls the files so a
  * re-saved or re-baked image shows within half a second. Until an image can be shown, its slot
  * gives a checker: neutral gray for a bake target that hasn't been baked, magenta for a missing or
- * unreadable file. */
+ * unreadable file.
+ *
+ * A material file (`material.define ..., from:`) is a slot too: its path is the file's, then
+ * MATSEP and the params the model sets ("age=0.6;tint=1,0.5,0.2"). The loader evaluates it to a
+ * preview (tools/matpreview.c), and a change to the file evaluates it again. */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
 #elif !defined(_WIN32)
@@ -28,6 +32,10 @@
 #define RECENT 5.0       /* seconds: slots drawn this recently are watched */
 #define EVICT 90.0       /* seconds: GPU textures of slots not drawn this long are unloaded */
 #define RETRIES 4        /* a failed decode is retried (the file may have been mid-write) */
+#define MATSEP '\x1f'    /* separates a material file's path from its params */
+#define MAT_PREVIEW 512
+
+int mat_preview(const plob_mat *m, int cap, rn_rgba *out, char *err, size_t errlen); /* matpreview.c */
 
 typedef struct stamp {
     long long sec, nsec, size;
@@ -75,6 +83,12 @@ static struct {
 
 static int stat_file(const char *path, stamp *st) {
     struct stat sb;
+    char file[1024];
+    const char *sep = strchr(path, MATSEP);
+    if (sep) { /* a material file: its own stamp */
+        snprintf(file, sizeof file, "%.*s", (int)(sep - path), path);
+        path = file;
+    }
     if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) return 0;
 #if defined(__APPLE__)
     st->sec = (long long)sb.st_mtimespec.tv_sec;
@@ -155,11 +169,69 @@ static void dilate(uint8_t *p, int w, int h) {
 }
 
 /* Decode a file to RGBA8 (loader thread). */
+/* A material file slot: load the file, set its params, evaluate the preview. */
+static int decode_material(const char *spec, rn_rgba *im, char *err, size_t errlen) {
+    const char *sep = strchr(spec, MATSEP), *p;
+    char file[1024];
+    FILE *f;
+    char *src;
+    long n;
+    plob_mat *m;
+    int rc;
+    snprintf(file, sizeof file, "%.*s", (int)(sep - spec), spec);
+    f = fopen(file, "rb");
+    if (!f) {
+        snprintf(err, errlen, "can't read %s", file);
+        return 1;
+    }
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    src = (char *)malloc((size_t)(n > 0 ? n : 0) + 1);
+    if (!src || (n > 0 && fread(src, 1, (size_t)n, f) != (size_t)n)) {
+        fclose(f);
+        free(src);
+        snprintf(err, errlen, "can't read %s", file);
+        return 1;
+    }
+    fclose(f);
+    m = plob_mat_load(src, (size_t)n, file);
+    free(src);
+    for (p = sep + 1; *p;) { /* name=v[,v,v]; ... */
+        char name[128];
+        double v[3];
+        int nv = 0;
+        const char *eq = strchr(p, '=');
+        if (!eq) break;
+        snprintf(name, sizeof name, "%.*s", (int)(eq - p), p);
+        p = eq + 1;
+        while (nv < 3) {
+            char *end;
+            v[nv++] = strtod(p, &end);
+            p = end;
+            if (*p != ',') break;
+            p++;
+        }
+        if (*p == ';') p++;
+        plob_mat_set_param(m, name, v, nv, err, errlen);
+    }
+    if (!plob_mat_ok(m)) {
+        const plob_diag *d = plob_mat_diag_count(m) ? plob_mat_diag(m, 0) : NULL;
+        snprintf(err, errlen, "%s: %s", file, d ? d->message : "errors");
+        plob_mat_free(m);
+        return 1;
+    }
+    rc = mat_preview(m, MAT_PREVIEW, im, err, errlen);
+    plob_mat_free(m);
+    return rc;
+}
+
 static int decode(tjob *j) {
     rn_rgba im;
+    int is_mat = strchr(j->path, MATSEP) != NULL;
     memset(&j->img, 0, sizeof j->img);
     j->err[0] = 0;
-    if (rn_png_load_ex(j->path, j->key, &im, j->err, sizeof j->err) == 0) {
+    if ((is_mat ? decode_material(j->path, &im, j->err, sizeof j->err) : rn_png_load_ex(j->path, j->key, &im, j->err, sizeof j->err)) == 0) {
         size_t bytes = (size_t)im.w * (size_t)im.h * 4;
         j->img.data = MemAlloc((unsigned int)bytes);
         if (!j->img.data) {
@@ -172,6 +244,8 @@ static int decode(tjob *j) {
         j->img.mipmaps = 1;
         j->img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
         rn_rgba_free(&im);
+    } else if (is_mat) {
+        return 0;
     } else { /* not a PNG the decoder takes (another format, interlaced): raylib's loader */
         j->img = LoadImage(j->path);
         if (!j->img.data || j->img.width <= 0 || j->img.height <= 0) return 0;

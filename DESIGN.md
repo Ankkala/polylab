@@ -163,6 +163,14 @@ library evaluates it on the CPU, so every consumer gets the same maps.
   come through the same resolver as model textures.
 - **Its own version line** (`plobmat 0.1`), so materials and models can change at different
   paces, and **one material per file**, so a file is the unit a model refers to.
+- **Models use materials by reference** (`material.define 'brick', from: '...plobmat'`). The run
+  reads only the file's header, because its tile sets the repeat of world-space UVs; pixels are
+  evaluated by whoever needs them (renders, exports, bakes), at the resolution they need. The
+  result hash covers the reference and params; the build hash adds the files' content.
+- **Our own tangents.** Normal maps need a tangent frame that the baker, the exporter and the
+  engine agree on. Matching MikkTSpace bit for bit would tie the format to one implementation's
+  details; instead the library defines per-vertex tangents (spec/output.md), bakes normal maps in
+  that frame, and exports them as glTF `TANGENT`, which engines use as given.
 
 ## Planned
 

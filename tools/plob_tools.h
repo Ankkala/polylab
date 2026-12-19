@@ -41,10 +41,20 @@ typedef struct tex_entry {
     rn_rgba img;
 } tex_entry;
 typedef struct texset {
-    int n;             /* plob_result_texture_count */
+    int n;             /* entries: the result's textures, then one per material file */
+    int ntex;          /* plob_result_texture_count */
+    int nmat;
+    int *mat_tex;      /* per material: the entry of its material file, or -1 */
     tex_entry *t;
 } texset;
+/* Material files are evaluated to a preview image (base color x AO, opacity as alpha, at most
+ * MATFILE_PREVIEW texels on the long side) that tiles like a texture. */
+#define MATFILE_PREVIEW 512
 void texset_load(texset *ts, const plob_result *r, const char *model, const char *bake_dir);
+int texset_index(const texset *ts, const plob_result *r, int mat); /* the entry material mat's faces show, or -1 */
+/* matpreview.c: a material's preview, base color x AO in sRGB, opacity as alpha, at most cap
+ * texels on the long side; 0, or 1 with a message */
+int mat_preview(const plob_mat *m, int cap, rn_rgba *out, char *err, size_t errlen);
 void texset_free(texset *ts);
 void checker_image(rn_rgba *img, int w, int h, int cell, uint32_t a, uint32_t b);
 double *face_corner_uvs(const plob_mesh *m, const plob_tris *t); /* 2 per corner, malloc'd */

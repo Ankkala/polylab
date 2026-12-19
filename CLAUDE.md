@@ -25,7 +25,8 @@ library:
   `tests/conformance/` and `models/`. A change that alters any hash changes the format. Only do
   it on purpose, say so, and regenerate with `build/plob hash tests/conformance/*.plob models/*.plob`
   (keep the two header comment lines). Materials: `tests/conformance/materials.txt`, regenerated
-  with `build/test_conformance --print-materials`.
+  with `build/test_conformance --print-materials`; bakes and build hashes likewise with
+  `--print-bakes` (bakes.txt) and `--print-builds` (builds.txt).
 - **Determinism.** In `src/`:
   - Never use libm beyond `sqrt` and `fabs`. Use `dm_*` (dmath.h), with degrees.
   - Never iterate a hash map to produce output (imap is for lookups), never use `qsort` (use
@@ -53,8 +54,9 @@ library:
   bake.c is the baker, image.c the PNG decoder, mat.c the material language (its nodes and the
   staged evaluator).
 - `tools/`: the `plob` CLI (plob.c, view.c, export.c, uvsheet.c for `plob uv`, bakecmd.c for
-  `plob bake`, matcmd.c for `plob mat`, textures.c to load texture files, paths.c for where they
-  are and the host resolver), the software
+  `plob bake`, matcmd.c and matview.c for `plob mat`, matpreview.c for drawing models' material
+  files, textures.c to load texture files, paths.c for where they are and the host resolver),
+  the software
   renderer (render.c, png.c, png_read.c, render_font.c), and `tools/studio/`, the raylib desktop
   viewer.
 - `models/`: example models, sources only; `models/materials/` example materials (`.plobmat`). Everything the tools make (renders, UV sheets, baked

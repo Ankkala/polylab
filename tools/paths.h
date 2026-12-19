@@ -23,5 +23,7 @@ int make_parent_dirs(const char *path);
 int tools_resolve(const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen);
 /* The tools' host for plob_run_with: tools_resolve, and files read from disk. */
 plob_host tools_host(void);
+/* plob_run_with the tools' host: the files a model uses (material files) resolve like textures */
+plob_result *tools_run(const plob_program *p, int last);
 
 #endif

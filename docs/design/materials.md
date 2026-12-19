@@ -1,10 +1,15 @@
 # Design: a text language for materials
 
-Status: **in progress.** The language core (step 3 of the plan) is built and specified in
-[spec/materials.md](../../spec/materials.md), which is normative where the two differ. Built
-differently from this proposal: `warp` takes `dx:` and `dy:` (two gray fields) rather than `by:`;
-bricks have an `offset:` (0.5 running bond, 0 stack bond) but no Flemish bond yet; `image` has no
-`size:` yet; raster reads are bilinear, without mip filtering. The rest of this document is still
+Status: **in progress.** The language core and models using materials (steps 3 and 4 of the
+plan) are built and specified: [spec/materials.md](../../spec/materials.md), and in
+spec/operations.md (`material.define ..., from:`), output.md (tangents), bake.md (material
+files in bakes) and files.md. The spec is normative where the two differ. Built differently from
+this proposal: `warp` takes `dx:` and `dy:` (two gray fields) rather than `by:`; bricks have an
+`offset:` (0.5 running bond, 0 stack bond) but no Flemish bond yet; `image` has no `size:` yet;
+raster reads inside a material are bilinear, without mip filtering (bakes filter); bakes evaluate
+materials at their reference texel only (no `materialTexel:`), read owners' material files only
+for their plain values, and the one-bounce light reads materials unfiltered. `plob render` and
+Studio draw a material's base color times AO; normal mapping is in `plob mat render` only. The rest of this document is still
 a proposal. When a part is built, its rules move into `spec/` and the reasons into `DESIGN.md`. File references
 (models using materials, materials using images and other materials) are designed in
 [references.md](references.md).
@@ -332,7 +337,7 @@ a deterministic CPU reference; TypeScript in the browser gives way to the C libr
    the first 25 nodes, outputs and parameters, `spec/materials.md`, conformance hashes (including a
    non-square tile). The renderer's normal mapping, GGX and environment; `plob mat render` and
    `export`. Rebuild materialab's red brick and concrete.
-4. **Models use materials**: `material.define ... from:`, world UVs from the material's tile,
+4. **Models use materials** (built): `material.define ... from:`, world UVs from the material's tile,
    renders and exports with the maps. Per-vertex tangents; bakes that sample graph materials, with
    filtering and the new maps.
 5. **Imports and instances** of models, object transforms, markers per object

@@ -249,6 +249,11 @@ plob_host tools_host(void) {
     return h;
 }
 
+plob_result *tools_run(const plob_program *p, int last) {
+    plob_host h = tools_host();
+    return plob_run_with(p, last, &h);
+}
+
 int make_parent_dirs(const char *path) {
     char buf[PATH_MAX];
     size_t i, start;

@@ -19,7 +19,7 @@ component. Integers are exact.
 | W, H | the target texture's declared size in pixels |
 | LOW | the target mesh as copied at the bake step; owners: the owner faces, ascending |
 | HIGH | the source mesh as copied at the bake step (may be the same object as the target) |
-| map | `lit`, `albedo`, `ao` or `normal` |
+| map | `lit`, `albedo`, `ao`, `normal`, `roughness`, `metallic`, `emission`, `opacity` or `height` |
 | L0 | `sun`, unit; `sunColor`, `sky`, `ground` as given |
 | α | `sunAngle` in degrees; the bake fails if α ≥ 180 |
 | c, r | `cage`, `reach` (meters) |
@@ -145,15 +145,52 @@ stated.
    `d2 <= (c + r) * (c + r)`; smallest d2, equal d2: lowest i.
 3. Otherwise the **low surface** itself.
 
-The surface record is (H, G, S, A, Em): point, unit geometric normal, shading normal, base color
-(linear), emission. From source triangle i at (u, v), with `w0 = 1 - u - v`:
+The surface record is (H, G, S, A, Em, R, M, O, Hm): point, unit geometric normal, shading normal,
+base color (linear), emission, roughness, metallic, opacity, material height. From source
+triangle i at (u, v), with `w0 = 1 - u - v` and the face's UVs at the hit
+`(su, sv) = (t0.u * w0 + t1.u * u + t2.u * v, t0.v * w0 + t1.v * u + t2.v * v)`:
 
     H = p0 + e1 * u + e2 * v,  G = g_i,  S = norm(n0 * w0 + n1 * u + n2 * v)  (G if zero)
-    A = color ⊙ tex(t0.u * w0 + t1.u * u + t2.u * v, t0.v * w0 + t1.v * u + t2.v * v)  (just color
-        without a file texture or UVs),  Em = emission
+    A = color ⊙ tex(su, sv)  (just color without a file texture or UVs),  Em = emission
+    R, M = the material's roughness and metallic,  Hm = 0
+    O = the texture's alpha at (su, sv) (bilinear like tex) for a material with a file texture and
+        alpha 'cutout' or 'blend', else 1
 
 From the low surface: `H = P`, `G = gl`, `S = N`, A from the owner face's color and file texture
-at `(pu, pv)`, Em its emission.
+at `(pu, pv)`, Em its emission, R and M its material's, `O = 1`, `Hm = 0`.
+
+**Material files.** A source face with UVs whose material is a material file
+([materials.md](materials.md)) takes its values from the file's channels instead: A = baseColor,
+Em = emission, R = roughness, M = metallic, O = opacity, Hm = height, each looked up at (su, sv)
+in tile units by `mat(ch, su, sv, λ)` below (a gray baseColor or emission in all three
+components), and its normal map turns S. With the face's interpolated vertex tangent
+`Ti = t0 * w0 + t1 * u + t2 * v` and the first corner's sign w ([output.md](output.md), Tangents,
+on the source object as it is at the bake step), and `n = norm(mat(normal, su, sv, λ))`:
+
+    T = norm(Ti - S * dot(S, Ti));  B = cross(S, T) * w
+    S = norm(T * n.x + B * n.y + S * n.z)      (unchanged if n, T or the result is zero)
+
+A bake reads only the channels its map uses: lit baseColor, normal and emission; albedo
+baseColor; ao and normal the normal; the others their own channel.
+
+**Pyramid.** Each such material is evaluated on its reference grid (w0 × h0, [materials.md](materials.md)
+§3). Level k + 1 of a channel is `floor(w_k / 2) × floor(h_k / 2)` (each at least 1), down to 1 × 1:
+first along x, texel i of the new width W averages the old row over the box `[x0, x1)`,
+`x0 = i·w / W`, `x1 = (i + 1)·w / W`: `Σ_k (min(k + 1, x1) − max(k, x0))·v_k / (w / W)` for k from
+`floor(x0)` while `k < w` and `k < x1`, ascending; rounded to binary32. Then along y the same way.
+The boxes tile the level exactly, so every level repeats like the tile.
+
+**Footprint.** The sample's size on the low surface is `F = max(|tu| / (W·s), |tv| / (H·s))`
+meters, with `tu`, `tv` the owner triangle's dP/du and dP/dv (as in Tangents, [output.md](output.md):
+`su`, `sv` there), W × H the bake texture and s its supersample. On the source triangle, with
+its own `lu = |dP/du|`, `lv = |dP/dv|` (meters per UV unit; when either is 0, λ = 0):
+
+    x = max(F * w0 / lu, F * h0 / lv);  λ = log(x) / log(2) if x > 1, else 0
+
+`mat(ch, u, v, λ)`: for `λ <= 0` (or not finite) the bilinear lookup of level 0; for
+`λ >= L − 1` (L levels) that of the last level; otherwise `a + (b − a)·(λ − l)` with a, b the
+lookups of levels `l = floor(λ)` and l + 1. A level's bilinear lookup is `tex` above on its
+values, without color conversion. The one-bounce light of `lit` looks material files up at λ = 0.
 
 **Closest point** of triangle i to p (Ericson, *Real-Time Collision Detection* §5.1.5), as
 barycentrics (u, v):
@@ -224,18 +261,25 @@ direction about S of point j with shift (a_sky, b_sky), and (y1, y2) point j wit
 
 **albedo**: `V = A`.
 
-**normal**: the shading normal in the owner triangle's tangent frame. With
-`du1 = u1 - u0`, `dv1 = v1 - v0`, `du2 = u2 - u0`, `dv2 = v2 - v0`, σ the sign of D,
-`a1 = P1 - P0`, `a2 = P2 - P0`:
+**normal**: the shading normal in the frame of the owner triangle's vertex tangents
+([output.md](output.md), Tangents; computed on the target object as it is at the bake step), the
+frame a shader rebuilds from the exported tangents. With `(t_k, w_k)` the tangents of the
+triangle's corners and `w0` the first corner's sign:
 
-    tu = (a1 * dv2 - a2 * dv1) * σ          (along +u)
-    tv = (a2 * du1 - a1 * du2) * σ          (along +v)
-    Tn = norm(tu - N * dot(N, tu));  if zero, the frame's T of N
-    Bn = cross(N, Tn);  Bn = -Bn if dot(Bn, tv) < 0
-    V = (dot(S, Tn), -dot(S, Bn), dot(S, N))
+    Ti = t_0 * b0 + t_1 * b1 + t_2 * b2        (b: the sample's barycentric weights)
+    Tn = norm(Ti - N * dot(N, Ti));  if zero, the frame's T of N
+    Bn = cross(N, Tn) * w0
+    V = (dot(S, Tn), dot(S, Bn), dot(S, N))
 
 The image's x axis follows +u (right), y points to −v (**up** in the image), z out of the
 surface: the OpenGL/glTF convention ("Y+"). DirectX-style consumers flip green.
+
+**roughness**, **metallic**, **opacity**: `V = (R, R, R)`, `(M, M, M)`, `(O, O, O)`.
+
+**emission**: `V = Em`.
+
+**height**: the source's offset along the low normal plus its material's height,
+`h = dot(H - P, N) + Hm`, `V = (h, h, h)`.
 
 **ao**: the fraction of open rays, `V = (open / m, open / m, open / m)`. Ray j is open when
 `dot(dj, G) > 0`, the floor isn't met within `tf <= aoD`, and `visible(o, dj, aoD)`.
@@ -282,7 +326,9 @@ An owned texel's value is `Σ V / cnt` over its owned samples (q ascending, the 
 | --- | --- |
 | lit | `srgb8(shoulder(x))` per channel |
 | albedo | `srgb8(x)` per channel |
-| ao | `lin8(x)` of the first channel, in all three (linear gray) |
+| ao, roughness, metallic, opacity | `lin8(x)` of the first channel, in all three (linear gray) |
+| height | `lin8((x − lo) / (hi − lo))` of the first channel, in all three, with the bake's range |
+| emission | `srgb8(x)` per channel |
 | normal | `n = norm(Σ V)` ((0, 0, 1) if zero), `lin8(n * 0.5 + 0.5)` per channel |
 
     srgb8(x) = 0 if not x > 0;  255 if x >= 1;

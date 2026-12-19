@@ -1824,6 +1824,7 @@ void plob_mat_free(plob_mat *m) {
 }
 
 int plob_mat_ok(const plob_mat *m) { return m->nerrors == 0; }
+const char *pl_mat_version(const plob_mat *m) { return m->p->version; }
 int plob_mat_diag_count(const plob_mat *m) { return m->ndiags; }
 const plob_diag *plob_mat_diag(const plob_mat *m, int i) { return &m->diags[i]; }
 

@@ -65,9 +65,36 @@ Every face corner gets a normal:
 
 `plob_result_tris` (in the reference library) produces indexed triangles. Corners are visited in
 face order and corner order. A corner shares an output vertex with an earlier corner exactly when
-both have the same mesh vertex, the same normal bits and the same UV bits (UVs are (0, 0) for
-faces without UVs). Otherwise it gets a new output vertex. Triangles are listed face by face, in
-the triangulation order above.
+both have the same mesh vertex, the same normal bits, the same UV bits (UVs are (0, 0) for faces
+without UVs) and the same UV handedness. Otherwise it gets a new output vertex. Triangles are
+listed face by face, in the triangulation order above.
+
+A face's **UV handedness** is the sign of `Σ (u_k·v_{k+1} − u_{k+1}·v_k)` over its corners k (the
+next of the last is the first), summed in corner order: 1, −1, or 0 for a face without UVs or with
+zero UV area. Mirrored UVs have the other sign, so the two halves of a mirrored layout don't
+share vertices at the seam even where their UVs meet.
+
+## Tangents
+
+Every output vertex gets a **tangent** for normal maps: a unit vector t along increasing u,
+perpendicular to the vertex normal n, and a sign w (1 or −1) such that `w · cross(n, t)` points up
+the image (decreasing v). This is glTF's `TANGENT` attribute, and the frame bakes write normal
+maps in ([bake.md](bake.md)). Material normal maps use the same convention: +x along u, +y up the
+image ([materials.md](materials.md)).
+
+1. Every vertex starts with T = (0, 0, 0) and B = (0, 0, 0).
+2. For each triangle in order whose face has UVs, with corners p0, p1, p2 and UVs (u_i, v_i):
+   `e1 = p1 − p0`, `e2 = p2 − p0`, `du1 = u1 − u0`, `dv1 = v1 − v0`, `du2 = u2 − u0`,
+   `dv2 = v2 − v0`, `r = du1·dv2 − du2·dv1`. If r is 0, skip the triangle. Otherwise
+   `su = (e1·dv2 − e2·dv1) / r` and `sv = (e2·du1 − e1·du2) / r` (component by component), and
+   `area = |cross(e1, e2)| / 2`. If |su| or |sv| is 0, skip it. Else add `su / |su| · area` to the
+   T and `−sv / |sv| · area` to the B of its three vertices, in triangle order.
+3. Per vertex: `t = T − n·(n·T)`. If `|t| > 1e-12`, the tangent is `t / |t|`, and w is −1 when
+   `cross(n, t/|t|)·B < 0`, else 1. Otherwise (no UVs, or none giving a direction) take a =
+   (1, 0, 0), or (0, 1, 0) when `|n.x| > 0.9`; the tangent is `a − n·(n·a)` normalized, w = 1.
+
+`|x|` is `sqrt(x·x + y·y + z·z)`, dot products sum x, y, z in that order, and cross products are
+`(a.y·b.z − a.z·b.y, a.z·b.x − a.x·b.z, a.x·b.y − a.y·b.x)`. Tangents aren't part of the hash.
 
 ## Canonical serialization and hash
 
@@ -107,7 +134,12 @@ u32  material count
      per material: str name, u32 defined (0 or 1)
                    if defined: f64 color r, g, b, f64 metallic, f64 roughness,
                                f64 emit r, g, b, str texture name ("" if none),
-                               str alpha ("opaque", "cutout" or "blend")
+                               str alpha ("opaque", "cutout" or "blend"),
+                               str material file as written ("" if none)
+                               if a file: u32 param count, then per param given, in
+                                          strcmp order of names: str name,
+                                          u32 components (1 or 3), f64 per component
+                                          (true 1, false 0)
 u32  marker count
      per marker:  str name, f64 at x, y, z, f64 dir x, y, z
 u32  bake count
@@ -116,12 +148,13 @@ u32  bake count
                   f64 sun x, y, z, f64 sunColor r, g, b, f64 sky r, g, b, f64 ground r, g, b,
                   f64 sunAngle, f64 aoDistance, u32 samples, u32 supersample,
                   f64 cage, f64 reach, u32 padding, u32 seed low 32 bits, u32 seed high
-                  32 bits, u32 floor
+                  32 bits, u32 floor, f64 range lo, f64 range hi
 ```
 
 The selection, the cursor, groups and diagnostics aren't part of the result. Neither is the
-content of image files: the result covers their paths, and the **build hash**
-([files.md](files.md)) adds their bytes.
+content of image and material files: the result covers their paths (and a material's params),
+and the **build hash** ([files.md](files.md)) adds their content. What a material file's header
+does to the model (its tile, in world-space UVs) is in the result like any other geometry.
 
 ## Exports (informative)
 

@@ -1788,7 +1788,7 @@ faces of L get it.
 
 ### material.define
 
-`material.define name, color:, metallic:, roughness:, emit:, texture:`
+`material.define name, color:, metallic:, roughness:, emit:, texture:, alpha:, from:, params:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -1799,6 +1799,8 @@ faces of L get it.
 | emit | [r, g, b] | (0, 0, 0) | |
 | texture | string (texture name) | none | |
 | alpha | one of `'opaque' \| 'cutout' \| 'blend'` | `'opaque'` | |
+| from | path (a material file) | none | |
+| params | record | none | |
 
 `alpha` tells consumers how to treat the texture's alpha: ignore it, alpha-test it (sprite
 cards, fences), or blend. The material is looked up by name and appended if new (it may be defined before or after faces
@@ -1806,6 +1808,24 @@ use it). Fails with `redefined` if it is already defined; with `arguments` if a 
 is below 0 or above 1; with `arguments` if metallic or roughness is outside 0..1; with
 `unknown-texture` if texture names no texture declared by an earlier step. Otherwise its
 definition is set to these values.
+
+**Material files.** With `from:`, the material is a material file ([materials.md](materials.md)):
+its channels are the material. The step resolves the path ([files.md](files.md)) and loads the
+file, then sets each field of `params` as that `param` of the file, in the order written, each
+time evaluating the file again ([materials.md](materials.md) §6). Color, metallic, roughness, emit
+and texture keep their defaults (for consumers that don't evaluate material files). The
+material's tile ([materials.md](materials.md) §3) is its repeat for world-space UV projections,
+in place of a texture's `tile:`. The step fails with:
+
+- `arguments` when `color`, `metallic`, `roughness`, `emit` or `texture` is given with `from`,
+  when `params` is given without it, for a field that names no `param` of the file, and for a
+  value of the wrong kind (a number for a number param, `true`/`false` for a switch, `[r, g, b]`
+  for a color);
+- `unresolved` when the file can't be resolved or read (or no host was given);
+- `version` when the file declares a material version the engine doesn't implement, or another
+  version than a material file loaded earlier in the run (one material version per run);
+- `material` when the file has errors, or gets one with a parameter set; the message gives the
+  first, with its line in the material file.
 
 ### tag, untag
 
@@ -2092,13 +2112,13 @@ the same region of the texture (and a bake only needs to render one half).
 
 ### bake
 
-`bake texture, from:, map:, sun:, sunColor:, sky:, ground:, sunAngle:, aoDistance:, samples:, supersample:, cage:, reach:, padding:, seed:, floor:`
+`bake texture, from:, map:, sun:, sunColor:, sky:, ground:, sunAngle:, aoDistance:, samples:, supersample:, cage:, reach:, padding:, seed:, floor:, range:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | texture | string | | pos, req |
 | from | string (object name) | | req |
-| map | one of `'lit' \| 'albedo' \| 'ao' \| 'normal'` | `'lit'` | |
+| map | one of `'lit' \| 'albedo' \| 'ao' \| 'normal' \| 'roughness' \| 'metallic' \| 'emission' \| 'opacity' \| 'height'` | `'lit'` | |
 | sun | direction toward the sun | (−0.4, −0.5, 0.77) normalized | |
 | sunColor | [r, g, b] | (1, 0.96, 0.9) | |
 | sky | [r, g, b] | (0.55, 0.62, 0.72) | |
@@ -2112,6 +2132,7 @@ the same region of the texture (and a bake only needs to render one half).
 | padding | whole number 0..64 | 4 | |
 | seed | whole number | 0 | |
 | floor | boolean | true | |
+| range | [lo, hi] (m) | [−reach, cage] | |
 
 Records a **bake**: the object `from` (the source, e.g. a high-poly detail model) is rendered
 onto the UV layout of the selected faces of the current object (the **owners**) into the
@@ -2128,6 +2149,7 @@ itself:
    this step, the owner list L, and the parameters. `sun` is normalized (`arguments` if zero). The
    bake's seed is the operation's seed XOR the file's seed (`seed` step). `cage`, `reach` and
    `sunAngle` can't be negative, `sunAngle` must be below 180 and `aoDistance` must be positive
+   (`arguments`). `range` (the heights map `'height'` writes from black to white) needs hi > lo
    (`arguments`).
 5. The texture is marked *baked*.
 6. With map `'lit'` or `'albedo'`: if faces of the source are in a material that has a texture

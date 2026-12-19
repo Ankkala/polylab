@@ -153,6 +153,94 @@ void op_material(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 /* Properties of a material, by name; may come before or after faces use it. Defined once. */
+/* material.define name, from: 'x.plobmat', params: {...}: the material is a material file
+ * (spec/materials.md). The step reads its header: the tile drives world-space UV projections. */
+static void define_from_file(pl_ctx *c, matdef *md, const char *path) {
+    static const char *const plain[] = {"color", "metallic", "roughness", "emit", "texture"};
+    const value *pv = opt(c, "params");
+    uint8_t *data;
+    size_t size;
+    char id[1024], err[600];
+    plob_mat *m;
+    plob_mat_info info;
+    int i, k, n;
+    for (i = 0; i < 5; i++)
+        if (opt(c, plain[i]))
+            pl_fail(c, "arguments", "a material from a file takes its %s from the file: give from: or %s:, not both", plain[i], plain[i]);
+    if (!pl_result_fetch(pl_ctx_result(c), NULL, path, &data, &size, id, sizeof id, err, sizeof err))
+        pl_fail(c, "unresolved", "material file '%s': %s", path, err);
+    m = plob_mat_load((const char *)data, size, id);
+    pl_free(data);
+    md->mat = m; /* owned by the result from here, even if the step fails */
+    for (i = 0; i < plob_mat_diag_count(m); i++) {
+        const plob_diag *d = plob_mat_diag(m, i);
+        if (d->severity != PLOB_ERROR) continue;
+        pl_fail(c, !strcmp(d->code, "version") ? "version" : "material", "material file '%s', line %d: %s", path, d->line, d->message);
+    }
+    if (c->matversion && strcmp(c->matversion, pl_mat_version(m)) != 0)
+        pl_fail(c, "version", "material file '%s' is plobmat %s, but this run's material files are plobmat %s: one version per run",
+                path, pl_mat_version(m), c->matversion);
+    c->matversion = pl_strndup(&c->keep, pl_mat_version(m), strlen(pl_mat_version(m)));
+    /* the parameters given, applied and kept sorted by name for the hash */
+    n = pv ? pv->u.r->n : 0;
+    md->nparams = n;
+    md->pnames = PL_NEW(&c->keep, const char *, n + 1);
+    md->pncomp = PL_NEW(&c->keep, int, n + 1);
+    md->pvals = PL_NEW(&c->keep, double, 3 * n + 1);
+    for (i = 0; i < n; i++) {
+        const char *key = pv->u.r->keys[i];
+        const value *v = &pv->u.r->vals[i];
+        double x[3] = {0, 0, 0};
+        int nc = 0, j, found = -1;
+        for (j = 0; j < plob_mat_param_count(m); j++)
+            if (!strcmp(plob_mat_param_get(m, j).name, key)) found = j;
+        if (found < 0) {
+            char names[400];
+            size_t len = 0;
+            names[0] = 0;
+            for (j = 0; j < plob_mat_param_count(m) && len < sizeof names - 40; j++)
+                len += (size_t)snprintf(names + len, sizeof names - len, "%s%s", j ? ", " : "", plob_mat_param_get(m, j).name);
+            pl_fail(c, "arguments", "material file '%s' has no param '%s' (it has: %s)", path, key, len ? names : "none");
+        }
+        if (v->k == V_NUM) {
+            x[0] = v->u.n;
+            nc = 1;
+        } else if (v->k == V_BOOL) {
+            x[0] = v->u.b ? 1 : 0;
+            nc = 1;
+        } else if (v->k == V_LIST && v->u.l->n == 3) {
+            for (k = 0; k < 3; k++) {
+                if (v->u.l->items[k].k != V_NUM) break;
+                x[k] = v->u.l->items[k].u.n;
+            }
+            if (k == 3) nc = 3;
+        }
+        if (!nc || nc != plob_mat_param_get(m, found).ncomp || (v->k == V_BOOL) != plob_mat_param_get(m, found).is_switch)
+            pl_fail(c, "arguments", "param '%s' of '%s' is %s", key, path,
+                    plob_mat_param_get(m, found).is_switch ? "true or false" : plob_mat_param_get(m, found).ncomp == 3 ? "a color [r, g, b]" : "a number");
+        if (plob_mat_set_param(m, key, x, nc, err, sizeof err) != 0) {
+            for (j = 0; j < plob_mat_diag_count(m); j++)
+                if (plob_mat_diag(m, j)->severity == PLOB_ERROR)
+                    pl_fail(c, "material", "with %s set, material file '%s', line %d: %s", key, path, plob_mat_diag(m, j)->line,
+                            plob_mat_diag(m, j)->message);
+            pl_fail(c, "material", "%s", err);
+        }
+        /* insertion by name (strcmp order) */
+        for (j = i; j > 0 && strcmp(md->pnames[j - 1], key) > 0; j--) {
+            md->pnames[j] = md->pnames[j - 1];
+            md->pncomp[j] = md->pncomp[j - 1];
+            memcpy(&md->pvals[3 * j], &md->pvals[3 * (j - 1)], 3 * sizeof(double));
+        }
+        md->pnames[j] = key;
+        md->pncomp[j] = nc;
+        memcpy(&md->pvals[3 * j], x, 3 * sizeof(double));
+    }
+    info = plob_mat_get_info(m);
+    md->file = path;
+    md->tile[0] = info.tile[0];
+    md->tile[1] = info.tile[1];
+}
+
 void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     const char *name = opt_str(c, "name", "default");
     int mi = pl_material(c, name), k, tx = -1;
@@ -162,6 +250,11 @@ void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     double met = opt_num(c, "metallic", 0), rough = opt_num(c, "roughness", 0.8);
     const char *tex = opt_str(c, "texture", NULL);
     if (md->defined) pl_fail(c, "redefined", "material '%s' is already defined", name);
+    if (opt(c, "params") && !opt(c, "from")) pl_fail(c, "arguments", "params: sets a material file's params; it needs from:");
+    if (opt(c, "from")) {
+        define_from_file(c, md, opt_str(c, "from", ""));
+        col = V3(0.8, 0.8, 0.8);
+    }
     for (k = 0; k < 3; k++)
         if (v3_comp(col, k) < 0 || v3_comp(col, k) > 1) pl_fail(c, "arguments", "color components are 0..1");
     if (met < 0 || met > 1 || rough < 0 || rough > 1) pl_fail(c, "arguments", "metallic and roughness are 0..1");

@@ -83,7 +83,7 @@ PLOB_API plob_step_info plob_program_step(const plob_program *p, int step); /* 1
 
 /* References: the other files a file uses, known from its text (paths are string literals), in
  * text order. A host can fetch them, or declare them as dependencies, before running. */
-typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1 } plob_ref_kind;
+typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1, PLOB_REF_MATERIAL = 2 } plob_ref_kind;
 typedef struct plob_reference {
     plob_ref_kind kind;
     const char *path;      /* as written: relative to the file, '/' separators */
@@ -117,8 +117,10 @@ typedef struct plob_host {
 /* Run steps 1..last (PLOB_ALL_STEPS for all). Final-state checks (expect, self-intersection)
  * run only when the whole program ran. Never NULL unless out of memory. */
 PLOB_API plob_result *plob_run(const plob_program *p, int last);
-/* plob_run with a host for referenced files; the result keeps a copy of *host (its user pointer
- * must stay valid while the result is used for bakes or the build hash). host may be NULL. */
+/* plob_run with a host for referenced files. A model that defines materials from material files
+ * needs one to run (the step reads the file); bakes and the build hash need one for any file.
+ * The result keeps a copy of *host (its user pointer must stay valid while the result is used
+ * for bakes or the build hash). host may be NULL. */
 PLOB_API plob_result *plob_run_with(const plob_program *p, int last, const plob_host *host);
 PLOB_API void plob_result_free(plob_result *r);
 PLOB_API int plob_result_ok(const plob_result *r);           /* no errors */
@@ -200,6 +202,11 @@ typedef struct plob_material {
     const char *texture;       /* texture name, or NULL */
     int texture_index;         /* index for plob_result_texture, or -1 */
     const char *alpha;         /* "opaque" (default), "cutout" (alpha-tested), "blend" */
+    const char *file;          /* a material file (spec/materials.md) as written, or NULL. Its channels
+                                * are the material; the fields above keep their defaults, for
+                                * consumers that don't evaluate material files
+                                * (plob_result_material_file gives it) */
+    double tile[2];            /* the material file's tile in meters (0 without a file) */
 } plob_material;
 PLOB_API int plob_result_material_count(const plob_result *r);
 PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_result_material_count */
@@ -240,6 +247,9 @@ typedef struct plob_tris {
     int ntris;
     const int *indices;        /* 3 * ntris, counter-clockwise from outside */
     const int *tri_face;       /* ntris: source face */
+    const double *tangents;    /* 4 * nverts: a unit tangent along +u, perpendicular to the normal,
+                                * and w = 1 or -1: the bitangent, up the image (-v), is
+                                * w * cross(normal, tangent). As glTF's TANGENT (spec/output.md) */
 } plob_tris;
 PLOB_API void plob_result_tris(plob_result *r, plob_tris *out);
 PLOB_API void plob_result_object_tris(plob_result *r, int obj, plob_tris *out);
@@ -284,11 +294,14 @@ PLOB_API const char *plob_result_hash(plob_result *r);
  * result uses, so it changes when any of them does: the cache key for anything built from the
  * model. Fetches every reference through the host; NULL on failure, with a message in err. */
 PLOB_API const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen);
-/* The files the build hash read, in reference order (after plob_result_build_hash). */
+/* The files the build hash read (after plob_result_build_hash): the file's references in text
+ * order, each followed by the files it uses in turn (a material's images). */
 typedef struct plob_dependency {
     const char *id;            /* the host's id */
     const char *path;          /* as written */
-    const char *hash;          /* FNV-1a 64 of the bytes, 16 hex digits */
+    const char *hash;          /* its content hash (spec/files.md), 16 hex digits */
+    const char *from;          /* the id of the file that names it */
+    plob_ref_kind kind;
 } plob_dependency;
 PLOB_API int plob_result_dependency_count(const plob_result *r);
 PLOB_API plob_dependency plob_result_dependency(const plob_result *r, int i);
@@ -301,6 +314,9 @@ PLOB_API plob_dependency plob_result_dependency(const plob_result *r, int i);
  * over its threads, as with bakes. */
 
 typedef struct plob_mat plob_mat;
+/* Material i's material file, loaded with the parameters the model gave (spec/operations.md,
+ * material.define from:), or NULL. Owned by the result: evaluate it with plob_mat_begin. */
+PLOB_API const plob_mat *plob_result_material_file(const plob_result *r, int i);
 typedef struct plob_mat_eval plob_mat_eval;
 
 PLOB_API plob_mat *plob_mat_load(const char *source, size_t len, const char *filename);

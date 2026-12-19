@@ -104,6 +104,51 @@ static void relative_path(const char *dir, const char *target, char *out, size_t
     snprintf(out + o, n - o, "%s", b + common + 1);
 }
 
+static int mat_cap = 2048; /* material files: their reference grid, at most this on the long side */
+
+/* A material file for OBJ: its maps as PNGs next to the .obj (OUT.MATERIAL.CHANNEL.png), named in
+ * the MTL with the common PBR extensions (map_Pr roughness, map_Pm metallic, norm). */
+static void obj_material_file(FILE *fm, plob_result *r, int mat, const plob_material *mt, const char *objpath, const char *dir) {
+    static const int chans[] = {PLOB_CH_BASECOLOR, PLOB_CH_NORMAL, PLOB_CH_ROUGHNESS, PLOB_CH_METALLIC, PLOB_CH_AO};
+    static const char *const keys[] = {"map_Kd", "norm", "map_Pr", "map_Pm", "# ao"};
+    const plob_mat *m = plob_result_material_file(r, mat);
+    plob_mat_info info = plob_mat_get_info(m);
+    plob_host host = tools_host();
+    plob_mat_eval *e;
+    int w = info.ref_width, h = info.ref_height, k;
+    char err[400], png[PATH_MAX], rel[PATH_MAX], stem[PATH_MAX];
+    size_t n = strlen(objpath);
+    if (w > mat_cap || h > mat_cap) {
+        double s = (double)mat_cap / (w > h ? w : h);
+        w = (int)(w * s + 0.5) > 0 ? (int)(w * s + 0.5) : 1;
+        h = (int)(h * s + 0.5) > 0 ? (int)(h * s + 0.5) : 1;
+    }
+    snprintf(stem, sizeof stem, "%.*s", (int)(n > 4 ? n - 4 : n), objpath);
+    e = plob_mat_begin(m, w, h, (1u << PLOB_CH_COUNT) - 1, &host, err, sizeof err);
+    if (!e) {
+        fprintf(stderr, "plob: material '%s' (%s): %s; exported with a gray color\n", mt->name, mt->file, err);
+        fprintf(fm, "Kd 0.8 0.8 0.8\n");
+        return;
+    }
+    mat_eval_threads(e, h, mat_cpus());
+    fprintf(fm, "Kd 1 1 1\n");
+    for (k = 0; k < 5; k++) {
+        int nc = plob_channel_components(chans[k]);
+        uint8_t *px;
+        if (chans[k] == PLOB_CH_METALLIC && !plob_mat_channel_given(m, PLOB_CH_METALLIC)) continue;
+        px = (uint8_t *)malloc((size_t)w * (size_t)h * (size_t)nc);
+        if (!px) continue;
+        plob_mat_encode(e, chans[k], 8, px);
+        snprintf(png, sizeof png, "%s.%s.%s.png", stem, mt->name, plob_channel_name(chans[k]));
+        if (rn_png_write_px(png, px, w, h, nc, 8) == 0) {
+            relative_path(dir, png, rel, sizeof rel);
+            fprintf(fm, "%s %s\n", keys[k], rel);
+        } else fprintf(stderr, "plob: can't write %s\n", png);
+        free(px);
+    }
+    plob_mat_end(e);
+}
+
 static int write_obj(plob_result *r, const char *model, const char *path) {
     char mtl[1024], dir[1024];
     const char *base;
@@ -161,9 +206,9 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
                 int any = 0;
                 for (i = 0; i < m.nfaces; i++) any |= m.face_material[i] == mat && no_uv(&m, i) == pass;
                 if (!any) continue;
-                if (pass && mt.texture_index >= 0) fprintf(f, "usemtl %s.untextured\n", m.materials[mat]);
+                if (pass && (mt.texture_index >= 0 || mt.file)) fprintf(f, "usemtl %s.untextured\n", m.materials[mat]);
                 else fprintf(f, "usemtl %s\n", m.materials[mat]);
-                used[2 * mat + (pass && mt.texture_index >= 0)] = 1;
+                used[2 * mat + (pass && (mt.texture_index >= 0 || mt.file))] = 1;
                 for (i = 0; i < m.nfaces; i++) {
                     if (m.face_material[i] != mat || no_uv(&m, i) != pass) continue;
                     fprintf(f, "f");
@@ -189,7 +234,8 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
         for (var = 0; var < 2; var++) {
             if (!used[2 * mat + var]) continue;
             fprintf(fm, "newmtl %s%s\n", mt.name, var ? ".untextured" : "");
-            if (mt.texture_index >= 0 && !var) {
+            if (mt.file && !var) obj_material_file(fm, r, mat, &mt, path, dir);
+            else if (mt.texture_index >= 0 && !var) {
                 plob_texture tx = plob_result_texture(r, mt.texture_index);
                 char src[1200], rel[PATH_MAX];
                 if (!texture_source(model, &tx, src, sizeof src)) warn_texture(model, &tx, src);
@@ -289,12 +335,108 @@ static int add_view(glb *g, size_t off, size_t len, int target) {
     return g->nview++;
 }
 
+/* Embed PNG bytes as an image and a texture; the texture's index. */
+static int embed_png(glb *g, const char *name, const uint8_t *png, size_t len) {
+    size_t off;
+    int view;
+    pad4(&g->bin, 0);
+    off = g->bin.n;
+    put(&g->bin, png, len);
+    pad4(&g->bin, 0);
+    view = add_view(g, off, len, 0);
+    putf(&g->images, "%s{\"name\":", g->nimage ? "," : "");
+    put_str(&g->images, name);
+    putf(&g->images, ",\"bufferView\":%d,\"mimeType\":\"image/png\"}", view);
+    putf(&g->textures, "%s{\"sampler\":0,\"source\":%d}", g->nimage ? "," : "", g->nimage);
+    return g->nimage++;
+}
+
+/* Encode channels of an evaluated material into one 8-bit PNG and embed it: comps[k] is
+ * (channel << 2 | component) for output component k, or -1 for 255. */
+static int embed_channels(glb *g, plob_mat_eval *e, int w, int h, const char *name, const int *comps, int n) {
+    uint8_t *px = (uint8_t *)malloc((size_t)w * (size_t)h * (size_t)n), *png = NULL, *ch[PLOB_CH_COUNT];
+    int k, nc[PLOB_CH_COUNT], tex = -1;
+    size_t q, plen;
+    memset(ch, 0, sizeof ch);
+    for (k = 0; px && k < n; k++) {
+        int c = comps[k] >> 2;
+        if (comps[k] < 0 || ch[c]) continue;
+        nc[c] = plob_channel_components(c);
+        ch[c] = (uint8_t *)malloc((size_t)w * (size_t)h * (size_t)nc[c]);
+        if (ch[c]) plob_mat_encode(e, c, 8, ch[c]);
+    }
+    for (q = 0; px && q < (size_t)w * (size_t)h; q++)
+        for (k = 0; k < n; k++)
+            px[q * (size_t)n + (size_t)k] = comps[k] < 0 || !ch[comps[k] >> 2] ? 255 : ch[comps[k] >> 2][q * (size_t)nc[comps[k] >> 2] + (size_t)(comps[k] & 3)];
+    if (px && rn_png_encode_px(px, w, h, n, 8, &png, &plen) == 0) {
+        tex = embed_png(g, name, png, plen);
+        free(png);
+    }
+    for (k = 0; k < PLOB_CH_COUNT; k++) free(ch[k]);
+    free(px);
+    return tex;
+}
+
+/* A material file as a glTF PBR material: base color (with opacity as alpha when see-through),
+ * a normal map, occlusion-roughness-metallic in one image, and emission when it has some. */
+static void gl_material_file(glb *g, plob_result *r, int mat, const plob_material *mt) {
+    const plob_mat *m = plob_result_material_file(r, mat);
+    plob_mat_info info = plob_mat_get_info(m);
+    plob_host host = tools_host();
+    plob_mat_eval *e;
+    int w = info.ref_width, h = info.ref_height, see = material_see_through(mt), base, nrm, orm, emi = -1;
+    int cbase[4] = {PLOB_CH_BASECOLOR << 2, PLOB_CH_BASECOLOR << 2 | 1, PLOB_CH_BASECOLOR << 2 | 2, PLOB_CH_OPACITY << 2};
+    int cnrm[3] = {PLOB_CH_NORMAL << 2, PLOB_CH_NORMAL << 2 | 1, PLOB_CH_NORMAL << 2 | 2};
+    int corm[3] = {PLOB_CH_AO << 2, PLOB_CH_ROUGHNESS << 2, PLOB_CH_METALLIC << 2};
+    int cemi[3] = {PLOB_CH_EMISSION << 2, PLOB_CH_EMISSION << 2 | 1, PLOB_CH_EMISSION << 2 | 2};
+    char err[400], name[300];
+    if (w > mat_cap || h > mat_cap) {
+        double s = (double)mat_cap / (w > h ? w : h);
+        w = (int)(w * s + 0.5);
+        h = (int)(h * s + 0.5);
+        if (w < 1) w = 1;
+        if (h < 1) h = 1;
+    }
+    e = plob_mat_begin(m, w, h, (1u << PLOB_CH_COUNT) - 1, &host, err, sizeof err);
+    if (!e) {
+        fprintf(stderr, "plob: material '%s' (%s): %s; exported with its default color\n", mt->name, mt->file, err);
+        putf(&g->mats, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.8,0.8,1]}");
+        return;
+    }
+    mat_eval_threads(e, h, mat_cpus());
+    snprintf(name, sizeof name, "%s.baseColor", mt->name);
+    base = embed_channels(g, e, w, h, name, cbase, see ? 4 : 3);
+    snprintf(name, sizeof name, "%s.normal", mt->name);
+    nrm = embed_channels(g, e, w, h, name, cnrm, 3);
+    snprintf(name, sizeof name, "%s.orm", mt->name);
+    orm = embed_channels(g, e, w, h, name, corm, 3);
+    if (plob_mat_channel_given(m, PLOB_CH_EMISSION)) {
+        snprintf(name, sizeof name, "%s.emission", mt->name);
+        emi = embed_channels(g, e, w, h, name, cemi, 3);
+    }
+    plob_mat_end(e);
+    putf(&g->mats, ",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":%d},\"metallicRoughnessTexture\":{\"index\":%d},"
+                   "\"metallicFactor\":1,\"roughnessFactor\":1}", base, orm);
+    putf(&g->mats, ",\"normalTexture\":{\"index\":%d},\"occlusionTexture\":{\"index\":%d}", nrm, orm);
+    if (emi >= 0) putf(&g->mats, ",\"emissiveTexture\":{\"index\":%d},\"emissiveFactor\":[1,1,1]", emi);
+    if (see && !strcmp(mt->alpha, "cutout")) putf(&g->mats, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":0.5,\"doubleSided\":true");
+    else if (see) putf(&g->mats, ",\"alphaMode\":\"BLEND\",\"doubleSided\":true");
+}
+
 /* glTF material for (material, textured variant); -1 entries are created on first use. */
 static int gl_material(glb *g, plob_result *r, const char *model, int mat, int untextured, int *matmap, int *imgmap) {
     plob_material mt = plob_result_material(r, mat);
     int key = 2 * mat + untextured, tex = -1;
     double c[3];
     if (matmap[key] >= 0) return matmap[key];
+    if (mt.file && !untextured) {
+        putf(&g->mats, "%s{\"name\":", g->nmat ? "," : "");
+        put_str(&g->mats, mt.name);
+        gl_material_file(g, r, mat, &mt);
+        putf(&g->mats, "}");
+        matmap[key] = g->nmat++;
+        return matmap[key];
+    }
     color_of(r, mat, c);
     if (mt.texture_index >= 0 && !untextured) {
         int ti = mt.texture_index;
@@ -340,7 +482,7 @@ static int gl_material(glb *g, plob_result *r, const char *model, int mat, int u
     putf(&g->mats, "%s{\"name\":", g->nmat ? "," : "");
     {
         char name[600];
-        snprintf(name, sizeof name, "%s%s", mt.name, untextured && mt.texture_index >= 0 ? ".untextured" : "");
+        snprintf(name, sizeof name, "%s%s", mt.name, untextured && (mt.texture_index >= 0 || mt.file) ? ".untextured" : "");
         put_str(&g->mats, name);
     }
     if (tex >= 0)
@@ -361,7 +503,7 @@ static int gl_material(glb *g, plob_result *r, const char *model, int mat, int u
 static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *matmap, int *imgmap) {
     plob_mesh m;
     plob_tris t;
-    int i, mat, nprim = 0, pos_acc, nor_acc, uv_acc = -1, any_uv = 0, pass;
+    int i, mat, nprim = 0, pos_acc, nor_acc, uv_acc = -1, tan_acc = -1, any_uv = 0, pass;
     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
     size_t off;
     plob_result_object_mesh(r, obj, &m);
@@ -401,6 +543,17 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
         }
         putf(&g->acc, ",{\"bufferView\":%d,\"componentType\":5126,\"count\":%d,\"type\":\"VEC2\"}", add_view(g, off, g->bin.n - off, 34962), t.nverts);
         uv_acc = g->nacc++;
+        off = g->bin.n; /* the library's tangents, the frame its normal maps and bakes use */
+        for (i = 0; i < t.nverts; i++) {
+            double tg[3];
+            conv(t.tangents + 4 * i, tg);
+            put_f32(&g->bin, tg[0]);
+            put_f32(&g->bin, tg[1]);
+            put_f32(&g->bin, tg[2]);
+            put_f32(&g->bin, t.tangents[4 * i + 3]);
+        }
+        putf(&g->acc, ",{\"bufferView\":%d,\"componentType\":5126,\"count\":%d,\"type\":\"VEC4\"}", add_view(g, off, g->bin.n - off, 34962), t.nverts);
+        tan_acc = g->nacc++;
     }
     putf(&g->meshes, "%s{\"name\":", g->nmesh ? "," : "");
     put_str(&g->meshes, plob_result_object(r, obj).name);
@@ -408,7 +561,7 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
     for (mat = 0; mat < m.nmaterials; mat++)
         for (pass = 0; pass < 2; pass++) { /* faces with UVs, then without */
             plob_material mt = plob_result_material(r, mat);
-            int cnt = 0, untex = pass && mt.texture_index >= 0, gm;
+            int cnt = 0, untex = pass && (mt.texture_index >= 0 || mt.file), gm;
             off = g->bin.n;
             for (i = 0; i < t.ntris; i++) {
                 int f = t.tri_face[i];
@@ -422,7 +575,7 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
             putf(&g->acc, ",{\"bufferView\":%d,\"componentType\":5125,\"count\":%d,\"type\":\"SCALAR\"}", add_view(g, off, g->bin.n - off, 34963), cnt);
             gm = gl_material(g, r, model, mat, untex, matmap, imgmap);
             putf(&g->meshes, "%s{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d", nprim ? "," : "", pos_acc, nor_acc);
-            if (uv_acc >= 0 && !pass) putf(&g->meshes, ",\"TEXCOORD_0\":%d", uv_acc);
+            if (uv_acc >= 0 && !pass) putf(&g->meshes, ",\"TEXCOORD_0\":%d,\"TANGENT\":%d", uv_acc, tan_acc);
             putf(&g->meshes, "},\"indices\":%d,\"material\":%d}", g->nacc++, gm);
             nprim++;
         }
@@ -530,15 +683,19 @@ int cmd_export(int argc, char **argv) {
     for (i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "--zup")) zup = 1;
+        else if (!strcmp(argv[i], "--mat-size") && i + 1 < argc) {
+            int n = atoi(argv[++i]);
+            if (n > 0) mat_cap = n;
+        }
         else file = argv[i];
     }
     if (!file || !out) {
-        fprintf(stderr, "usage: plob export FILE -o OUT.obj|OUT.glb [--zup]\n");
+        fprintf(stderr, "usage: plob export FILE -o OUT.obj|OUT.glb [--zup] [--mat-size N]\n");
         return 2;
     }
     p = load_program(file);
     if (!p) return 1;
-    r = plob_run(p, PLOB_ALL_STEPS);
+    r = tools_run(p, PLOB_ALL_STEPS);
     for (i = 0; i < plob_result_diag_count(r); i++)
         if (plob_result_diag(r, i)->severity == PLOB_ERROR) print_diag(stderr, file, plob_result_diag(r, i), p);
     if (!plob_result_ok(r)) {

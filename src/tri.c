@@ -192,3 +192,161 @@ void corner_normals(const mesh *cm, pl_arena *A, v3 *out) {
     }
     pl_arena_reset(A, mk);
 }
+
+/* A face's UV handedness (spec/output.md): the sign of its UV polygon's signed area, 0 without UVs
+ * or with zero area. Mirrored faces have the other sign. */
+static int uv_handedness(const mesh *m, int f) {
+    double a = 0;
+    int k, n = m->fn[f];
+    if (!(m->fflags[f] & FF_HAS_UV)) return 0;
+    for (k = 0; k < n; k++) {
+        const double *p = &m->cuv[2 * (m->fc[f] + k)], *q = &m->cuv[2 * (m->fc[f] + (k + 1) % n)];
+        a += p[0] * q[1] - q[0] * p[1];
+    }
+    return a > 0 ? 1 : a < 0 ? -1 : 0;
+}
+
+static double tri_len3(double x, double y, double z) { return dm_sqrt(x * x + y * y + z * z); }
+
+/* Per-vertex tangents (spec/output.md): each triangle with UVs adds its unit dP/du and unit -dP/dv,
+ * times its area, to its three vertices, in triangle order; then the tangent is made perpendicular
+ * to the normal, and w says which way the bitangent goes. */
+static void vertex_tangents(const mesh *m, int nv, const double *pos, const double *nor, const double *uv, int ntris, const int *tri,
+                            const int *tface, double *tan) {
+    double *bs = (double *)pl_realloc(NULL, sizeof(double) * (size_t)(3 * nv + 3));
+    int t, i, k;
+    for (i = 0; i < 4 * nv; i++) tan[i] = 0;
+    for (i = 0; i < 3 * nv; i++) bs[i] = 0;
+    for (t = 0; t < ntris; t++) {
+        const int *v = &tri[3 * t];
+        double e1[3], e2[3], su[3], sv[3], du1, dv1, du2, dv2, r, lu, lv, area, cx, cy, cz;
+        if (!(m->fflags[tface[t]] & FF_HAS_UV)) continue;
+        for (k = 0; k < 3; k++) {
+            e1[k] = pos[3 * v[1] + k] - pos[3 * v[0] + k];
+            e2[k] = pos[3 * v[2] + k] - pos[3 * v[0] + k];
+        }
+        du1 = uv[2 * v[1]] - uv[2 * v[0]];
+        dv1 = uv[2 * v[1] + 1] - uv[2 * v[0] + 1];
+        du2 = uv[2 * v[2]] - uv[2 * v[0]];
+        dv2 = uv[2 * v[2] + 1] - uv[2 * v[0] + 1];
+        r = du1 * dv2 - du2 * dv1;
+        if (r == 0) continue;
+        for (k = 0; k < 3; k++) {
+            su[k] = (e1[k] * dv2 - e2[k] * dv1) / r;
+            sv[k] = (e2[k] * du1 - e1[k] * du2) / r;
+        }
+        lu = tri_len3(su[0], su[1], su[2]);
+        lv = tri_len3(sv[0], sv[1], sv[2]);
+        cx = e1[1] * e2[2] - e1[2] * e2[1];
+        cy = e1[2] * e2[0] - e1[0] * e2[2];
+        cz = e1[0] * e2[1] - e1[1] * e2[0];
+        area = tri_len3(cx, cy, cz) / 2;
+        if (!(lu > 0) || !(lv > 0)) continue;
+        for (i = 0; i < 3; i++)
+            for (k = 0; k < 3; k++) {
+                tan[4 * v[i] + k] += su[k] / lu * area;
+                bs[3 * v[i] + k] += -sv[k] / lv * area;
+            }
+    }
+    for (i = 0; i < nv; i++) {
+        const double *n = &nor[3 * i];
+        double *tv = &tan[4 * i], d = n[0] * tv[0] + n[1] * tv[1] + n[2] * tv[2], l, c[3];
+        for (k = 0; k < 3; k++) tv[k] = tv[k] - n[k] * d;
+        l = tri_len3(tv[0], tv[1], tv[2]);
+        if (!(l > 1e-12)) { /* no UVs, or none that give a direction: any tangent perpendicular to n */
+            double a[3] = {1, 0, 0};
+            if (n[0] > 0.9 || n[0] < -0.9) a[0] = 0, a[1] = 1;
+            d = n[0] * a[0] + n[1] * a[1] + n[2] * a[2];
+            for (k = 0; k < 3; k++) tv[k] = a[k] - n[k] * d;
+            l = tri_len3(tv[0], tv[1], tv[2]);
+            for (k = 0; k < 3; k++) tv[k] = tv[k] / l;
+            tv[3] = 1;
+            continue;
+        }
+        for (k = 0; k < 3; k++) tv[k] = tv[k] / l;
+        c[0] = n[1] * tv[2] - n[2] * tv[1];
+        c[1] = n[2] * tv[0] - n[0] * tv[2];
+        c[2] = n[0] * tv[1] - n[1] * tv[0];
+        tv[3] = c[0] * bs[3 * i] + c[1] * bs[3 * i + 1] + c[2] * bs[3 * i + 2] < 0 ? -1 : 1;
+    }
+    pl_free(bs);
+}
+
+/* Render-ready triangles (spec/output.md): output vertices, triangles and tangents, allocated in A;
+ * cmap (m->nc entries) gets each corner's output vertex. */
+void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
+    v3 *cn = PL_NEW(A, v3, m->nc + 1);
+    int ntris = 0, f, k, nv = 0;
+    int *tri, *tface;
+    double *pos, *nor, *uv;
+    int *src;
+    int *head = PL_NEW(A, int, m->nv + 1), *nextv = PL_NEW(A, int, m->nc + 1);
+    signed char *hand = PL_NEW(A, signed char, m->nc + 1), *fhand = PL_NEW(A, signed char, m->nf + 1);
+    double *tan;
+    corner_normals(m, A, cn);
+    for (f = 0; f < m->nf; f++) fhand[f] = (signed char)uv_handedness(m, f);
+    /* unique (vertex, normal, uv) in corner order; candidates kept in a list per source vertex */
+    for (f = 0; f < m->nv; f++) head[f] = -1;
+    pos = PL_NEW(A, double, 3 * m->nc + 3);
+    nor = PL_NEW(A, double, 3 * m->nc + 3);
+    uv = PL_NEW(A, double, 2 * m->nc + 2);
+    src = PL_NEW(A, int, m->nc + 1);
+    for (f = 0; f < m->nf; f++) {
+        for (k = 0; k < m->fn[f]; k++) {
+            int ci = m->fc[f] + k, v = m->cv[ci], j, found = -1;
+            double u0 = 0, u1 = 0;
+            if (m->fflags[f] & FF_HAS_UV) {
+                u0 = m->cuv[2 * ci];
+                u1 = m->cuv[2 * ci + 1];
+            }
+            for (j = head[v]; j >= 0; j = nextv[j])
+                if (nor[3 * j] == cn[ci].x && nor[3 * j + 1] == cn[ci].y && nor[3 * j + 2] == cn[ci].z &&
+                    uv[2 * j] == u0 && uv[2 * j + 1] == u1 && hand[j] == fhand[f]) {
+                    found = j;
+                    break;
+                }
+            if (found < 0) {
+                found = nv++;
+                src[found] = v;
+                pos[3 * found] = m->co[v].x;
+                pos[3 * found + 1] = m->co[v].y;
+                pos[3 * found + 2] = m->co[v].z;
+                nor[3 * found] = cn[ci].x;
+                nor[3 * found + 1] = cn[ci].y;
+                nor[3 * found + 2] = cn[ci].z;
+                uv[2 * found] = u0;
+                uv[2 * found + 1] = u1;
+                hand[found] = fhand[f];
+                nextv[found] = head[v];
+                head[v] = found;
+            }
+            cmap[ci] = found;
+        }
+        ntris += m->fn[f] - 2;
+    }
+    tri = PL_NEW(A, int, 3 * ntris + 3);
+    tface = PL_NEW(A, int, ntris + 1);
+    ntris = 0;
+    for (f = 0; f < m->nf; f++) {
+        int *loc = PL_NEW(A, int, 3 * m->fn[f]);
+        int nt = triangulate_face(m, f, loc, A), t;
+        for (t = 0; t < nt; t++) {
+            tri[3 * ntris] = cmap[m->fc[f] + loc[3 * t]];
+            tri[3 * ntris + 1] = cmap[m->fc[f] + loc[3 * t + 1]];
+            tri[3 * ntris + 2] = cmap[m->fc[f] + loc[3 * t + 2]];
+            tface[ntris] = f;
+            ntris++;
+        }
+    }
+    o->nverts = nv;
+    o->positions = pos;
+    o->normals = nor;
+    o->uvs = uv;
+    o->source_vert = src;
+    o->ntris = ntris;
+    o->indices = tri;
+    o->tri_face = tface;
+    tan = PL_NEW(A, double, 4 * nv + 4);
+    vertex_tangents(m, nv, pos, nor, uv, ntris, tri, tface, tan);
+    o->tangents = tan;
+}

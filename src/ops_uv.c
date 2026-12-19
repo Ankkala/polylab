@@ -837,6 +837,12 @@ void op_bake(pl_ctx *c, const value *a, const uint8_t *g) {
     b->padding = opt_int(c, "padding", 4);
     b->seed = (uint64_t)(int64_t)opt_int(c, "seed", 0) ^ c->seed;
     b->floor = opt_bool(c, "floor", 1);
+    {
+        const value *rv = opt(c, "range"); /* map 'height': by default the span the rays search */
+        b->range[0] = rv ? rv->u.l->items[0].u.n : -b->reach;
+        b->range[1] = rv ? rv->u.l->items[1].u.n : b->cage;
+        if (!(b->range[1] > b->range[0])) pl_fail(c, "arguments", "range: is [lo, hi] in meters with hi > lo");
+    }
     if (b->samples < 1 || b->samples > 4096) pl_fail(c, "arguments", "samples must be 1..4096");
     if (b->supersample < 1 || b->supersample > 8) pl_fail(c, "arguments", "supersample must be 1..8");
     if (b->cage < 0 || b->reach < 0 || b->ao_distance <= 0 || b->sun_angle < 0) pl_fail(c, "arguments", "cage, reach, sunAngle can't be negative; aoDistance must be positive");

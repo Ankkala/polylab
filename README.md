@@ -33,7 +33,9 @@ every platform.
   selection highlighted, list steps, export OBJ/glTF, print the conformance hash.
 - **Materials** (`.plobmat`) describe tiling PBR materials as text node graphs: noise, patterns,
   levels, blends, warps, blurs, normal and AO from height. They evaluate to the same channel
-  images on every platform ([`spec/materials.md`](spec/materials.md)).
+  images on every platform ([`spec/materials.md`](spec/materials.md)). Models use them
+  (`material.define 'brick', from: 'materials/red_brick.plobmat'`), at real-world scale, in
+  renders, exports (glTF PBR with tangents) and bakes.
 - **Polylab Studio** (`plob-studio`) is a desktop viewer. It lists the steps on the left, shows
   the model after any step with that step's selection, and reloads whenever the file changes.
 

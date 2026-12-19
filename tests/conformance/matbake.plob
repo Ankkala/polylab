@@ -1,0 +1,32 @@
+plob3d 0.1
+# Conformance: bakes that sample a material file through its mip pyramid onto a curved low object
+# whose left half mirrors the right half's UVs, so the tangents, the normal maps' frame, filtered
+# lookups and the material maps (roughness, height) are pinned.
+material.define 'brick', from: 'materials/bricks.plobmat', params: { age: 0.6 }
+texture 'albedo', size: [48, 48]
+texture 'nrm', size: [48, 48]
+texture 'rough', size: [24, 24]
+texture 'height', size: [24, 24]
+material.define 'shell', texture: 'albedo'
+
+object 'low'
+add.cylinder radius: 0.5, depth: 1, segments: 12
+material 'shell'
+select.faces where: f => f.x > -0.01
+uv.unwrap angle: 30, margin: 2
+select.faces where: f => f.x < -0.01
+uv.mirror 'x'
+
+# the detail: the same shape pushed out 1 cm, in brick at world scale
+object 'high', from: 'low', export: false
+select.all
+scale [1.02, 1.02, 1]
+material 'brick'
+uv.cylinder axis: 'z'
+
+object 'low'
+select.faces where: f => f.x > -0.01
+bake 'albedo', from: 'high', map: 'albedo', supersample: 2, padding: 1
+bake 'nrm', from: 'high', map: 'normal', supersample: 2, padding: 1
+bake 'rough', from: 'high', map: 'roughness', supersample: 1, padding: 1
+bake 'height', from: 'high', map: 'height', supersample: 1, padding: 1, range: [-0.02, 0.04]

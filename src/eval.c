@@ -987,7 +987,7 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
         return;
     }
     PL_RESERVE(plob_reference, p->refs, p->caprefs, p->nrefs + 1);
-    p->refs[p->nrefs].kind = PLOB_REF_IMAGE;
+    p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
     p->refs[p->nrefs].line = a->line;
     p->refs[p->nrefs].step = s->step;

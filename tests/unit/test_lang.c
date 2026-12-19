@@ -123,6 +123,145 @@ static plob_host mem_host_of(mem_host *h) {
     return host;
 }
 
+/* run src with a memory host holding a material (and an image it uses); the first error's code */
+static const char *run_mat_model(const char *src, const char *mat, plob_result **out, plob_program **pout) {
+    static char code[64];
+    plob_program *p = plob_load(src, strlen(src), "models/m.plob");
+    static mem_host mh; /* the result keeps the host for the build hash */
+    plob_host host;
+    plob_result *r;
+    int i;
+    memset(&mh, 0, sizeof mh);
+    mh.names[0] = "../scan.png", mh.data[0] = "image bytes";
+    mh.names[1] = "materials/m.plobmat", mh.data[1] = mat;
+    host = mem_host_of(&mh);
+    r = plob_run_with(p, PLOB_ALL_STEPS, &host);
+    code[0] = 0;
+    for (i = 0; i < plob_result_diag_count(r); i++)
+        if (plob_result_diag(r, i)->severity == PLOB_ERROR) {
+            snprintf(code, sizeof code, "%s", plob_result_diag(r, i)->code);
+            break;
+        }
+    if (out) {
+        *out = r;
+        *pout = p;
+    } else {
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    return code;
+}
+
+static void test_material_files(void) {
+    static const char *MAT = "plobmat 0.1\ngraph 'm', tile: [2, 0.5]\nparam age = 0.3, range: [0, 1]\nparam tint = [1, 0.5, 0.2]\n"
+                             "let s = image('../scan.png')\noutput baseColor: s * tint * (1 - age), roughness: age\n";
+    static const char *MODEL = "plob3d 0.1\nmaterial.define 'brick', from: 'materials/m.plobmat', params: { tint: [0.5, 0.5, 0.5], age: 0.75 }\n"
+                               "add.cube size: 1\nmaterial 'brick'\nuv.box\n";
+    static const struct {
+        const char *what, *src, *mat, *code;
+    } errs[] = {
+        {"no such param", "plob3d 0.1\nmaterial.define 'b', from: 'materials/m.plobmat', params: { rust: 1 }\n", NULL, "arguments"},
+        {"param kind", "plob3d 0.1\nmaterial.define 'b', from: 'materials/m.plobmat', params: { tint: 1 }\n", NULL, "arguments"},
+        {"color and from", "plob3d 0.1\nmaterial.define 'b', from: 'materials/m.plobmat', color: [1, 0, 0]\n", NULL, "arguments"},
+        {"params without from", "plob3d 0.1\nmaterial.define 'b', params: { age: 1 }\n", NULL, "arguments"},
+        {"missing file", "plob3d 0.1\nmaterial.define 'b', from: 'materials/x.plobmat'\n", NULL, "unresolved"},
+        {"material with errors", "plob3d 0.1\nmaterial.define 'b', from: 'materials/m.plobmat'\n",
+         "plobmat 0.1\ngraph 'm'\noutput baseColor: noise.fbmm(size: 1)\n", "material"},
+        {"material version", "plob3d 0.1\nmaterial.define 'b', from: 'materials/m.plobmat'\n", "plobmat 9.9\ngraph 'm'\noutput roughness: 1\n",
+         "version"},
+        {"path from an expression", "plob3d 0.1\nlet f = 'materials/m.plobmat'\nmaterial.define 'b', from: f\n", NULL, "path"},
+    };
+    plob_result *r;
+    plob_program *p;
+    plob_material mt;
+    const plob_mat *mf;
+    char err[256];
+    int i;
+    for (i = 0; i < (int)(sizeof errs / sizeof errs[0]); i++) {
+        const char *code = run_mat_model(errs[i].src, errs[i].mat ? errs[i].mat : MAT, NULL, NULL);
+        if (strcmp(code, errs[i].code) != 0) {
+            printf("FAIL material file, %s: expected %s, got '%s'\n", errs[i].what, errs[i].code, code);
+            failures++;
+        }
+    }
+    /* the material and its params; its tile drives uv.box */
+    if (run_mat_model(MODEL, MAT, &r, &p)[0]) {
+        printf("FAIL material file: the model has errors\n");
+        failures++;
+        return;
+    }
+    for (i = 0; i < plob_result_material_count(r) && strcmp(plob_result_material(r, i).name, "brick"); i++) {
+    }
+    mt = plob_result_material(r, i);
+    mf = plob_result_material_file(r, i);
+    if (!mt.file || strcmp(mt.file, "materials/m.plobmat") || mt.tile[0] != 2 || mt.tile[1] != 0.5 || !mf ||
+        plob_mat_param_get(mf, 0).value[0] != 0.75 || plob_mat_param_get(mf, 1).value[1] != 0.5) {
+        printf("FAIL material file: the result's material (%s, tile %g x %g, %p)\n", mt.file ? mt.file : "no file", mt.tile[0], mt.tile[1],
+               (const void *)mf);
+        failures++;
+    } else {
+        /* every face of the 1 m cube: 1 m of a 2 m x 0.5 m tile is u 0.5 across and v 2 */
+        plob_mesh me;
+        int f, k, ok = 0;
+        plob_result_mesh(r, &me);
+        for (f = 0; f < me.nfaces; f++) {
+            double umin = 1e9, umax = -1e9, vmin = 1e9, vmax = -1e9;
+            for (k = 0; k < me.face_size[f]; k++) {
+                double u = me.corner_uvs[2 * (me.face_start[f] + k)], v = me.corner_uvs[2 * (me.face_start[f] + k) + 1];
+                umin = u < umin ? u : umin, umax = u > umax ? u : umax, vmin = v < vmin ? v : vmin, vmax = v > vmax ? v : vmax;
+            }
+            if (umax - umin == 0.5 && vmax - vmin == 2) ok++;
+        }
+        if (ok != 6) {
+            printf("FAIL material file: uv.box at the material's tile (%d faces)\n", ok);
+            failures++;
+        }
+    }
+    if (plob_program_reference_count(p) != 1 || plob_program_reference(p, 0).kind != PLOB_REF_MATERIAL) {
+        printf("FAIL material file: the reference\n");
+        failures++;
+    }
+    /* the build hash reads the material and the image it uses */
+    if (!plob_result_build_hash(r, err, sizeof err) || plob_result_dependency_count(r) != 2 ||
+        plob_result_dependency(r, 1).kind != PLOB_REF_IMAGE || strcmp(plob_result_dependency(r, 1).path, "../scan.png") ||
+        strcmp(plob_result_dependency(r, 1).from, plob_result_dependency(r, 0).id)) {
+        printf("FAIL material file: build hash and dependencies (%s)\n", err);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
+/* tangents (spec/output.md): along +u, perpendicular to the normal, w by the UV handedness */
+static void test_tangents(void) {
+    static const char *const srcs[2] = {"plob3d 0.1\nadd.cube size: 1\nuv.box\n",
+                                        "plob3d 0.1\nadd.cube size: 1\nuv.box\nselect.faces normal: '-y'\nuv.scale [-1, 1]\n"};
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        plob_program *p = plob_load(srcs[pass], strlen(srcs[pass]), "t.plob");
+        plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+        plob_tris t;
+        int v, front = 0, bad = 0;
+        plob_result_tris(r, &t);
+        for (v = 0; v < t.nverts; v++) {
+            const double *n = t.normals + 3 * v, *tg = t.tangents + 4 * v;
+            double d = n[0] * tg[0] + n[1] * tg[1] + n[2] * tg[2], l = tg[0] * tg[0] + tg[1] * tg[1] + tg[2] * tg[2];
+            if (d > 1e-12 || d < -1e-12 || l < 1 - 1e-12 || l > 1 + 1e-12 || (tg[3] != 1 && tg[3] != -1)) bad++;
+            if (n[1] == -1) { /* the front: u along +x (along -x when flipped), v down */
+                front++;
+                if (pass == 0 && !(tg[0] == 1 && tg[3] == 1)) bad++;
+                if (pass == 1 && !(tg[0] == -1 && tg[3] == -1)) bad++;
+            }
+        }
+        if (!t.tangents || front != 4 || bad) {
+            printf("FAIL tangents (pass %d): %d front vertices, %d bad\n", pass, front, bad);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+}
+
 static void test_references(void) {
     const char *src = "plob3d 0.1\ntexture 'a', file: 'img/a.png'\ntexture 'b', file: '../shared/b.png', space: 'linear'\n"
                       "texture 'baked', size: [8, 8]\nadd.cube\n";
@@ -177,6 +316,8 @@ static void test_references(void) {
 
 int main(void) {
     test_references();
+    test_material_files();
+    test_tangents();
     expect_error("absolute path", "plob3d 0.1\ntexture 't', file: '/tmp/t.png'\n", "path", 2);
     expect_error("backslash in a path", "plob3d 0.1\ntexture 't', file: 'a\\\\t.png'\n", "path", 2);
     expect_error("'#' in a path", "plob3d 0.1\ntexture 't', file: 'a#b.png'\n", "path", 2);

@@ -657,7 +657,7 @@ int cmd_uv(int argc, char **argv) {
     }
     p = load_program(file);
     if (!p) return 1;
-    r = plob_run(p, at);
+    r = tools_run(p, at);
     for (k = 0; k < plob_result_diag_count(r); k++) {
         const plob_diag *d = plob_result_diag(r, k);
         if (d->severity == PLOB_ERROR) print_diag(stdout, file, d, p);
@@ -667,7 +667,7 @@ int cmd_uv(int argc, char **argv) {
         int ran = plob_result_steps_run(r);
         failed = 1;
         plob_result_free(r);
-        r = plob_run(p, ran);
+        r = tools_run(p, ran);
         fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "showing the state before step %d, which failed (see plob check)\n", ran + 1);
     }
     cur = plob_result_current_object(r);
@@ -683,15 +683,13 @@ int cmd_uv(int argc, char **argv) {
     island_of = (int *)calloc((size_t)m.nfaces + 1, sizeof(int));
     for (i = 0; i < m.nfaces; i++) {
         uvface *f;
-        plob_material mt;
         if (!(m.face_flags[i] & PLOB_FACE_HAS_UV)) {
             nnouv++;
             continue;
         }
-        mt = plob_result_material(r, m.face_material[i]);
         f = &uf[nf++];
         f->face = i;
-        f->tex = mt.texture_index >= 0 && mt.texture_index < ts.n ? mt.texture_index : -1;
+        f->tex = texset_index(&ts, r, m.face_material[i]);
         f->selected = m.selection_kind == PLOB_FACE && m.face_selected[i];
         f->n = m.face_size[i];
         f->uv = cuv + 2 * m.face_start[i];

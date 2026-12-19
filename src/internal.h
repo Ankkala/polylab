@@ -465,6 +465,15 @@ typedef struct matdef {
     v3 emit;
     int texture;          /* index into the texture table, or -1 */
     const char *alpha;    /* "opaque", "cutout" (alpha-tested) or "blend" */
+    /* a material file (material.define from:): path as written, the loaded file with its params,
+     * its tile, and the params given, sorted by name (for the hash) */
+    const char *file;
+    plob_mat *mat;
+    double tile[2];
+    int nparams;
+    const char **pnames;
+    int *pncomp;
+    double *pvals;        /* 3 per param */
 } matdef;
 
 typedef struct pl_texture {
@@ -506,6 +515,7 @@ typedef struct pl_bake {
     int padding;          /* texels of edge padding */
     uint64_t seed;
     int floor;            /* a ground plane under the source shadows and occludes */
+    double range[2];      /* map 'height': meters written as 0 .. 1 */
 } pl_bake;
 
 typedef struct group {
@@ -549,6 +559,7 @@ typedef struct pl_ctx {
 
     v3 cursor;
     uint64_t seed;
+    const char *matversion; /* the version of the run's material files (one per run) */
     int sym_axis;     /* mirror editing (`symmetry`): plane axis = sym_at, or -1 when off */
     double sym_at;
 
@@ -591,8 +602,11 @@ PLOB_INTERNAL pl_ctx *pl_result_ctx(plob_result *r); /* engine.c */
 /* Resolve `path` (as written in the root file) and fetch its bytes through the result's host:
  * a copy in *data (free with pl_free). 0 on failure, with a message (engine.c). */
 PLOB_INTERNAL int pl_result_has_host(const plob_result *r);
-PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *size, char *id, size_t idlen,
-                                  char *err, size_t errlen);
+PLOB_INTERNAL const plob_host *pl_result_host(const plob_result *r); /* NULL without one */
+PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *from, const char *path, uint8_t **data, size_t *size, char *id,
+                                  size_t idlen, char *err, size_t errlen); /* from: the referencing file's id, NULL for the root */
+PLOB_INTERNAL plob_result *pl_ctx_result(pl_ctx *c);     /* the result a running context belongs to */
+PLOB_INTERNAL const char *pl_mat_version(const plob_mat *m); /* mat.c */
 PLOB_INTERNAL const mesh *pl_object_mesh(const pl_ctx *c, int obj);
 PLOB_INTERNAL void pl_switch_object(pl_ctx *c, int obj);
 /* meters per texture repeat for world-space UV projections of face f (its material's texture's

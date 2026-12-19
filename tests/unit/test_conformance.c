@@ -133,6 +133,49 @@ static int check_bakes(int print) {
 
 /* tests/conformance/materials.txt: "HASH  PATH" lines pin a material's every channel at its
  * reference grid: FNV-1a 64 over the binary32 values (little-endian bytes), channels in order. */
+/* Build hashes (spec/files.md) of the files in builds.txt: models that use other files, resolved
+ * from their directory. */
+static int check_builds(int print) {
+    FILE *f = fopen("tests/conformance/builds.txt", "r");
+    char line[1200];
+    int total = 0, bad = 0;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        char hash[64], path[1024], err[300];
+        size_t len;
+        char *src;
+        const char *got;
+        plob_program *p;
+        plob_result *r;
+        plob_host host = dir_host();
+        if (line[0] == '#' || sscanf(line, "%63s %1023s", hash, path) != 2) continue;
+        total++;
+        src = slurp(path, &len);
+        if (!src) {
+            printf("MISSING  %s\n", path);
+            bad++;
+            continue;
+        }
+        p = plob_load(src, len, path);
+        free(src);
+        r = plob_run_with(p, PLOB_ALL_STEPS, &host);
+        got = plob_result_ok(r) ? plob_result_build_hash(r, err, sizeof err) : NULL;
+        if (!got) {
+            printf("ERROR    %s (build hash)\n", path);
+            bad++;
+        } else if (print) printf("%s  %s\n", got, path);
+        else if (strcmp(got, hash) != 0) {
+            printf("MISMATCH %s build: expected %s, got %s\n", path, hash, got);
+            bad++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    fclose(f);
+    if (!print) printf("builds: %d/%d files match\n", total - bad, total);
+    return bad;
+}
+
 static int check_materials(int print) {
     FILE *f = fopen("tests/conformance/materials.txt", "r");
     char line[1200];
@@ -197,6 +240,7 @@ static int check_materials(int print) {
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--print-bakes")) return check_bakes(1);
     if (argc > 1 && !strcmp(argv[1], "--print-materials")) return check_materials(1);
+    if (argc > 1 && !strcmp(argv[1], "--print-builds")) return check_builds(1);
     FILE *f = fopen("tests/conformance/expected.txt", "r");
     char line[1200];
     int total = 0, bad = 0;
@@ -219,7 +263,10 @@ int main(int argc, char **argv) {
             continue;
         }
         p = plob_load(src, len, path);
-        r = plob_run(p, PLOB_ALL_STEPS);
+        {
+            plob_host host = dir_host(); /* material files resolve from the model's directory */
+            r = plob_run_with(p, PLOB_ALL_STEPS, &host);
+        }
         if (!plob_result_ok(r)) {
             int i;
             printf("ERROR    %s\n", path);
@@ -239,5 +286,6 @@ int main(int argc, char **argv) {
     printf("conformance: %d/%d files match\n", total - bad, total);
     bad += check_bakes(0);
     bad += check_materials(0);
+    bad += check_builds(0);
     return bad != 0 || total == 0;
 }

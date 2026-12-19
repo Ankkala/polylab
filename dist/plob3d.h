@@ -93,7 +93,7 @@ PLOB_API plob_step_info plob_program_step(const plob_program *p, int step); /* 1
 
 /* References: the other files a file uses, known from its text (paths are string literals), in
  * text order. A host can fetch them, or declare them as dependencies, before running. */
-typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1 } plob_ref_kind;
+typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1, PLOB_REF_MATERIAL = 2 } plob_ref_kind;
 typedef struct plob_reference {
     plob_ref_kind kind;
     const char *path;      /* as written: relative to the file, '/' separators */
@@ -127,8 +127,10 @@ typedef struct plob_host {
 /* Run steps 1..last (PLOB_ALL_STEPS for all). Final-state checks (expect, self-intersection)
  * run only when the whole program ran. Never NULL unless out of memory. */
 PLOB_API plob_result *plob_run(const plob_program *p, int last);
-/* plob_run with a host for referenced files; the result keeps a copy of *host (its user pointer
- * must stay valid while the result is used for bakes or the build hash). host may be NULL. */
+/* plob_run with a host for referenced files. A model that defines materials from material files
+ * needs one to run (the step reads the file); bakes and the build hash need one for any file.
+ * The result keeps a copy of *host (its user pointer must stay valid while the result is used
+ * for bakes or the build hash). host may be NULL. */
 PLOB_API plob_result *plob_run_with(const plob_program *p, int last, const plob_host *host);
 PLOB_API void plob_result_free(plob_result *r);
 PLOB_API int plob_result_ok(const plob_result *r);           /* no errors */
@@ -210,6 +212,11 @@ typedef struct plob_material {
     const char *texture;       /* texture name, or NULL */
     int texture_index;         /* index for plob_result_texture, or -1 */
     const char *alpha;         /* "opaque" (default), "cutout" (alpha-tested), "blend" */
+    const char *file;          /* a material file (spec/materials.md) as written, or NULL. Its channels
+                                * are the material; the fields above keep their defaults, for
+                                * consumers that don't evaluate material files
+                                * (plob_result_material_file gives it) */
+    double tile[2];            /* the material file's tile in meters (0 without a file) */
 } plob_material;
 PLOB_API int plob_result_material_count(const plob_result *r);
 PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_result_material_count */
@@ -250,6 +257,9 @@ typedef struct plob_tris {
     int ntris;
     const int *indices;        /* 3 * ntris, counter-clockwise from outside */
     const int *tri_face;       /* ntris: source face */
+    const double *tangents;    /* 4 * nverts: a unit tangent along +u, perpendicular to the normal,
+                                * and w = 1 or -1: the bitangent, up the image (-v), is
+                                * w * cross(normal, tangent). As glTF's TANGENT (spec/output.md) */
 } plob_tris;
 PLOB_API void plob_result_tris(plob_result *r, plob_tris *out);
 PLOB_API void plob_result_object_tris(plob_result *r, int obj, plob_tris *out);
@@ -294,11 +304,14 @@ PLOB_API const char *plob_result_hash(plob_result *r);
  * result uses, so it changes when any of them does: the cache key for anything built from the
  * model. Fetches every reference through the host; NULL on failure, with a message in err. */
 PLOB_API const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen);
-/* The files the build hash read, in reference order (after plob_result_build_hash). */
+/* The files the build hash read (after plob_result_build_hash): the file's references in text
+ * order, each followed by the files it uses in turn (a material's images). */
 typedef struct plob_dependency {
     const char *id;            /* the host's id */
     const char *path;          /* as written */
-    const char *hash;          /* FNV-1a 64 of the bytes, 16 hex digits */
+    const char *hash;          /* its content hash (spec/files.md), 16 hex digits */
+    const char *from;          /* the id of the file that names it */
+    plob_ref_kind kind;
 } plob_dependency;
 PLOB_API int plob_result_dependency_count(const plob_result *r);
 PLOB_API plob_dependency plob_result_dependency(const plob_result *r, int i);
@@ -311,6 +324,9 @@ PLOB_API plob_dependency plob_result_dependency(const plob_result *r, int i);
  * over its threads, as with bakes. */
 
 typedef struct plob_mat plob_mat;
+/* Material i's material file, loaded with the parameters the model gave (spec/operations.md,
+ * material.define from:), or NULL. Owned by the result: evaluate it with plob_mat_begin. */
+PLOB_API const plob_mat *plob_result_material_file(const plob_result *r, int i);
 typedef struct plob_mat_eval plob_mat_eval;
 
 PLOB_API plob_mat *plob_mat_load(const char *source, size_t len, const char *filename);
@@ -985,6 +1001,15 @@ typedef struct matdef {
     v3 emit;
     int texture;          /* index into the texture table, or -1 */
     const char *alpha;    /* "opaque", "cutout" (alpha-tested) or "blend" */
+    /* a material file (material.define from:): path as written, the loaded file with its params,
+     * its tile, and the params given, sorted by name (for the hash) */
+    const char *file;
+    plob_mat *mat;
+    double tile[2];
+    int nparams;
+    const char **pnames;
+    int *pncomp;
+    double *pvals;        /* 3 per param */
 } matdef;
 
 typedef struct pl_texture {
@@ -1026,6 +1051,7 @@ typedef struct pl_bake {
     int padding;          /* texels of edge padding */
     uint64_t seed;
     int floor;            /* a ground plane under the source shadows and occludes */
+    double range[2];      /* map 'height': meters written as 0 .. 1 */
 } pl_bake;
 
 typedef struct group {
@@ -1069,6 +1095,7 @@ typedef struct pl_ctx {
 
     v3 cursor;
     uint64_t seed;
+    const char *matversion; /* the version of the run's material files (one per run) */
     int sym_axis;     /* mirror editing (`symmetry`): plane axis = sym_at, or -1 when off */
     double sym_at;
 
@@ -1111,8 +1138,11 @@ PLOB_INTERNAL pl_ctx *pl_result_ctx(plob_result *r); /* engine.c */
 /* Resolve `path` (as written in the root file) and fetch its bytes through the result's host:
  * a copy in *data (free with pl_free). 0 on failure, with a message (engine.c). */
 PLOB_INTERNAL int pl_result_has_host(const plob_result *r);
-PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *size, char *id, size_t idlen,
-                                  char *err, size_t errlen);
+PLOB_INTERNAL const plob_host *pl_result_host(const plob_result *r); /* NULL without one */
+PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *from, const char *path, uint8_t **data, size_t *size, char *id,
+                                  size_t idlen, char *err, size_t errlen); /* from: the referencing file's id, NULL for the root */
+PLOB_INTERNAL plob_result *pl_ctx_result(pl_ctx *c);     /* the result a running context belongs to */
+PLOB_INTERNAL const char *pl_mat_version(const plob_mat *m); /* mat.c */
 PLOB_INTERNAL const mesh *pl_object_mesh(const pl_ctx *c, int obj);
 PLOB_INTERNAL void pl_switch_object(pl_ctx *c, int obj);
 /* meters per texture repeat for world-space UV projections of face f (its material's texture's
@@ -1341,6 +1371,9 @@ PLOB_INTERNAL v3 region_normal(const mesh *m, const int *faces, int n);
 PLOB_INTERNAL void even_normals(const mesh *m, pl_arena *A, const int *faces, int n, v3 *dirs);
 PLOB_INTERNAL int triangulate_face(const mesh *m, int f, int *out_tris, pl_arena *A);
 PLOB_INTERNAL void corner_normals(const mesh *m, pl_arena *A, v3 *out);
+/* Render-ready triangles (spec/output.md): output vertices, triangles and tangents, allocated in A;
+ * cmap (m->nc entries) gets each corner's output vertex. */
+PLOB_INTERNAL void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap);
 
 #endif
 
@@ -5233,7 +5266,7 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
         return;
     }
     PL_RESERVE(plob_reference, p->refs, p->caprefs, p->nrefs + 1);
-    p->refs[p->nrefs].kind = PLOB_REF_IMAGE;
+    p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
     p->refs[p->nrefs].line = a->line;
     p->refs[p->nrefs].step = s->step;
@@ -5491,7 +5524,7 @@ static const opdef OPS[] = {
     {"material", op_material, 0, "assign a material to the selected faces", {{"name", T_STR, PR, 0}}},
     {"material.define", op_material_define, 0, "set a material's properties", {{"name", T_STR, PR, 0}, {"color", T_VEC3, 0, 0},
         {"metallic", T_NUM, 0, 0}, {"roughness", T_NUM, 0, 0}, {"emit", T_VEC3, 0, 0}, {"texture", T_STR, 0, 0},
-        {"alpha", T_ENUM, 0, "opaque|cutout|blend"}}},
+        {"alpha", T_ENUM, 0, "opaque|cutout|blend"}, {"from", T_PATH, 0, 0}, {"params", T_REC, 0, 0}}},
     {"tag", op_tag, 0, "tag the selected faces", {{"name", T_STR, PR, 0}}},
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
@@ -5519,10 +5552,10 @@ static const opdef OPS[] = {
 
     /* ---------------------------------------------------------------- baking */
     {"bake", op_bake, 0, "render an object onto the selected faces' UVs, into a texture", {{"texture", T_STR, PR, 0}, {"from", T_STR, REQ, 0},
-        {"map", T_ENUM, 0, "lit|albedo|ao|normal"}, {"sun", T_DIR, 0, 0}, {"sunColor", T_VEC3, 0, 0}, {"sky", T_VEC3, 0, 0},
+        {"map", T_ENUM, 0, "lit|albedo|ao|normal|roughness|metallic|emission|opacity|height"}, {"sun", T_DIR, 0, 0}, {"sunColor", T_VEC3, 0, 0}, {"sky", T_VEC3, 0, 0},
         {"ground", T_VEC3, 0, 0}, {"sunAngle", T_NUM, 0, 0}, {"aoDistance", T_NUM, 0, 0}, {"samples", T_INT, 0, 0},
         {"supersample", T_INT, 0, 0}, {"cage", T_NUM, 0, 0}, {"reach", T_NUM, 0, 0}, {"padding", T_INT, 0, 0}, {"seed", T_INT, 0, 0},
-        {"floor", T_BOOL, 0, 0}}},
+        {"floor", T_BOOL, 0, 0}, {"range", T_VEC2, 0, 0}}},
 };
 
 #undef POS
@@ -5627,7 +5660,7 @@ struct plob_result {
     int has_host;
     plob_host host;
     char build_hash[17];
-    int ndeps;
+    int ndeps, capdeps;
     plob_dependency *deps;
 };
 
@@ -5769,7 +5802,13 @@ int pl_texture_find(const pl_ctx *c, const char *name) {
 }
 
 void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv) {
-    int t = c->matdefs[m->fmat[f]].texture;
+    const matdef *md = &c->matdefs[m->fmat[f]];
+    int t = md->texture;
+    if (md->file) { /* a material file: its tile */
+        *tu = md->tile[0];
+        *tv = md->tile[1];
+        return;
+    }
     *tu = t >= 0 ? c->textures[t].tile[0] : 1;
     *tv = t >= 0 ? c->textures[t].tile[1] : 1;
 }
@@ -6125,6 +6164,10 @@ void plob_result_free(plob_result *r) {
     pl_free(c->textures);
     pl_free(c->bakes);
     pl_free(c->mats);
+    {
+        int i;
+        for (i = 0; i < c->nmats; i++) plob_mat_free(c->matdefs[i].mat);
+    }
     pl_free(c->matdefs);
     pl_free(c->tags);
     pl_free(c->markers);
@@ -6275,7 +6318,16 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.texture_index = md->texture;
     mt.alpha = md->defined && md->alpha ? md->alpha : "opaque";
     mt.texture = md->texture >= 0 ? r->c.textures[md->texture].name : NULL;
+    mt.file = md->defined ? md->file : NULL;
+    if (mt.file) {
+        mt.tile[0] = md->tile[0];
+        mt.tile[1] = md->tile[1];
+    }
     return mt;
+}
+
+const plob_mat *plob_result_material_file(const plob_result *r, int i) {
+    return i >= 0 && i < r->c.nmats && r->c.matdefs[i].defined && r->c.matdefs[i].file ? r->c.matdefs[i].mat : NULL;
 }
 
 int plob_result_tag_count(const plob_result *r) { return r->c.ntags; }
@@ -6363,12 +6415,16 @@ static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
     ph_u32(h, (uint32_t)(b->seed & 0xffffffffu));
     ph_u32(h, (uint32_t)(b->seed >> 32));
     ph_u32(h, (uint32_t)b->floor);
+    ph_f64(h, b->range[0]);
+    ph_f64(h, b->range[1]);
 }
 
 /* ------------------------------------------------------------------ the host's files */
 
-int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *size, char *idout, size_t idlen, char *err,
-                    size_t errlen) {
+plob_result *pl_ctx_result(pl_ctx *c) { return (plob_result *)(void *)c; } /* c is the result's first member */
+
+int pl_result_fetch(plob_result *r, const char *from, const char *path, uint8_t **data, size_t *size, char *idout, size_t idlen,
+                    char *err, size_t errlen) {
     char id[1024];
     plob_bytes b;
     *data = NULL;
@@ -6379,7 +6435,7 @@ int pl_result_fetch(plob_result *r, const char *path, uint8_t **data, size_t *si
         return 0;
     }
     id[0] = 0;
-    if (r->host.resolve(r->host.user, r->prog->filename, path, id, sizeof id, err, errlen) != 0) {
+    if (r->host.resolve(r->host.user, from ? from : r->prog->filename, path, id, sizeof id, err, errlen) != 0) {
         if (err && errlen && !err[0]) snprintf(err, errlen, "can't resolve '%s'", path);
         return 0;
     }
@@ -6403,7 +6459,54 @@ static void hex16(uint64_t x, char *out) {
     out[16] = 0;
 }
 
-static const char *ref_kind_name(plob_ref_kind k) { return k == PLOB_REF_IMAGE ? "image" : "?"; }
+static const char *ref_kind_name(plob_ref_kind k) { return k == PLOB_REF_IMAGE ? "image" : k == PLOB_REF_MATERIAL ? "material" : "?"; }
+
+/* The content hash of a reference (spec/files.md) into hx, listing it and what it uses in r->deps.
+ * An image's is the hash of its bytes; a material's also covers the files it uses. */
+static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, const char *path, char *hx, char *err, size_t errlen) {
+    uint8_t *data;
+    size_t size;
+    char id[1024], bytes_hex[17];
+    pl_hash ch;
+    int slot, k;
+    if (!pl_result_fetch(r, from, path, &data, &size, id, sizeof id, err, errlen)) return 0;
+    ph_init(&ch);
+    ph_bytes(&ch, data, size);
+    hex16(ch.h, bytes_hex);
+    PL_RESERVE(plob_dependency, r->deps, r->capdeps, r->ndeps + 1);
+    slot = r->ndeps++;
+    r->deps[slot].id = pl_strndup(&r->out, id, strlen(id));
+    r->deps[slot].path = pl_strndup(&r->out, path, strlen(path));
+    r->deps[slot].from = pl_strndup(&r->out, from ? from : r->prog->filename, strlen(from ? from : r->prog->filename));
+    r->deps[slot].kind = kind;
+    if (kind == PLOB_REF_MATERIAL) {
+        plob_mat *m = plob_mat_load((const char *)data, size, id);
+        const char *mid = r->deps[slot].id;
+        pl_hash mh;
+        pl_free(data);
+        data = NULL;
+        ph_init(&mh);
+        ph_str(&mh, "plobmat-content");
+        ph_str(&mh, bytes_hex);
+        ph_u32(&mh, (uint32_t)plob_mat_reference_count(m));
+        for (k = 0; k < plob_mat_reference_count(m); k++) {
+            plob_reference ref = plob_mat_reference(m, k);
+            char sub[17];
+            if (!content_hash(r, mid, ref.kind, ref.path, sub, err, errlen)) {
+                plob_mat_free(m);
+                return 0;
+            }
+            ph_str(&mh, ref_kind_name(ref.kind));
+            ph_str(&mh, ref.path);
+            ph_str(&mh, sub);
+        }
+        plob_mat_free(m);
+        hex16(mh.h, hx);
+    } else memcpy(hx, bytes_hex, 17);
+    pl_free(data);
+    r->deps[slot].hash = pl_strndup(&r->out, hx, 16);
+    return 1;
+}
 
 const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
     const program *p = r->prog;
@@ -6415,25 +6518,15 @@ const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
     ph_str(&h, plob_result_hash(r));
     ph_u32(&h, (uint32_t)p->nrefs);
     pl_free(r->deps);
-    r->deps = (plob_dependency *)pl_realloc(NULL, sizeof(plob_dependency) * (size_t)(p->nrefs + 1));
+    r->deps = NULL;
     r->ndeps = 0;
+    r->capdeps = 0;
     for (i = 0; i < p->nrefs; i++) {
-        uint8_t *data;
-        size_t size;
-        char id[1024], hx[17];
-        pl_hash ch;
-        if (!pl_result_fetch(r, p->refs[i].path, &data, &size, id, sizeof id, err, errlen)) return NULL;
-        ph_init(&ch);
-        ph_bytes(&ch, data, size);
-        pl_free(data);
-        hex16(ch.h, hx);
+        char hx[17];
+        if (!content_hash(r, NULL, p->refs[i].kind, p->refs[i].path, hx, err, errlen)) return NULL;
         ph_str(&h, ref_kind_name(p->refs[i].kind));
         ph_str(&h, p->refs[i].path);
         ph_str(&h, hx);
-        r->deps[r->ndeps].id = pl_strndup(&r->out, id, strlen(id));
-        r->deps[r->ndeps].path = p->refs[i].path;
-        r->deps[r->ndeps].hash = pl_strndup(&r->out, hx, 16);
-        r->ndeps++;
     }
     hex16(h.h, r->build_hash);
     return r->build_hash;
@@ -6442,6 +6535,7 @@ const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
 int plob_result_dependency_count(const plob_result *r) { return r->ndeps; }
 
 int pl_result_has_host(const plob_result *r) { return r->has_host; }
+const plob_host *pl_result_host(const plob_result *r) { return r->has_host ? &r->host : NULL; }
 
 plob_dependency plob_result_dependency(const plob_result *r, int i) { return r->deps[i]; }
 
@@ -6517,6 +6611,15 @@ const char *plob_result_hash(plob_result *r) {
         ph_f64(&h, md->emit.z);
         ph_str(&h, md->texture >= 0 ? c->textures[md->texture].name : "");
         ph_str(&h, md->alpha ? md->alpha : "opaque");
+        ph_str(&h, md->file ? md->file : "");
+        if (md->file) {
+            ph_u32(&h, (uint32_t)md->nparams);
+            for (k = 0; k < md->nparams; k++) {
+                ph_str(&h, md->pnames[k]);
+                ph_u32(&h, (uint32_t)md->pncomp[k]);
+                for (t = 0; t < md->pncomp[k]; t++) ph_f64(&h, md->pvals[3 * k + t]);
+            }
+        }
     }
     ph_u32(&h, (uint32_t)c->nmarkers);
     for (i = 0; i < c->nmarkers; i++) {
@@ -6539,77 +6642,10 @@ const char *plob_result_hash(plob_result *r) {
 
 
 static void object_tris(plob_result *r, int obj, plob_tris *o) {
-    mesh *m = (mesh *)pl_object_mesh(&r->c, obj);
-    pl_arena *A = &r->out;
     if (!r->tris_built[obj]) {
-        v3 *cn = PL_NEW(A, v3, m->nc + 1);
-        int *cmap = PL_NEW(A, int, m->nc + 1);
-        int ntris = 0, f, k, nv = 0;
-        int *tri, *tface;
-        double *pos, *nor, *uv;
-        int *src;
-        int *head = PL_NEW(A, int, m->nv + 1), *nextv = PL_NEW(A, int, m->nc + 1);
-        corner_normals(m, A, cn);
-        /* unique (vertex, normal, uv) in corner order; candidates kept in a list per source vertex */
-        for (f = 0; f < m->nv; f++) head[f] = -1;
-        pos = PL_NEW(A, double, 3 * m->nc + 3);
-        nor = PL_NEW(A, double, 3 * m->nc + 3);
-        uv = PL_NEW(A, double, 2 * m->nc + 2);
-        src = PL_NEW(A, int, m->nc + 1);
-        for (f = 0; f < m->nf; f++) {
-            for (k = 0; k < m->fn[f]; k++) {
-                int ci = m->fc[f] + k, v = m->cv[ci], j, found = -1;
-                double u0 = 0, u1 = 0;
-                if (m->fflags[f] & FF_HAS_UV) {
-                    u0 = m->cuv[2 * ci];
-                    u1 = m->cuv[2 * ci + 1];
-                }
-                for (j = head[v]; j >= 0; j = nextv[j])
-                    if (nor[3 * j] == cn[ci].x && nor[3 * j + 1] == cn[ci].y && nor[3 * j + 2] == cn[ci].z &&
-                        uv[2 * j] == u0 && uv[2 * j + 1] == u1) {
-                        found = j;
-                        break;
-                    }
-                if (found < 0) {
-                    found = nv++;
-                    src[found] = v;
-                    pos[3 * found] = m->co[v].x;
-                    pos[3 * found + 1] = m->co[v].y;
-                    pos[3 * found + 2] = m->co[v].z;
-                    nor[3 * found] = cn[ci].x;
-                    nor[3 * found + 1] = cn[ci].y;
-                    nor[3 * found + 2] = cn[ci].z;
-                    uv[2 * found] = u0;
-                    uv[2 * found + 1] = u1;
-                    nextv[found] = head[v];
-                    head[v] = found;
-                }
-                cmap[ci] = found;
-            }
-            ntris += m->fn[f] - 2;
-        }
-        tri = PL_NEW(A, int, 3 * ntris + 3);
-        tface = PL_NEW(A, int, ntris + 1);
-        ntris = 0;
-        for (f = 0; f < m->nf; f++) {
-            int *loc = PL_NEW(A, int, 3 * m->fn[f]);
-            int nt = triangulate_face(m, f, loc, A), t;
-            for (t = 0; t < nt; t++) {
-                tri[3 * ntris] = cmap[m->fc[f] + loc[3 * t]];
-                tri[3 * ntris + 1] = cmap[m->fc[f] + loc[3 * t + 1]];
-                tri[3 * ntris + 2] = cmap[m->fc[f] + loc[3 * t + 2]];
-                tface[ntris] = f;
-                ntris++;
-            }
-        }
-        r->tris[obj].nverts = nv;
-        r->tris[obj].positions = pos;
-        r->tris[obj].normals = nor;
-        r->tris[obj].uvs = uv;
-        r->tris[obj].source_vert = src;
-        r->tris[obj].ntris = ntris;
-        r->tris[obj].indices = tri;
-        r->tris[obj].tri_face = tface;
+        const mesh *m = pl_object_mesh(&r->c, obj);
+        int *cmap = PL_NEW(&r->out, int, m->nc + 1);
+        pl_render_tris(m, &r->out, &r->tris[obj], cmap);
         r->tris_built[obj] = 1;
     }
     *o = r->tris[obj];
@@ -6820,6 +6856,164 @@ void corner_normals(const mesh *cm, pl_arena *A, v3 *out) {
         }
     }
     pl_arena_reset(A, mk);
+}
+
+/* A face's UV handedness (spec/output.md): the sign of its UV polygon's signed area, 0 without UVs
+ * or with zero area. Mirrored faces have the other sign. */
+static int uv_handedness(const mesh *m, int f) {
+    double a = 0;
+    int k, n = m->fn[f];
+    if (!(m->fflags[f] & FF_HAS_UV)) return 0;
+    for (k = 0; k < n; k++) {
+        const double *p = &m->cuv[2 * (m->fc[f] + k)], *q = &m->cuv[2 * (m->fc[f] + (k + 1) % n)];
+        a += p[0] * q[1] - q[0] * p[1];
+    }
+    return a > 0 ? 1 : a < 0 ? -1 : 0;
+}
+
+static double tri_len3(double x, double y, double z) { return dm_sqrt(x * x + y * y + z * z); }
+
+/* Per-vertex tangents (spec/output.md): each triangle with UVs adds its unit dP/du and unit -dP/dv,
+ * times its area, to its three vertices, in triangle order; then the tangent is made perpendicular
+ * to the normal, and w says which way the bitangent goes. */
+static void vertex_tangents(const mesh *m, int nv, const double *pos, const double *nor, const double *uv, int ntris, const int *tri,
+                            const int *tface, double *tan) {
+    double *bs = (double *)pl_realloc(NULL, sizeof(double) * (size_t)(3 * nv + 3));
+    int t, i, k;
+    for (i = 0; i < 4 * nv; i++) tan[i] = 0;
+    for (i = 0; i < 3 * nv; i++) bs[i] = 0;
+    for (t = 0; t < ntris; t++) {
+        const int *v = &tri[3 * t];
+        double e1[3], e2[3], su[3], sv[3], du1, dv1, du2, dv2, r, lu, lv, area, cx, cy, cz;
+        if (!(m->fflags[tface[t]] & FF_HAS_UV)) continue;
+        for (k = 0; k < 3; k++) {
+            e1[k] = pos[3 * v[1] + k] - pos[3 * v[0] + k];
+            e2[k] = pos[3 * v[2] + k] - pos[3 * v[0] + k];
+        }
+        du1 = uv[2 * v[1]] - uv[2 * v[0]];
+        dv1 = uv[2 * v[1] + 1] - uv[2 * v[0] + 1];
+        du2 = uv[2 * v[2]] - uv[2 * v[0]];
+        dv2 = uv[2 * v[2] + 1] - uv[2 * v[0] + 1];
+        r = du1 * dv2 - du2 * dv1;
+        if (r == 0) continue;
+        for (k = 0; k < 3; k++) {
+            su[k] = (e1[k] * dv2 - e2[k] * dv1) / r;
+            sv[k] = (e2[k] * du1 - e1[k] * du2) / r;
+        }
+        lu = tri_len3(su[0], su[1], su[2]);
+        lv = tri_len3(sv[0], sv[1], sv[2]);
+        cx = e1[1] * e2[2] - e1[2] * e2[1];
+        cy = e1[2] * e2[0] - e1[0] * e2[2];
+        cz = e1[0] * e2[1] - e1[1] * e2[0];
+        area = tri_len3(cx, cy, cz) / 2;
+        if (!(lu > 0) || !(lv > 0)) continue;
+        for (i = 0; i < 3; i++)
+            for (k = 0; k < 3; k++) {
+                tan[4 * v[i] + k] += su[k] / lu * area;
+                bs[3 * v[i] + k] += -sv[k] / lv * area;
+            }
+    }
+    for (i = 0; i < nv; i++) {
+        const double *n = &nor[3 * i];
+        double *tv = &tan[4 * i], d = n[0] * tv[0] + n[1] * tv[1] + n[2] * tv[2], l, c[3];
+        for (k = 0; k < 3; k++) tv[k] = tv[k] - n[k] * d;
+        l = tri_len3(tv[0], tv[1], tv[2]);
+        if (!(l > 1e-12)) { /* no UVs, or none that give a direction: any tangent perpendicular to n */
+            double a[3] = {1, 0, 0};
+            if (n[0] > 0.9 || n[0] < -0.9) a[0] = 0, a[1] = 1;
+            d = n[0] * a[0] + n[1] * a[1] + n[2] * a[2];
+            for (k = 0; k < 3; k++) tv[k] = a[k] - n[k] * d;
+            l = tri_len3(tv[0], tv[1], tv[2]);
+            for (k = 0; k < 3; k++) tv[k] = tv[k] / l;
+            tv[3] = 1;
+            continue;
+        }
+        for (k = 0; k < 3; k++) tv[k] = tv[k] / l;
+        c[0] = n[1] * tv[2] - n[2] * tv[1];
+        c[1] = n[2] * tv[0] - n[0] * tv[2];
+        c[2] = n[0] * tv[1] - n[1] * tv[0];
+        tv[3] = c[0] * bs[3 * i] + c[1] * bs[3 * i + 1] + c[2] * bs[3 * i + 2] < 0 ? -1 : 1;
+    }
+    pl_free(bs);
+}
+
+/* Render-ready triangles (spec/output.md): output vertices, triangles and tangents, allocated in A;
+ * cmap (m->nc entries) gets each corner's output vertex. */
+void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
+    v3 *cn = PL_NEW(A, v3, m->nc + 1);
+    int ntris = 0, f, k, nv = 0;
+    int *tri, *tface;
+    double *pos, *nor, *uv;
+    int *src;
+    int *head = PL_NEW(A, int, m->nv + 1), *nextv = PL_NEW(A, int, m->nc + 1);
+    signed char *hand = PL_NEW(A, signed char, m->nc + 1), *fhand = PL_NEW(A, signed char, m->nf + 1);
+    double *tan;
+    corner_normals(m, A, cn);
+    for (f = 0; f < m->nf; f++) fhand[f] = (signed char)uv_handedness(m, f);
+    /* unique (vertex, normal, uv) in corner order; candidates kept in a list per source vertex */
+    for (f = 0; f < m->nv; f++) head[f] = -1;
+    pos = PL_NEW(A, double, 3 * m->nc + 3);
+    nor = PL_NEW(A, double, 3 * m->nc + 3);
+    uv = PL_NEW(A, double, 2 * m->nc + 2);
+    src = PL_NEW(A, int, m->nc + 1);
+    for (f = 0; f < m->nf; f++) {
+        for (k = 0; k < m->fn[f]; k++) {
+            int ci = m->fc[f] + k, v = m->cv[ci], j, found = -1;
+            double u0 = 0, u1 = 0;
+            if (m->fflags[f] & FF_HAS_UV) {
+                u0 = m->cuv[2 * ci];
+                u1 = m->cuv[2 * ci + 1];
+            }
+            for (j = head[v]; j >= 0; j = nextv[j])
+                if (nor[3 * j] == cn[ci].x && nor[3 * j + 1] == cn[ci].y && nor[3 * j + 2] == cn[ci].z &&
+                    uv[2 * j] == u0 && uv[2 * j + 1] == u1 && hand[j] == fhand[f]) {
+                    found = j;
+                    break;
+                }
+            if (found < 0) {
+                found = nv++;
+                src[found] = v;
+                pos[3 * found] = m->co[v].x;
+                pos[3 * found + 1] = m->co[v].y;
+                pos[3 * found + 2] = m->co[v].z;
+                nor[3 * found] = cn[ci].x;
+                nor[3 * found + 1] = cn[ci].y;
+                nor[3 * found + 2] = cn[ci].z;
+                uv[2 * found] = u0;
+                uv[2 * found + 1] = u1;
+                hand[found] = fhand[f];
+                nextv[found] = head[v];
+                head[v] = found;
+            }
+            cmap[ci] = found;
+        }
+        ntris += m->fn[f] - 2;
+    }
+    tri = PL_NEW(A, int, 3 * ntris + 3);
+    tface = PL_NEW(A, int, ntris + 1);
+    ntris = 0;
+    for (f = 0; f < m->nf; f++) {
+        int *loc = PL_NEW(A, int, 3 * m->fn[f]);
+        int nt = triangulate_face(m, f, loc, A), t;
+        for (t = 0; t < nt; t++) {
+            tri[3 * ntris] = cmap[m->fc[f] + loc[3 * t]];
+            tri[3 * ntris + 1] = cmap[m->fc[f] + loc[3 * t + 1]];
+            tri[3 * ntris + 2] = cmap[m->fc[f] + loc[3 * t + 2]];
+            tface[ntris] = f;
+            ntris++;
+        }
+    }
+    o->nverts = nv;
+    o->positions = pos;
+    o->normals = nor;
+    o->uvs = uv;
+    o->source_vert = src;
+    o->ntris = ntris;
+    o->indices = tri;
+    o->tri_face = tface;
+    tan = PL_NEW(A, double, 4 * nv + 4);
+    vertex_tangents(m, nv, pos, nor, uv, ntris, tri, tface, tan);
+    o->tangents = tan;
 }
 
 /* ==== validate.c ==== */
@@ -8589,6 +8783,94 @@ void op_material(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 /* Properties of a material, by name; may come before or after faces use it. Defined once. */
+/* material.define name, from: 'x.plobmat', params: {...}: the material is a material file
+ * (spec/materials.md). The step reads its header: the tile drives world-space UV projections. */
+static void define_from_file(pl_ctx *c, matdef *md, const char *path) {
+    static const char *const plain[] = {"color", "metallic", "roughness", "emit", "texture"};
+    const value *pv = opt(c, "params");
+    uint8_t *data;
+    size_t size;
+    char id[1024], err[600];
+    plob_mat *m;
+    plob_mat_info info;
+    int i, k, n;
+    for (i = 0; i < 5; i++)
+        if (opt(c, plain[i]))
+            pl_fail(c, "arguments", "a material from a file takes its %s from the file: give from: or %s:, not both", plain[i], plain[i]);
+    if (!pl_result_fetch(pl_ctx_result(c), NULL, path, &data, &size, id, sizeof id, err, sizeof err))
+        pl_fail(c, "unresolved", "material file '%s': %s", path, err);
+    m = plob_mat_load((const char *)data, size, id);
+    pl_free(data);
+    md->mat = m; /* owned by the result from here, even if the step fails */
+    for (i = 0; i < plob_mat_diag_count(m); i++) {
+        const plob_diag *d = plob_mat_diag(m, i);
+        if (d->severity != PLOB_ERROR) continue;
+        pl_fail(c, !strcmp(d->code, "version") ? "version" : "material", "material file '%s', line %d: %s", path, d->line, d->message);
+    }
+    if (c->matversion && strcmp(c->matversion, pl_mat_version(m)) != 0)
+        pl_fail(c, "version", "material file '%s' is plobmat %s, but this run's material files are plobmat %s: one version per run",
+                path, pl_mat_version(m), c->matversion);
+    c->matversion = pl_strndup(&c->keep, pl_mat_version(m), strlen(pl_mat_version(m)));
+    /* the parameters given, applied and kept sorted by name for the hash */
+    n = pv ? pv->u.r->n : 0;
+    md->nparams = n;
+    md->pnames = PL_NEW(&c->keep, const char *, n + 1);
+    md->pncomp = PL_NEW(&c->keep, int, n + 1);
+    md->pvals = PL_NEW(&c->keep, double, 3 * n + 1);
+    for (i = 0; i < n; i++) {
+        const char *key = pv->u.r->keys[i];
+        const value *v = &pv->u.r->vals[i];
+        double x[3] = {0, 0, 0};
+        int nc = 0, j, found = -1;
+        for (j = 0; j < plob_mat_param_count(m); j++)
+            if (!strcmp(plob_mat_param_get(m, j).name, key)) found = j;
+        if (found < 0) {
+            char names[400];
+            size_t len = 0;
+            names[0] = 0;
+            for (j = 0; j < plob_mat_param_count(m) && len < sizeof names - 40; j++)
+                len += (size_t)snprintf(names + len, sizeof names - len, "%s%s", j ? ", " : "", plob_mat_param_get(m, j).name);
+            pl_fail(c, "arguments", "material file '%s' has no param '%s' (it has: %s)", path, key, len ? names : "none");
+        }
+        if (v->k == V_NUM) {
+            x[0] = v->u.n;
+            nc = 1;
+        } else if (v->k == V_BOOL) {
+            x[0] = v->u.b ? 1 : 0;
+            nc = 1;
+        } else if (v->k == V_LIST && v->u.l->n == 3) {
+            for (k = 0; k < 3; k++) {
+                if (v->u.l->items[k].k != V_NUM) break;
+                x[k] = v->u.l->items[k].u.n;
+            }
+            if (k == 3) nc = 3;
+        }
+        if (!nc || nc != plob_mat_param_get(m, found).ncomp || (v->k == V_BOOL) != plob_mat_param_get(m, found).is_switch)
+            pl_fail(c, "arguments", "param '%s' of '%s' is %s", key, path,
+                    plob_mat_param_get(m, found).is_switch ? "true or false" : plob_mat_param_get(m, found).ncomp == 3 ? "a color [r, g, b]" : "a number");
+        if (plob_mat_set_param(m, key, x, nc, err, sizeof err) != 0) {
+            for (j = 0; j < plob_mat_diag_count(m); j++)
+                if (plob_mat_diag(m, j)->severity == PLOB_ERROR)
+                    pl_fail(c, "material", "with %s set, material file '%s', line %d: %s", key, path, plob_mat_diag(m, j)->line,
+                            plob_mat_diag(m, j)->message);
+            pl_fail(c, "material", "%s", err);
+        }
+        /* insertion by name (strcmp order) */
+        for (j = i; j > 0 && strcmp(md->pnames[j - 1], key) > 0; j--) {
+            md->pnames[j] = md->pnames[j - 1];
+            md->pncomp[j] = md->pncomp[j - 1];
+            memcpy(&md->pvals[3 * j], &md->pvals[3 * (j - 1)], 3 * sizeof(double));
+        }
+        md->pnames[j] = key;
+        md->pncomp[j] = nc;
+        memcpy(&md->pvals[3 * j], x, 3 * sizeof(double));
+    }
+    info = plob_mat_get_info(m);
+    md->file = path;
+    md->tile[0] = info.tile[0];
+    md->tile[1] = info.tile[1];
+}
+
 void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     const char *name = opt_str(c, "name", "default");
     int mi = pl_material(c, name), k, tx = -1;
@@ -8598,6 +8880,11 @@ void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     double met = opt_num(c, "metallic", 0), rough = opt_num(c, "roughness", 0.8);
     const char *tex = opt_str(c, "texture", NULL);
     if (md->defined) pl_fail(c, "redefined", "material '%s' is already defined", name);
+    if (opt(c, "params") && !opt(c, "from")) pl_fail(c, "arguments", "params: sets a material file's params; it needs from:");
+    if (opt(c, "from")) {
+        define_from_file(c, md, opt_str(c, "from", ""));
+        col = V3(0.8, 0.8, 0.8);
+    }
     for (k = 0; k < 3; k++)
         if (v3_comp(col, k) < 0 || v3_comp(col, k) > 1) pl_fail(c, "arguments", "color components are 0..1");
     if (met < 0 || met > 1 || rough < 0 || rough > 1) pl_fail(c, "arguments", "metallic and roughness are 0..1");
@@ -13069,6 +13356,12 @@ void op_bake(pl_ctx *c, const value *a, const uint8_t *g) {
     b->padding = opt_int(c, "padding", 4);
     b->seed = (uint64_t)(int64_t)opt_int(c, "seed", 0) ^ c->seed;
     b->floor = opt_bool(c, "floor", 1);
+    {
+        const value *rv = opt(c, "range"); /* map 'height': by default the span the rays search */
+        b->range[0] = rv ? rv->u.l->items[0].u.n : -b->reach;
+        b->range[1] = rv ? rv->u.l->items[1].u.n : b->cage;
+        if (!(b->range[1] > b->range[0])) pl_fail(c, "arguments", "range: is [lo, hi] in meters with hi > lo");
+    }
     if (b->samples < 1 || b->samples > 4096) pl_fail(c, "arguments", "samples must be 1..4096");
     if (b->supersample < 1 || b->supersample > 8) pl_fail(c, "arguments", "supersample must be 1..8");
     if (b->cage < 0 || b->reach < 0 || b->ao_distance <= 0 || b->sun_angle < 0) pl_fail(c, "arguments", "cage, reach, sunAngle can't be negative; aoDistance must be positive");
@@ -13310,7 +13603,7 @@ int find_clash(mesh *m, pl_arena *A, int ta, int tb, v3 *at) {
 
 #include <stdio.h>
 
-enum { BK_LIT, BK_ALBEDO, BK_AO, BK_NORMAL };
+enum { BK_LIT, BK_ALBEDO, BK_AO, BK_NORMAL, BK_ROUGHNESS, BK_METALLIC, BK_EMISSION, BK_OPACITY, BK_HEIGHT };
 
 #define BK_BARY_EPS (1.0 / 1073741824.0) /* 2^-30: barycentric tolerance of the ray test */
 #define BK_FAR 1e300                     /* "no limit" for ray lengths */
@@ -13336,7 +13629,27 @@ typedef struct bk_shade { /* a source triangle's shading data (source triangle o
     double uv[6];
     int tex;            /* texture slot, or -1 */
     v3 color, emit;
+    double rough, metal;
+    int cut;            /* a see-through material's texture: its alpha is the opacity */
+    int mf;             /* material file slot, or -1 */
+    v3 t[3];            /* vertex tangents and the first corner's sign (spec/output.md) */
+    double tw;
+    double lu, lv;      /* |dP/du|, |dP/dv|: meters per UV unit (0: no UV area) */
 } bk_shade;
+
+typedef struct bk_level {
+    int w, h;
+    float *v;           /* nc per texel */
+} bk_level;
+
+typedef struct bk_chan { /* a material file channel's mip pyramid; nlev 0: not evaluated */
+    int nc, nlev;
+    bk_level *lev;
+} bk_chan;
+
+typedef struct bk_mfile {
+    bk_chan ch[PLOB_CH_COUNT];
+} bk_mfile;
 
 typedef struct bk_node {
     double lo[3], hi[3];
@@ -13345,6 +13658,10 @@ typedef struct bk_node {
 
 typedef struct bk_low { /* an owner triangle */
     v3 p[3], n[3];
+    double foot;        /* meters per sample (the larger of the u and v spacings) */
+    double rough, metal;
+    v3 t[3];            /* vertex tangents (spec/output.md) */
+    double tw;          /* their handedness (the first corner's w) */
     double uv[6];
     double orient;      /* sign of the UV area */
     v3 gn;              /* unit geometric normal */
@@ -13377,6 +13694,7 @@ typedef struct bk_hit {
 
 typedef struct bk_surf { /* the surface a sample shades */
     v3 h, g, s, albedo, emit;
+    double rough, metal, opac, hmat; /* hmat: the material's height, meters */
 } bk_surf;
 
 struct plob_baker {
@@ -13402,6 +13720,10 @@ struct plob_baker {
     /* file textures */
     int ntex;
     bk_tex *tex;
+    /* material files the source uses */
+    int nmf;
+    bk_mfile *mf;
+    double range[2];
     double *lut_srgb, *lut_lin; /* 65536 entries each, made when a texture needs them */
     uint8_t *out;
     pl_arena A;
@@ -13522,6 +13844,218 @@ static v3 bk_sample_tex(const plob_baker *b, const bk_tex *t, double u, double v
     top = v3_add(v3_scale(bk_texel(b, t, ix, iy), 1 - fx), v3_scale(bk_texel(b, t, ix1, iy), fx));
     bot = v3_add(v3_scale(bk_texel(b, t, ix, iy1), 1 - fx), v3_scale(bk_texel(b, t, ix1, iy1), fx));
     return v3_add(v3_scale(top, 1 - fy), v3_scale(bot, fy));
+}
+
+/* A texture's alpha, bilinear and repeating (the opacity of see-through materials). */
+static double bk_sample_alpha(const bk_tex *t, double u, double v) {
+    double fu = u - dm_floor(u), fv = v - dm_floor(v), x, y, x0, y0, fx, fy, a, bb, cc, d;
+    int ix, iy, ix1, iy1;
+    if (!(fu >= 0 && fu <= 1)) fu = 0;
+    if (!(fv >= 0 && fv <= 1)) fv = 0;
+    x = fu * t->w - 0.5;
+    y = fv * t->h - 0.5;
+    x0 = dm_floor(x);
+    y0 = dm_floor(y);
+    fx = x - x0;
+    fy = y - y0;
+    ix = bk_wrap((int)x0, t->w);
+    iy = bk_wrap((int)y0, t->h);
+    ix1 = bk_wrap((int)x0 + 1, t->w);
+    iy1 = bk_wrap((int)y0 + 1, t->h);
+    a = t->rgba[4 * ((size_t)iy * (size_t)t->w + (size_t)ix) + 3] / 65535.0;
+    bb = t->rgba[4 * ((size_t)iy * (size_t)t->w + (size_t)ix1) + 3] / 65535.0;
+    cc = t->rgba[4 * ((size_t)iy1 * (size_t)t->w + (size_t)ix) + 3] / 65535.0;
+    d = t->rgba[4 * ((size_t)iy1 * (size_t)t->w + (size_t)ix1) + 3] / 65535.0;
+    return (a * (1 - fx) + bb * fx) * (1 - fy) + (cc * (1 - fx) + d * fx) * fy;
+}
+
+/* ------------------------------------------------------------------ material files */
+
+/* Level k + 1 of a pyramid (spec/bake.md): floor(w / 2) x floor(h / 2) (at least 1), each texel the
+ * area average of the level below over its box, along x then along y, rounded to binary32. */
+static void bk_mip_down(pl_arena *A, const bk_level *src, bk_level *dst, int nc) {
+    int w = src->w, h = src->h, W = w / 2 > 0 ? w / 2 : 1, H = h / 2 > 0 ? h / 2 : 1, i, j, k, c;
+    double sx = (double)w / W, sy = (double)h / H;
+    float *tmp = PL_NEW(A, float, (size_t)W * (size_t)h * (size_t)nc);
+    dst->w = W;
+    dst->h = H;
+    dst->v = PL_NEW(A, float, (size_t)W * (size_t)H * (size_t)nc);
+    for (j = 0; j < h; j++)
+        for (i = 0; i < W; i++) {
+            double x0 = (double)i * w / W, x1 = (double)(i + 1) * w / W;
+            for (c = 0; c < nc; c++) {
+                double sum = 0;
+                for (k = (int)dm_floor(x0); k < w && k < x1; k++) {
+                    double ov = dm_min(k + 1, x1) - dm_max(k, x0);
+                    sum += ov * src->v[((size_t)j * (size_t)w + (size_t)k) * (size_t)nc + (size_t)c];
+                }
+                tmp[((size_t)j * (size_t)W + (size_t)i) * (size_t)nc + (size_t)c] = (float)(sum / sx);
+            }
+        }
+    for (j = 0; j < H; j++)
+        for (i = 0; i < W; i++) {
+            double y0 = (double)j * h / H, y1 = (double)(j + 1) * h / H;
+            for (c = 0; c < nc; c++) {
+                double sum = 0;
+                for (k = (int)dm_floor(y0); k < h && k < y1; k++) {
+                    double ov = dm_min(k + 1, y1) - dm_max(k, y0);
+                    sum += ov * tmp[((size_t)k * (size_t)W + (size_t)i) * (size_t)nc + (size_t)c];
+                }
+                dst->v[((size_t)j * (size_t)W + (size_t)i) * (size_t)nc + (size_t)c] = (float)(sum / sy);
+            }
+        }
+}
+
+/* Bilinear in one level, repeating; out gets nc values. */
+static void bk_level_sample(const bk_level *L, int nc, double u, double v, double *out) {
+    double fu = u - dm_floor(u), fv = v - dm_floor(v), x, y, x0, y0, fx, fy;
+    int ix, iy, ix1, iy1, c;
+    if (!(fu >= 0 && fu <= 1)) fu = 0;
+    if (!(fv >= 0 && fv <= 1)) fv = 0;
+    x = fu * L->w - 0.5;
+    y = fv * L->h - 0.5;
+    x0 = dm_floor(x);
+    y0 = dm_floor(y);
+    fx = x - x0;
+    fy = y - y0;
+    ix = bk_wrap((int)x0, L->w);
+    iy = bk_wrap((int)y0, L->h);
+    ix1 = bk_wrap((int)x0 + 1, L->w);
+    iy1 = bk_wrap((int)y0 + 1, L->h);
+    for (c = 0; c < nc; c++) {
+        double a = L->v[((size_t)iy * (size_t)L->w + (size_t)ix) * (size_t)nc + (size_t)c];
+        double b = L->v[((size_t)iy * (size_t)L->w + (size_t)ix1) * (size_t)nc + (size_t)c];
+        double d = L->v[((size_t)iy1 * (size_t)L->w + (size_t)ix) * (size_t)nc + (size_t)c];
+        double e = L->v[((size_t)iy1 * (size_t)L->w + (size_t)ix1) * (size_t)nc + (size_t)c];
+        double top = a + (b - a) * fx, bot = d + (e - d) * fx;
+        out[c] = top + (bot - top) * fy;
+    }
+}
+
+/* A channel at (u, v) (tile units) and mip level lam: trilinear between the two levels around it. */
+static void bk_chan_sample(const bk_chan *ch, double u, double v, double lam, double *out) {
+    double a[3], b[3], f;
+    int l0, c;
+    if (!(lam > 0)) {
+        bk_level_sample(&ch->lev[0], ch->nc, u, v, out);
+        return;
+    }
+    if (lam >= ch->nlev - 1) {
+        bk_level_sample(&ch->lev[ch->nlev - 1], ch->nc, u, v, out);
+        return;
+    }
+    l0 = (int)dm_floor(lam);
+    f = lam - l0;
+    bk_level_sample(&ch->lev[l0], ch->nc, u, v, a);
+    bk_level_sample(&ch->lev[l0 + 1], ch->nc, u, v, b);
+    for (c = 0; c < ch->nc; c++) out[c] = a[c] + (b[c] - a[c]) * f;
+}
+
+/* The channels a map reads from material files. */
+static uint32_t bk_map_channels(int map) {
+    switch (map) {
+    case BK_LIT: return 1u << PLOB_CH_BASECOLOR | 1u << PLOB_CH_NORMAL | 1u << PLOB_CH_EMISSION;
+    case BK_ALBEDO: return 1u << PLOB_CH_BASECOLOR;
+    case BK_AO:
+    case BK_NORMAL: return 1u << PLOB_CH_NORMAL;
+    case BK_ROUGHNESS: return 1u << PLOB_CH_ROUGHNESS;
+    case BK_METALLIC: return 1u << PLOB_CH_METALLIC;
+    case BK_EMISSION: return 1u << PLOB_CH_EMISSION;
+    case BK_OPACITY: return 1u << PLOB_CH_OPACITY;
+    default: return 1u << PLOB_CH_HEIGHT;
+    }
+}
+
+/* Evaluate the material files of the source's faces with UVs at their reference grids, with the
+ * pyramids of the channels the map reads. mslot[material] = slot or -1. */
+static int bk_load_materials(plob_baker *b, plob_result *r, const pl_ctx *c, const pl_bake *bk, int *mslot, char *err, size_t errlen) {
+    uint32_t chans = bk_map_channels(b->map);
+    int f, mt, k;
+    for (mt = 0; mt < c->nmats; mt++) mslot[mt] = -1;
+    for (f = 0; f < bk->high.nf; f++) {
+        mt = bk->high.fmat[f];
+        if (c->matdefs[mt].defined && c->matdefs[mt].file && (bk->high.fflags[f] & FF_HAS_UV)) mslot[mt] = -2;
+    }
+    b->mf = PL_NEW(&b->A, bk_mfile, c->nmats + 1);
+    for (mt = 0; mt < c->nmats; mt++) {
+        const plob_mat *m = c->matdefs[mt].mat;
+        plob_mat_info info;
+        plob_mat_eval *e;
+        bk_mfile *M;
+        char why[300];
+        if (mslot[mt] != -2) continue;
+        info = plob_mat_get_info(m);
+        e = plob_mat_begin(m, info.ref_width, info.ref_height, chans, r ? pl_result_host(r) : NULL, why, sizeof why);
+        if (!e) {
+            if (err && errlen) snprintf(err, errlen, "material '%s' (%s): %s", c->mats[mt], c->matdefs[mt].file, why);
+            return 0;
+        }
+        plob_mat_run(e);
+        M = &b->mf[b->nmf];
+        for (k = 0; k < PLOB_CH_COUNT; k++) {
+            bk_chan *ch = &M->ch[k];
+            const float *src;
+            int nc, l, big, nlev = 1;
+            size_t n;
+            if (!(chans & (1u << k))) continue;
+            src = plob_mat_channel(e, k, &nc);
+            for (big = info.ref_width > info.ref_height ? info.ref_width : info.ref_height; big > 1; big /= 2) nlev++;
+            ch->nc = nc;
+            ch->nlev = nlev;
+            ch->lev = PL_NEW(&b->A, bk_level, nlev);
+            ch->lev[0].w = info.ref_width;
+            ch->lev[0].h = info.ref_height;
+            n = (size_t)info.ref_width * (size_t)info.ref_height * (size_t)nc;
+            ch->lev[0].v = PL_NEW(&b->A, float, n);
+            memcpy(ch->lev[0].v, src, sizeof(float) * n);
+            for (l = 1; l < nlev; l++) bk_mip_down(&b->A, &ch->lev[l - 1], &ch->lev[l], nc);
+        }
+        plob_mat_end(e);
+        mslot[mt] = b->nmf++;
+    }
+    return 1;
+}
+
+/* The mip level of a material file's channels for a sample covering `foot` meters (spec/bake.md):
+ * log2 of the texels that span along the face's u or v, whichever is more. */
+static double bk_mat_lambda(const bk_chan *ch, const bk_shade *S, double foot) {
+    double x;
+    if (!(S->lu > 0) || !(S->lv > 0) || !(foot > 0)) return 0;
+    x = dm_max(foot * ch->lev[0].w / S->lu, foot * ch->lev[0].h / S->lv);
+    return x > 1 ? dm_log(x) / dm_log(2.0) : 0;
+}
+
+/* A source hit with a material file: its channels at (u, v), filtered for the sample's footprint;
+ * its normal map turns the shading normal (in the face's tangent frame). */
+static void bk_mat_surface(const plob_baker *b, const bk_shade *S, double w0, double w1, double w2, double u, double v, double foot, bk_surf *sf) {
+    const bk_mfile *M = &b->mf[S->mf];
+    double x[3];
+    int k;
+    for (k = 0; k < PLOB_CH_COUNT; k++) {
+        const bk_chan *ch = &M->ch[k];
+        if (!ch->nlev) continue;
+        bk_chan_sample(ch, u, v, bk_mat_lambda(ch, S, foot), x);
+        if (ch->nc == 1) x[1] = x[2] = x[0];
+        switch (k) {
+        case PLOB_CH_BASECOLOR: sf->albedo = V3(x[0], x[1], x[2]); break;
+        case PLOB_CH_EMISSION: sf->emit = V3(x[0], x[1], x[2]); break;
+        case PLOB_CH_ROUGHNESS: sf->rough = x[0]; break;
+        case PLOB_CH_METALLIC: sf->metal = x[0]; break;
+        case PLOB_CH_OPACITY: sf->opac = x[0]; break;
+        case PLOB_CH_HEIGHT: sf->hmat = x[0]; break;
+        case PLOB_CH_NORMAL: {
+            v3 n = v3_norm(V3(x[0], x[1], x[2])), Ti = bk_lerp3(S->t[0], S->t[1], S->t[2], w0, w1, w2), T, B, s;
+            if (v3_len2(n) == 0) break;
+            T = v3_norm(v3_sub(Ti, v3_scale(sf->s, v3_dot(sf->s, Ti))));
+            if (v3_len2(T) == 0) break;
+            B = v3_scale(v3_cross(sf->s, T), S->tw);
+            s = v3_norm(bk_add3(v3_scale(T, n.x), v3_scale(B, n.y), v3_scale(sf->s, n.z)));
+            if (v3_len2(s) > 0) sf->s = s;
+            break;
+        }
+        default: break;
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ rays */
@@ -13965,6 +14499,27 @@ static void bk_material(const pl_ctx *c, const int *slot, int mat, v3 *color, v3
     *tex = md->texture >= 0 ? slot[md->texture] : -1;
 }
 
+/* roughness, metallic, and whether its texture's alpha is the opacity */
+static void bk_material_pbr(const pl_ctx *c, int mat, double *rough, double *metal, int *cut) {
+    const matdef *md = &c->matdefs[mat];
+    *rough = md->defined ? md->roughness : 0.8;
+    *metal = md->metallic;
+    *cut = md->defined && md->texture >= 0 && md->alpha && strcmp(md->alpha, "opaque") != 0;
+}
+
+/* |dP/du| and |dP/dv| of a triangle (meters per UV unit), 0 when it has no UV area */
+static void bk_uv_scale(v3 p0, v3 p1, v3 p2, const double *uv, double *lu, double *lv) {
+    v3 e1 = v3_sub(p1, p0), e2 = v3_sub(p2, p0);
+    double du1 = uv[2] - uv[0], dv1 = uv[3] - uv[1], du2 = uv[4] - uv[0], dv2 = uv[5] - uv[1], r = du1 * dv2 - du2 * dv1;
+    v3 su, sv;
+    *lu = *lv = 0;
+    if (r == 0) return;
+    su = v3_sub(v3_scale(e1, dv2), v3_scale(e2, dv1));
+    sv = v3_sub(v3_scale(e2, du1), v3_scale(e1, du2));
+    *lu = v3_len(V3(su.x / r, su.y / r, su.z / r)); /* as the tangents' su and sv (spec/output.md) */
+    *lv = v3_len(V3(sv.x / r, sv.y / r, sv.z / r));
+}
+
 /* File textures used by the source's faces with UVs and by the owner faces, ascending. */
 static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, const pl_bake *bk, int *slot, char *err, size_t errlen) {
     uint8_t *need = PL_NEW(&b->A, uint8_t, c->ntextures + 1);
@@ -13988,7 +14543,7 @@ static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, cons
         char why[300];
         bk_tex *bt;
         if (!need[t] || !r) continue;
-        if (!pl_result_fetch(r, tx->file, &data, &size, NULL, 0, why, sizeof why)) {
+        if (!pl_result_fetch(r, NULL, tx->file, &data, &size, NULL, 0, why, sizeof why)) {
             if (err && errlen) snprintf(err, errlen, "texture '%s' (%s): %s", tx->name, tx->file, why);
             return 0;
         }
@@ -14023,13 +14578,16 @@ static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, cons
 }
 
 /* Source triangles (faces ascending, triangulation order), their shading data, and the BVH. */
-static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const int *slot) {
+static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const int *slot, const int *mslot) {
     mesh *m = &bk->high;
     v3 *cn = PL_NEW(&b->A, v3, m->nc + 1);
     bk_tri *byid;
     double *tlo, *thi, *cen, lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0}, mabs = 0, ext, margin;
     int f, n = 0, k, first = 1;
+    plob_tris rt; /* the source's vertex tangents: the frame of its materials' normal maps */
+    int *cmap = PL_NEW(&b->A, int, m->nc + 1);
     corner_normals(m, &b->A, cn);
+    pl_render_tris(m, &b->A, &rt, cmap);
     for (f = 0; f < m->nf; f++)
         if (m->fn[f] >= 3) n += m->fn[f] - 2;
     if (!n) return 0;
@@ -14049,10 +14607,15 @@ static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
         for (t = 0; t < nt; t++) {
             bk_shade *S = &b->shade[n];
             v3 p[3];
+            bk_material_pbr(c, m->fmat[f], &S->rough, &S->metal, &S->cut);
+            S->mf = (m->fflags[f] & FF_HAS_UV) ? mslot[m->fmat[f]] : -1;
+            if (tex < 0) S->cut = 0;
             for (k = 0; k < 3; k++) {
                 int ci = m->fc[f] + loc[3 * t + k];
                 p[k] = m->co[m->cv[ci]];
                 S->n[k] = cn[ci];
+                S->t[k] = V3(rt.tangents[4 * cmap[ci]], rt.tangents[4 * cmap[ci] + 1], rt.tangents[4 * cmap[ci] + 2]);
+                if (k == 0) S->tw = rt.tangents[4 * cmap[ci] + 3];
                 S->uv[2 * k] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci] : 0;
                 S->uv[2 * k + 1] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci + 1] : 0;
                 if (first) {
@@ -14076,6 +14639,7 @@ static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
             S->tex = tex;
             S->color = color;
             S->emit = emit;
+            bk_uv_scale(p[0], p[1], p[2], S->uv, &S->lu, &S->lv);
             n++;
         }
     }
@@ -14125,7 +14689,10 @@ static int bk_prepare_owners(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
     int i, k, n = 0, nent = 0, cap = 0, total = 0, Ws = b->w * b->ss, Hs = b->h * b->ss;
     bk_entry *ent = NULL, *sorted;
     int *order, *fill;
+    plob_tris rt; /* the render vertices: their tangents are the normal maps' frame */
+    int *cmap = PL_NEW(&b->A, int, m->nc + 1);
     corner_normals(m, &b->A, cn);
+    pl_render_tris(m, &b->A, &rt, cmap);
     for (i = 0; i < bk->nowners; i++)
         if (m->fn[bk->owners[i]] >= 3) n += m->fn[bk->owners[i]] - 2;
     b->low = PL_NEW(&b->A, bk_low, n + 1);
@@ -14147,6 +14714,8 @@ static int bk_prepare_owners(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
                 int ci = m->fc[f] + loc[3 * t + k];
                 L->p[k] = m->co[m->cv[ci]];
                 L->n[k] = cn[ci];
+                L->t[k] = V3(rt.tangents[4 * cmap[ci]], rt.tangents[4 * cmap[ci] + 1], rt.tangents[4 * cmap[ci] + 2]);
+                if (k == 0) L->tw = rt.tangents[4 * cmap[ci] + 3];
                 L->uv[2 * k] = m->cuv[2 * ci];
                 L->uv[2 * k + 1] = m->cuv[2 * ci + 1];
                 if (!(dm_abs(L->uv[2 * k]) <= BK_MAX_UV && dm_abs(L->uv[2 * k + 1]) <= BK_MAX_UV)) {
@@ -14158,6 +14727,13 @@ static int bk_prepare_owners(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
             L->color = color;
             L->emit = emit;
             L->tex = tex;
+            {
+                int cut;
+                double lu, lv;
+                bk_material_pbr(c, m->fmat[f], &L->rough, &L->metal, &cut);
+                bk_uv_scale(L->p[0], L->p[1], L->p[2], L->uv, &lu, &lv);
+                L->foot = dm_max(lu / ((double)b->w * b->ss), lv / ((double)b->h * b->ss));
+            }
             e1 = v3_sub(L->p[1], L->p[0]);
             e2 = v3_sub(L->p[2], L->p[0]);
             L->gn = v3_norm(v3_cross(e1, e2));
@@ -14243,7 +14819,7 @@ plob_baker *plob_bake_begin(plob_result *r, int i, char *err, size_t errlen) {
     pl_ctx *c = pl_result_ctx(r);
     pl_bake *bk;
     plob_baker *b;
-    int *slot, k;
+    int *slot, *mslot, k;
     double den;
     if (err && errlen) err[0] = 0;
     if (i < 0 || i >= c->nbakes) {
@@ -14257,7 +14833,14 @@ plob_baker *plob_bake_begin(plob_result *r, int i, char *err, size_t errlen) {
     b->h = c->textures[bk->texture].h;
     b->ss = bk->supersample;
     b->m = (bk->samples + b->ss * b->ss - 1) / (b->ss * b->ss);
-    b->map = !strcmp(bk->map, "albedo") ? BK_ALBEDO : !strcmp(bk->map, "ao") ? BK_AO : !strcmp(bk->map, "normal") ? BK_NORMAL : BK_LIT;
+    {
+        static const char *const names[] = {"lit", "albedo", "ao", "normal", "roughness", "metallic", "emission", "opacity", "height"};
+        b->map = BK_LIT;
+        for (k = 0; k < (int)(sizeof names / sizeof names[0]); k++)
+            if (!strcmp(bk->map, names[k])) b->map = k;
+    }
+    b->range[0] = bk->range[0];
+    b->range[1] = bk->range[1];
     b->cage = bk->cage;
     b->reach = bk->reach;
     b->ao_dist = bk->ao_distance;
@@ -14296,7 +14879,12 @@ plob_baker *plob_bake_begin(plob_result *r, int i, char *err, size_t errlen) {
         bk_fail(b, NULL, 0, "", "");
         return NULL;
     }
-    if (!bk_prepare_source(b, c, bk, slot)) {
+    mslot = PL_NEW(&b->A, int, c->nmats + 1);
+    if (!bk_load_materials(b, pl_result_has_host(r) ? r : NULL, c, bk, mslot, err, errlen)) {
+        bk_fail(b, NULL, 0, "", "");
+        return NULL;
+    }
+    if (!bk_prepare_source(b, c, bk, slot, mslot)) {
         bk_fail(b, err, errlen, "object '%s' has no faces to bake", c->objs[bk->source_obj].name);
         return NULL;
     }
@@ -14327,13 +14915,19 @@ static void bk_find_surface(const plob_baker *b, const bk_low *L, const double *
         sf->g = S->gn;
         sf->s = v3_norm(bk_lerp3(S->n[0], S->n[1], S->n[2], w0, hit.u, hit.v));
         if (v3_len2(sf->s) == 0) sf->s = sf->g;
+        double u = S->uv[0] * w0 + S->uv[2] * hit.u + S->uv[4] * hit.v;
+        double v = S->uv[1] * w0 + S->uv[3] * hit.u + S->uv[5] * hit.v;
         sf->albedo = S->color;
+        sf->rough = S->rough;
+        sf->metal = S->metal;
+        sf->opac = 1;
+        sf->hmat = 0;
         if (S->tex >= 0) {
-            double u = S->uv[0] * w0 + S->uv[2] * hit.u + S->uv[4] * hit.v;
-            double v = S->uv[1] * w0 + S->uv[3] * hit.u + S->uv[5] * hit.v;
             sf->albedo = v3_mul(sf->albedo, bk_sample_tex(b, &b->tex[S->tex], u, v));
+            if (S->cut) sf->opac = bk_sample_alpha(&b->tex[S->tex], u, v);
         }
         sf->emit = S->emit;
+        if (S->mf >= 0) bk_mat_surface(b, S, w0, hit.u, hit.v, u, v, L->foot, sf);
     } else {
         sf->h = P;
         sf->g = L->gn;
@@ -14341,6 +14935,10 @@ static void bk_find_surface(const plob_baker *b, const bk_low *L, const double *
         sf->albedo = L->color;
         if (L->tex >= 0) sf->albedo = v3_mul(sf->albedo, bk_sample_tex(b, &b->tex[L->tex], pu, pv));
         sf->emit = L->emit;
+        sf->rough = L->rough;
+        sf->metal = L->metal;
+        sf->opac = 1;
+        sf->hmat = 0;
     }
 }
 
@@ -14364,12 +14962,25 @@ static v3 bk_bounce(const plob_baker *b, const bk_hit *hit, v3 Lr, double x1, do
     d2 = bk_cosine(s, t, bt, x1, x2);
     if (v3_dot(d2, g) > 0 && bk_visible(b, o, d2, BK_FAR)) light = v3_add(light, bk_env(b, d2));
     albedo = S->color;
-    if (S->tex >= 0) {
+    {
         double u = S->uv[0] * w0 + S->uv[2] * hit->u + S->uv[4] * hit->v;
         double v = S->uv[1] * w0 + S->uv[3] * hit->u + S->uv[5] * hit->v;
-        albedo = v3_mul(albedo, bk_sample_tex(b, &b->tex[S->tex], u, v));
+        v3 emit = S->emit;
+        if (S->tex >= 0) albedo = v3_mul(albedo, bk_sample_tex(b, &b->tex[S->tex], u, v));
+        if (S->mf >= 0) { /* a material file, unfiltered (level 0): bounced light is averaged anyway */
+            const bk_mfile *M = &b->mf[S->mf];
+            double x[3];
+            if (M->ch[PLOB_CH_BASECOLOR].nlev) {
+                bk_chan_sample(&M->ch[PLOB_CH_BASECOLOR], u, v, 0, x);
+                albedo = M->ch[PLOB_CH_BASECOLOR].nc == 1 ? V3(x[0], x[0], x[0]) : V3(x[0], x[1], x[2]);
+            }
+            if (M->ch[PLOB_CH_EMISSION].nlev) {
+                bk_chan_sample(&M->ch[PLOB_CH_EMISSION], u, v, 0, x);
+                emit = M->ch[PLOB_CH_EMISSION].nc == 1 ? V3(x[0], x[0], x[0]) : V3(x[0], x[1], x[2]);
+            }
+        }
+        return v3_add(v3_mul(albedo, light), emit);
     }
-    return v3_add(v3_mul(albedo, light), S->emit);
 }
 
 /* Light leaving the floor at the point a ray from o along d reaches at distance tf. */
@@ -14435,17 +15046,17 @@ static v3 bk_lit(const plob_baker *b, const bk_surf *sf, const uint32_t *sh) {
     return v3_add(v3_mul(sf->albedo, e), sf->emit);
 }
 
-/* The source normal in the owner triangle's tangent frame: x along +u, y toward -v (up in the
- * image), z along the low normal. */
-static v3 bk_tangent_normal(const bk_low *L, v3 N, v3 s) {
-    v3 T = v3_norm(v3_sub(L->tu, v3_scale(N, v3_dot(N, L->tu)))), B, tt, bb;
+/* The source normal in the frame of the interpolated vertex tangents (spec/output.md), as a
+ * shader rebuilds it: x along +u, y up the image (-v), z along the low normal. */
+static v3 bk_tangent_normal(const bk_low *L, const double *w, v3 N, v3 s) {
+    v3 Ti = bk_lerp3(L->t[0], L->t[1], L->t[2], w[0], w[1], w[2]);
+    v3 T = v3_norm(v3_sub(Ti, v3_scale(N, v3_dot(N, Ti)))), B, tt, bb;
     if (v3_len2(T) == 0) {
         bk_onb(N, &tt, &bb);
         T = tt;
     }
-    B = v3_cross(N, T);
-    if (v3_dot(B, L->tv) < 0) B = v3_neg(B);
-    return V3(v3_dot(s, T), -v3_dot(s, B), v3_dot(s, N));
+    B = v3_scale(v3_cross(N, T), L->tw);
+    return V3(v3_dot(s, T), v3_dot(s, B), v3_dot(s, N));
 }
 
 /* Per-sample digital shifts: SplitMix64 seeded from the bake seed and the sample's key. */
@@ -14524,10 +15135,17 @@ void plob_bake_rows(plob_baker *b, int y0, int y1) {
                     bk_find_surface(b, L, w, pu, pv, N, &sf);
                     bk_shifts(b, x, y, sy * ss + sx, sh);
                     if (b->map == BK_ALBEDO) val = sf.albedo;
-                    else if (b->map == BK_NORMAL) val = bk_tangent_normal(L, N, sf.s);
+                    else if (b->map == BK_NORMAL) val = bk_tangent_normal(L, w, N, sf.s);
                     else if (b->map == BK_AO) {
                         double a = bk_ao(b, &sf, sh);
                         val = V3(a, a, a);
+                    } else if (b->map == BK_ROUGHNESS) val = V3(sf.rough, sf.rough, sf.rough);
+                    else if (b->map == BK_METALLIC) val = V3(sf.metal, sf.metal, sf.metal);
+                    else if (b->map == BK_OPACITY) val = V3(sf.opac, sf.opac, sf.opac);
+                    else if (b->map == BK_EMISSION) val = sf.emit;
+                    else if (b->map == BK_HEIGHT) { /* the source's offset along the low normal, plus its material's height */
+                        double hh = v3_dot(v3_sub(sf.h, bk_lerp3(L->p[0], L->p[1], L->p[2], w[0], w[1], w[2])), N) + sf.hmat;
+                        val = V3(hh, hh, hh);
                     } else val = bk_lit(b, &sf, sh);
                     acc = v3_add(acc, val);
                     cnt++;
@@ -14544,8 +15162,10 @@ void plob_bake_rows(plob_baker *b, int y0, int y1) {
                 px[2] = (uint8_t)bk_lin8(n.z * 0.5 + 0.5);
             } else {
                 v3 a = V3(acc.x / cnt, acc.y / cnt, acc.z / cnt);
-                if (b->map == BK_AO) {
+                if (b->map == BK_AO || b->map == BK_ROUGHNESS || b->map == BK_METALLIC || b->map == BK_OPACITY) {
                     px[0] = px[1] = px[2] = (uint8_t)bk_lin8(a.x);
+                } else if (b->map == BK_HEIGHT) {
+                    px[0] = px[1] = px[2] = (uint8_t)bk_lin8((a.x - b->range[0]) / (b->range[1] - b->range[0]));
                 } else {
                     if (b->map == BK_LIT) a = V3(bk_shoulder(a.x), bk_shoulder(a.y), bk_shoulder(a.z));
                     px[0] = (uint8_t)bk_srgb8(a.x);
@@ -17001,6 +17621,7 @@ void plob_mat_free(plob_mat *m) {
 }
 
 int plob_mat_ok(const plob_mat *m) { return m->nerrors == 0; }
+const char *pl_mat_version(const plob_mat *m) { return m->p->version; }
 int plob_mat_diag_count(const plob_mat *m) { return m->ndiags; }
 const plob_diag *plob_mat_diag(const plob_mat *m, int i) { return &m->diags[i]; }
 

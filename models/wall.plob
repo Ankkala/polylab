@@ -1,0 +1,29 @@
+plob3d 0.1
+# A garden wall with a gate opening: brick on a concrete footing, with a concrete coping. The
+# materials come from material files; their tiles (2 m x 1.2 m brick, 1.8 m concrete) set the
+# repeat of the world-space UVs, so the bricks are real size on every face.
+let L = 5, T = 0.23, HW = 1.6, GATE = 1.1
+let PW = (L - GATE) / 2, PX = (L + GATE) / 4
+
+material.define 'brick', from: 'materials/red_brick.plobmat', params: { age: 0.45 }
+material.define 'concrete', from: 'materials/concrete.plobmat', params: { stains: 0.5, streaks: 0.15 }
+
+# the footing, under the whole wall and the opening
+add.cube size: [L + 0.2, T + 0.2, 0.25], at: [0, 0, 0.125]
+material 'concrete'
+
+# two brick piers either side of the opening
+add.cube size: [PW, T, HW], at: [-PX, 0, 0.25 + HW / 2]
+material 'brick'
+add.cube size: [PW, T, HW], at: [PX, 0, 0.25 + HW / 2]
+material 'brick'
+
+# coping on both piers, overhanging 4 cm
+add.cube size: [PW + 0.08, T + 0.08, 0.08], at: [-PX, 0, 0.25 + HW + 0.04]
+material 'concrete'
+add.cube size: [PW + 0.08, T + 0.08, 0.08], at: [PX, 0, 0.25 + HW + 0.04]
+material 'concrete'
+
+select.all
+uv.box
+select.none

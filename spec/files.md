@@ -1,15 +1,17 @@
 # Files a model uses
 
-A model can name other files: today images (`texture 'x', file: '...'`). This chapter says how a
-file refers to them, how an engine gets them without reading files itself, how images are
-decoded, and how the build hash covers them.
+A model can name other files: images (`texture 'x', file: '...'`) and material files
+(`material.define 'x', from: '...'`); a material file can name images (`image('...')`). This
+chapter says how a file refers to them, how an engine gets them without reading files itself,
+how images are decoded, and how the build hash covers them.
 
 ## References
 
-A **path argument** (a parameter of type *path* in [operations.md](operations.md), today `texture`'s
-`file`) must be written as a **string literal**, not an expression, so the files a model uses are
-known from its text. The **references** of a file are its path arguments in text order, each with
-its kind (*image*) and its path as written.
+A **path argument** (a parameter of type *path* in [operations.md](operations.md): `texture`'s
+`file` and `material.define`'s `from`; in a material file, `image`'s path) must be written as a
+**string literal**, not an expression, so the files a model uses are known from its text. The
+**references** of a file are its path arguments in text order, each with its kind (*image* or
+*material*) and its path as written.
 
 A path must follow these rules, or loading fails with `path` at the argument:
 
@@ -26,7 +28,8 @@ The reference library reads no files. A host that wants referenced files used su
 
 - **resolve**: from the id of the referencing file and a path as written, the **id** of the file.
   An id is a string the host chooses that is equal for equal files (an absolute path, an engine
-  resource path, an archive entry). The root file's id is the name given to `plob_load`.
+  resource path, an archive entry). The root file's id is the name given to `plob_load`; a
+  material file's images resolve from the material file's id.
 - **fetch**: the bytes of an id.
 
 Ids are host-specific and never enter a hash. The reference tools resolve against the
@@ -34,8 +37,10 @@ referencing file's directory and also require that every segment matches the nam
 exactly, including case, and that the file stays inside the project (the nearest directory above
 the model that contains `.git`).
 
-Running a model doesn't read images. A bake reads the file textures it samples
-([bake.md](bake.md)), and the build hash reads every reference.
+Running a model reads the material files it defines materials from (`material.define ...,
+from:`, at that step), and no images. A bake reads the file textures it samples
+([bake.md](bake.md)), evaluating a material file reads the images it uses, and the build hash
+reads every reference, transitively.
 
 ## Images
 
@@ -84,7 +89,17 @@ str  "plob3d-build"
 str  result hash                       16 lowercase hex digits
 u32  reference count
      per reference, in text order:
-str  kind                              "image"
+str  kind                              "image" or "material"
 str  path as written
-str  content hash                      FNV-1a 64 of the file's bytes, 16 lowercase hex digits
+str  content hash                      16 lowercase hex digits
+```
+
+The **content hash** of an image is the FNV-1a 64 of its bytes. That of a material file covers
+the files it uses too, so the build hash changes when an image a material uses does:
+
+```
+str  "plobmat-content"
+str  bytes hash                        FNV-1a 64 of the file's bytes, 16 lowercase hex digits
+u32  reference count                   the material file's references
+     per reference, in text order: str kind, str path as written, str content hash
 ```

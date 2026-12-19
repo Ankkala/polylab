@@ -457,8 +457,32 @@ static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, c
         if (!used[i]) continue;
         mt = plob_result_material(r, i);
         ti = mt.texture_index;
-        if (ti < 0 || ti >= ntex) continue;
         am = alpha_mode(&mt);
+        if (mt.file) { /* a material file: its own slot, the file and the params the model set */
+            const plob_mat *mf = plob_result_material_file(r, i);
+            stex *e = &s->texs[s->ntex];
+            char err[300];
+            size_t len;
+            int k, c;
+            e->alpha = am;
+            snprintf(e->name, sizeof e->name, "%s", mt.name);
+            snprintf(e->file, sizeof e->file, "%s", mt.file);
+            if (tools_resolve(path ? path : "", mt.file, e->path, sizeof e->path, err, sizeof err) != 0)
+                texture_file_path(path ? path : "", mt.file, e->path, sizeof e->path);
+            len = strlen(e->path);
+            if (len + 1 < sizeof e->path) e->path[len++] = '\x1f', e->path[len] = 0;
+            for (k = 0; mf && k < plob_mat_param_count(mf); k++) {
+                plob_mat_param pp = plob_mat_param_get(mf, k);
+                if (!pp.overridden) continue;
+                len += (size_t)snprintf(e->path + len, len < sizeof e->path ? sizeof e->path - len : 0, "%s=", pp.name);
+                for (c = 0; c < pp.ncomp && len < sizeof e->path; c++)
+                    len += (size_t)snprintf(e->path + len, sizeof e->path - len, "%.17g%s", pp.value[c], c + 1 < pp.ncomp ? "," : ";");
+            }
+            e->key = -1;
+            mtex[i] = s->ntex++;
+            continue;
+        }
+        if (ti < 0 || ti >= ntex) continue;
         if (!seen[3 * ti + am]) {
             plob_texture tx = plob_result_texture(r, ti);
             stex *e = &s->texs[s->ntex];
@@ -862,7 +886,7 @@ static void worker_load(const char *path, const sdoc *cur, int gen, load_out *o)
         return;
     }
     t0 = now_seconds();
-    r = plob_run(p, PLOB_ALL_STEPS);
+    r = tools_run(p, PLOB_ALL_STEPS);
     if (!r) abort();
     o->doc = doc_build(path, text, len, p, r, now_seconds() - t0, gen);
     if (!o->doc->fail_step) {
@@ -870,7 +894,7 @@ static void worker_load(const char *path, const sdoc *cur, int gen, load_out *o)
         plob_result_free(r);
     } else {
         plob_result_free(r);
-        r = plob_run(p, o->doc->last_ok);
+        r = tools_run(p, o->doc->last_ok);
         o->snap = snapshot_build(r, path, gen, o->doc->last_ok, 0);
         plob_result_free(r);
     }
@@ -956,7 +980,7 @@ static void *worker_main(void *arg) {
                 self->step = step;
                 self->prefetch = prefetch;
                 pthread_mutex_unlock(&m->mu);
-                r = plob_run(d->prog, step);
+                r = tools_run(d->prog, step);
                 if (!r) abort();
                 s = snapshot_build(r, d->path, d->gen, step, step == d->nsteps && plob_result_steps_run(r) == d->nsteps);
                 plob_result_free(r);

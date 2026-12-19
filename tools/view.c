@@ -122,12 +122,13 @@ static void add_object_tris(plob_result *r, int obj, int is_cur, const uint8_t *
             tr->flags = fflag[f];
             if (m.selection_kind == PLOB_FACE && m.face_selected[f]) tr->flags |= RN_SELECTED;
         }
-        if (ts && mt.texture_index >= 0 && mt.texture_index < ts->n) {
+        if (ts && texset_index(ts, r, mat) >= 0) {
+            int ti = texset_index(ts, r, mat);
             if (m.face_flags[f] & PLOB_FACE_HAS_UV) {
                 tr->flags |= RN_TEXTURED;
                 if (material_see_through(&mt)) tr->flags |= RN_CUTOUT; /* 'blend' drawn as cutout too */
-                tr->tex = mt.texture_index;
-                sb->tex_used[mt.texture_index] = 1;
+                tr->tex = ti;
+                sb->tex_used[ti] = 1;
                 if (tr->flags & RN_SELECTED) sb->textured_sel = 1;
             } else if (i == 0 || t.tri_face[i - 1] != f) { /* triangles come face by face */
                 sb->nouv_faces++;
@@ -326,7 +327,7 @@ static int render_file(const char *path, const render_opts *o) {
     int i, nviews, failed_step = 0, k, shown_state;
     size_t fl = 0;
     if (!p) return 1;
-    r = plob_run(p, o->at);
+    r = tools_run(p, o->at);
     for (k = 0; k < plob_result_diag_count(r); k++) {
         const plob_diag *d = plob_result_diag(r, k);
         if (d->severity != PLOB_INFO && !d->transient) print_diag(stdout, path, d, p);
@@ -340,7 +341,7 @@ static int render_file(const char *path, const render_opts *o) {
         failed_step = plob_result_steps_run(r) + 1;
         if (err && is_state_error(err->code)) shown_state = failed_step;
         else {
-            plob_result *prev = plob_run(p, plob_result_steps_run(r));
+            plob_result *prev = tools_run(p, plob_result_steps_run(r));
             /* keep the errors of the failing run for the footer, draw the previous state */
             plob_result *tmp = r;
             r = prev;

@@ -51,14 +51,56 @@ static void placeholder(tex_entry *e, uint32_t a, uint32_t b) {
 
 int material_see_through(const plob_material *mt) { return mt->alpha && strcmp(mt->alpha, "opaque") != 0; }
 
-void texset_load(texset *ts, const plob_result *r, const char *model, const char *bake_dir) {
-    int i, n = plob_result_texture_count(r);
-    memset(ts, 0, sizeof *ts);
-    ts->n = n;
-    ts->t = (tex_entry *)calloc((size_t)(n > 0 ? n : 1), sizeof(tex_entry));
-    if (!ts->t) {
-        ts->n = 0;
+/* A material file's preview (matpreview.c), tiling like a texture. */
+static void load_material_file(tex_entry *e, const plob_result *r, int mat, const char *model) {
+    plob_material mt = plob_result_material(r, mat);
+    char err[400];
+    memset(&e->info, 0, sizeof e->info);
+    e->info.name = mt.name;
+    e->info.file = mt.file;
+    e->info.tile[0] = mt.tile[0];
+    e->info.tile[1] = mt.tile[1];
+    e->info.space = "srgb";
+    e->info.key = -1;
+    if (tools_resolve(model, mt.file, e->path, sizeof e->path, err, sizeof err) != 0) snprintf(e->path, sizeof e->path, "%s", mt.file);
+    if (mat_preview(plob_result_material_file(r, mat), MATFILE_PREVIEW, &e->img, err, sizeof err) != 0) {
+        e->status = TEX_UNREADABLE;
+        snprintf(e->note, sizeof e->note, "material '%s' (%s): %s (magenta checker)", mt.name, mt.file, err);
+        placeholder(e, 0xff00ff, 0x202020);
         return;
+    }
+    e->info.width = e->img.w;
+    e->info.height = e->img.h;
+    e->status = TEX_LOADED;
+}
+
+int texset_index(const texset *ts, const plob_result *r, int mat) {
+    plob_material mt = plob_result_material(r, mat);
+    if (mt.texture_index >= 0 && mt.texture_index < ts->ntex) return mt.texture_index;
+    return mat >= 0 && mat < ts->nmat ? ts->mat_tex[mat] : -1;
+}
+
+void texset_load(texset *ts, const plob_result *r, const char *model, const char *bake_dir) {
+    int i, n = plob_result_texture_count(r), nmat = plob_result_material_count(r), nfiles = 0;
+    memset(ts, 0, sizeof *ts);
+    for (i = 0; i < nmat; i++) nfiles += plob_result_material(r, i).file != NULL;
+    ts->ntex = n;
+    ts->nmat = nmat;
+    ts->n = n + nfiles;
+    ts->t = (tex_entry *)calloc((size_t)(ts->n > 0 ? ts->n : 1), sizeof(tex_entry));
+    ts->mat_tex = (int *)malloc(sizeof(int) * (size_t)(nmat + 1));
+    if (!ts->t || !ts->mat_tex) {
+        free(ts->t);
+        free(ts->mat_tex);
+        memset(ts, 0, sizeof *ts);
+        return;
+    }
+    for (i = 0, nfiles = 0; i < nmat; i++) {
+        ts->mat_tex[i] = -1;
+        if (plob_result_material(r, i).file) {
+            ts->mat_tex[i] = n + nfiles;
+            load_material_file(&ts->t[n + nfiles++], r, i, model);
+        }
     }
     for (i = 0; i < n; i++) {
         tex_entry *e = &ts->t[i];
@@ -107,8 +149,8 @@ void texset_free(texset *ts) {
     int i;
     for (i = 0; i < ts->n; i++) rn_rgba_free(&ts->t[i].img);
     free(ts->t);
-    ts->t = NULL;
-    ts->n = 0;
+    free(ts->mat_tex);
+    memset(ts, 0, sizeof *ts);
 }
 
 /* Corner UVs of every face of an object, from its render triangles (each triangle vertex knows
