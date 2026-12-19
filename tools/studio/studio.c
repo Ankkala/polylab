@@ -5,7 +5,8 @@
  *
  * A material file (.plobmat) opens the material view (material.c): its code, any node, and its contact
  * sheet under adjustable lighting, following the file; --step N shows the Nth node, --light
- * HOUR,OVERCAST,EV,ANGLE sets the lighting, --keys j/k/h/l move the selection.
+ * HOUR,OVERCAST,EV,ANGLE sets the lighting, --try NAME=V;... tries param values, --keys j/k/h/l move
+ * the selection.
  *
  * Hidden options for testing: --screenshot OUT.png [--step N] [--size WxH] [--keys KEYS]
  * [--wait SECONDS] render one state, write it as a PNG and exit. KEYS are applied as if typed
@@ -28,6 +29,7 @@ typedef struct options {
     const char *screenshot;
     const char *keys;
     const char *light;  /* material view: H,O,E,A */
+    const char *tries;  /* material view: NAME=V;... */
     int step;   /* -1: the default step */
     int w, h;
     double wait;
@@ -45,6 +47,7 @@ static int parse_args(int argc, char **argv, options *o) {
         else if (!strcmp(a, "--step") && i + 1 < argc) o->step = atoi(argv[++i]);
         else if (!strcmp(a, "--keys") && i + 1 < argc) o->keys = argv[++i];
         else if (!strcmp(a, "--light") && i + 1 < argc) o->light = argv[++i];
+        else if (!strcmp(a, "--try") && i + 1 < argc) o->tries = argv[++i];
         else if (!strcmp(a, "--wait") && i + 1 < argc) o->wait = atof(argv[++i]);
         else if (!strcmp(a, "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d", &o->w, &o->h) != 2 || o->w < 200 || o->h < 150) return 0;
@@ -326,7 +329,7 @@ int main(int argc, char **argv) {
     }
     {   /* a material file: the material view (material.c) */
         size_t n = strlen(opt.file);
-        if (n > 8 && !strcmp(opt.file + n - 8, ".plobmat")) return material_main(opt.file, opt.screenshot, opt.step, opt.keys, opt.light, opt.w, opt.h, opt.wait);
+        if (n > 8 && !strcmp(opt.file + n - 8, ".plobmat")) return material_main(opt.file, opt.screenshot, opt.step, opt.keys, opt.light, opt.tries, opt.w, opt.h, opt.wait);
     }
     if (!FileExists(opt.file)) fprintf(stderr, "plob-studio: %s does not exist (yet); waiting for it\n", opt.file);
 

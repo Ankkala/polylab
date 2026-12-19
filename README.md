@@ -42,8 +42,9 @@ every platform.
 - **Polylab Studio** (`plob-studio`) is a desktop viewer. It lists the steps on the left, shows
   the model after any step with that step's selection, and reloads whenever the file changes.
   Opened on a `.plobmat` file it shows the file's code beside the material's contact sheet: select
-  a line to see that node by itself, and change the time of day, overcast, exposure and light angle
-  to see the material under other lighting. It only views; edit the file anywhere and it follows.
+  a line to see that node by itself, try other values of its params, and change the time of day,
+  overcast, exposure and light angle to see the material under other lighting. It never saves:
+  edit the file anywhere to keep a change, and the view follows.
 
 ## Build
 

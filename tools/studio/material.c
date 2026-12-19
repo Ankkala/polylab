@@ -3,7 +3,11 @@
  * `b.mortar`) to see that node by itself, or the `output` line for the material. On the right,
  * the material's contact sheet (tools/matview.c, as `plob mat render` draws it), with controls
  * above it for the lighting of the views: the time of day, overcast, exposure, and the angle of
- * the studio and raking lights. The file is watched: edit it anywhere and the view follows. */
+ * the studio and raking lights. The file is watched: edit it anywhere and the view follows.
+ *
+ * The params can be tried out: sliders (and boxes for switches) above the code change them for
+ * the preview only. Nothing is saved; to keep a value, write it in the file. A tried value ends
+ * when the file's own value for that param changes. */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
 #elif !defined(_WIN32)
@@ -25,6 +29,14 @@
 #define CAP_FULL 768      /* the evaluated grid's long side, texels */
 #define CAP_DRAG 384      /* while a lighting slider moves */
 #define MAX_FIELDS 16
+#define MAX_TRY 32
+
+typedef struct ptry {      /* a param's value being tried in the preview (not saved) */
+    char name[64];
+    int nc;
+    double v[3];
+    double file_v[3];      /* the file's value when the trying began */
+} ptry;
 
 /* ------------------------------------------------------------------ the worker */
 
@@ -34,6 +46,8 @@ typedef struct mreq {
     char node[160];       /* "" for the material */
     mat_light light;
     int cap;
+    int ntry;
+    ptry tries[MAX_TRY];
 } mreq;
 
 typedef struct mworker {
@@ -76,6 +90,10 @@ static void *worker_main(void *arg) {
         memset(&img, 0, sizeof img);
         err[0] = 0;
         m = plob_mat_load(q.text, q.len, w->path);
+        for (k = 0; plob_mat_ok(m) && k < q.ntry; k++) { /* the values being tried */
+            char e2[200];
+            plob_mat_set_param(m, q.tries[k].name, q.tries[k].v, q.tries[k].nc, e2, sizeof e2);
+        }
         if (!plob_mat_ok(m)) {
             for (k = 0; k < plob_mat_diag_count(m); k++)
                 if (plob_mat_diag(m, k)->severity == PLOB_ERROR) {
@@ -125,7 +143,10 @@ typedef struct mview {
     float scroll;
     int follow;            /* scroll the selection into view */
     mat_light light;
-    int drag;              /* the lighting slider being dragged + 1 */
+    int drag;              /* the slider being dragged: lighting 1..4, params 100 + 3 * param + component */
+    int ntry;              /* params being tried */
+    ptry tries[MAX_TRY];
+    int tries_changed;
     mworker w;
     int posted_gen, shown_gen;
     Texture2D tex;
@@ -212,6 +233,8 @@ static void post(mview *v, int cap) {
         row_node(v, w->req.node, sizeof w->req.node);
         w->req.light = v->light;
         w->req.cap = cap;
+        w->req.ntry = v->ntry;
+        memcpy(w->req.tries, v->tries, sizeof(ptry) * (size_t)v->ntry);
         v->posted_gen = ++w->req_gen;
         pthread_cond_signal(&w->cv);
     }
@@ -254,6 +277,16 @@ static int file_poll(mview *v, double now) {
     plob_mat_free(v->m);
     v->m = plob_mat_load(v->text, v->len, v->path);
     build_rows(v);
+    for (i = 0; i < v->ntry;) { /* a tried value ends when the file's value changes (or the param goes) */
+        int keep_it = 0;
+        for (k = 0; k < plob_mat_param_count(v->m); k++) {
+            plob_mat_param pp = plob_mat_param_get(v->m, k);
+            if (!strcmp(pp.name, v->tries[i].name))
+                keep_it = pp.ncomp == v->tries[i].nc && !memcmp(pp.value, v->tries[i].file_v, sizeof(double) * (size_t)pp.ncomp);
+        }
+        if (keep_it) i++;
+        else v->tries[i] = v->tries[--v->ntry];
+    }
     v->sel = -1;
     v->field = 0;
     for (i = 0; i < v->nrows && v->sel < 0; i++) { /* the same node again, else the material */
@@ -314,6 +347,152 @@ static void draw_code(const char *s, int n, float x, float y, float maxw) {
     if (c < n && cx - x < maxw) ui_text_n(FONT_MONO, s + c, n - c, cx, y, TH.comment);
 }
 
+static ptry *find_try(mview *v, const char *name) {
+    int i;
+    for (i = 0; i < v->ntry; i++)
+        if (!strcmp(v->tries[i].name, name)) return &v->tries[i];
+    return NULL;
+}
+
+/* A param's value in the preview: tried, else the file's. */
+static void param_value(mview *v, const plob_mat_param *pp, double *out) {
+    const ptry *t = find_try(v, pp->name);
+    memcpy(out, t ? t->v : pp->value, 3 * sizeof(double));
+}
+
+static void set_try(mview *v, const plob_mat_param *pp, const double *val) {
+    ptry *t = find_try(v, pp->name);
+    if (!t) {
+        if (v->ntry == MAX_TRY) return;
+        t = &v->tries[v->ntry++];
+        memset(t, 0, sizeof *t);
+        snprintf(t->name, sizeof t->name, "%s", pp->name);
+        t->nc = pp->ncomp;
+        memcpy(t->file_v, pp->value, sizeof t->file_v);
+    }
+    memcpy(t->v, val, sizeof t->v);
+    v->tries_changed = 1;
+}
+
+static void end_try(mview *v, const char *name) {
+    ptry *t = find_try(v, name);
+    if (!t) return;
+    *t = v->tries[--v->ntry];
+    v->tries_changed = 1;
+}
+
+/* a slider's span: the param's range; else around its value (whole numbers for whole values) */
+static void param_span(const plob_mat_param *pp, double *lo, double *hi, int *whole) {
+    double x = pp->value[0];
+    *whole = 0;
+    if (pp->has_range) {
+        *lo = pp->range[0];
+        *hi = pp->range[1];
+    } else if (x == floor(x)) {
+        *whole = 1;
+        *lo = x < 0 ? 2 * x : 0;
+        *hi = x > 5 ? 2 * x : 10;
+    } else {
+        *lo = x < 0 ? 2 * x : 0;
+        *hi = x > 0 ? 2 * x : 1;
+    }
+}
+
+static int decimals_for(double lo, double hi) {
+    double step = (hi - lo) / 500;
+    int d = 0;
+    while (d < 6 && step < 1) {
+        step *= 10;
+        d++;
+    }
+    return d;
+}
+
+/* a compact slider on a row: 1 while it changes the value */
+static int track(mview *v, int id, Rectangle r, double *x, double lo, double hi, int whole, Color fill) {
+    Vector2 mp = GetMousePosition();
+    float t = (float)((*x - lo) / (hi - lo)), ty = r.y + r.height / 2 - 2;
+    Rectangle hit = {r.x - 6, r.y, r.width + 12, r.height};
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    DrawRectangleRec((Rectangle){r.x, ty, r.width, 4}, TH.panel_alt);
+    DrawRectangleRec((Rectangle){r.x, ty, r.width * t, 4}, fill);
+    DrawCircleV((Vector2){r.x + r.width * t, ty + 2}, 6, v->drag == id ? TH.accent : TH.text);
+    if (!v->drag && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, hit)) v->drag = id;
+    if (v->drag == id) {
+        double nv = lo + (hi - lo) * fmin(1, fmax(0, (mp.x - r.x) / r.width)), sc = pow(10, decimals_for(lo, hi));
+        nv = whole ? floor(nv + 0.5) : floor(nv * sc + 0.5) / sc;
+        if (nv != *x) {
+            *x = nv;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The params, to try values in the preview. Moves *y down past them. */
+static void draw_params(mview *v, float x, float *y, float w) {
+    Vector2 mp = GetMousePosition();
+    float lh = ui_size(FONT_MONO) + 14, namew = w * 0.3f, valw = ui_measure(FONT_MONO_SMALL, "-0.0000") + 8, resw = 18;
+    int n = v->m ? plob_mat_param_count(v->m) : 0, k;
+    char buf[64];
+    if (!n) return;
+    ui_text(FONT_SMALL, "PARAMS", x, *y, TH.dim);
+    if (v->ntry) {
+        const char *note = "trying values: not saved (edit the file to keep one)";
+        Rectangle all = {x + w - ui_measure(FONT_SMALL, "reset all"), *y, ui_measure(FONT_SMALL, "reset all"), ui_size(FONT_SMALL)};
+        int on = CheckCollisionPointRec(mp, all);
+        ui_text_fit(FONT_SMALL, note, x + ui_measure(FONT_SMALL, "PARAMS") + 12, *y, w - ui_measure(FONT_SMALL, "PARAMS reset all") - 30, TH.warning);
+        ui_text(FONT_SMALL, "reset all", all.x, all.y, on ? TH.text : TH.accent);
+        if (on && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            v->ntry = 0;
+            v->tries_changed = 1;
+        }
+    }
+    *y += ui_size(FONT_SMALL) + 8;
+    for (k = 0; k < n; k++) {
+        plob_mat_param pp = plob_mat_param_get(v->m, k);
+        int tried = find_try(v, pp.name) != NULL, c;
+        double val[3];
+        float tx = x + namew, tw = w - namew - valw - resw - 8;
+        param_value(v, &pp, val);
+        ui_text_fit(FONT_MONO, pp.name, x, *y + (lh - ui_size(FONT_MONO)) / 2, namew - 8, tried ? TH.warning : TH.text);
+        if (pp.is_switch) {
+            Rectangle box = {tx, *y + (lh - 16) / 2, 16, 16};
+            ui_panel(box, val[0] != 0 ? TH.accent : TH.panel_alt, TH.border);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, box) && !v->drag) {
+                val[0] = val[0] != 0 ? 0 : 1;
+                set_try(v, &pp, val);
+            }
+            ui_text(FONT_MONO_SMALL, val[0] != 0 ? "true" : "false", tx + 24, *y + (lh - ui_size(FONT_MONO_SMALL)) / 2, TH.dim);
+        } else if (pp.ncomp == 3) { /* a color: r, g, b (linear) */
+            float sw = (tw - 16) / 3;
+            static const Color tint[3] = {{214, 84, 84, 255}, {84, 184, 104, 255}, {84, 130, 224, 255}};
+            Color sc = {(unsigned char)(pow(fmin(1, fmax(0, val[0])), 1 / 2.2) * 255), (unsigned char)(pow(fmin(1, fmax(0, val[1])), 1 / 2.2) * 255),
+                        (unsigned char)(pow(fmin(1, fmax(0, val[2])), 1 / 2.2) * 255), 255};
+            for (c = 0; c < 3; c++)
+                if (track(v, 100 + 3 * k + c, (Rectangle){tx + c * (sw + 8), *y, sw, lh}, &val[c], 0, 1, 0, tint[c])) set_try(v, &pp, val);
+            DrawRectangleRec((Rectangle){x + w - valw - resw, *y + (lh - 14) / 2, valw - 8, 14}, sc);
+        } else {
+            double lo, hi;
+            int whole;
+            param_span(&pp, &lo, &hi, &whole);
+            if (track(v, 100 + 3 * k, (Rectangle){tx, *y, tw, lh}, &val[0], lo, hi, whole, tried ? TH.warning : TH.accent)) set_try(v, &pp, val);
+            if (whole) snprintf(buf, sizeof buf, "%.0f", val[0]);
+            else snprintf(buf, sizeof buf, "%.*f", decimals_for(lo, hi), val[0]);
+            ui_text(FONT_MONO_SMALL, buf, x + w - resw - ui_measure(FONT_MONO_SMALL, buf) - 4, *y + (lh - ui_size(FONT_MONO_SMALL)) / 2,
+                    tried ? TH.warning : TH.text);
+        }
+        if (tried) { /* back to the file's value */
+            Rectangle rb = {x + w - resw + 2, *y + (lh - 16) / 2, 16, 16};
+            int on = CheckCollisionPointRec(mp, rb);
+            ui_text(FONT_SMALL, "x", rb.x + 4, rb.y, on ? TH.text : TH.dim);
+            if (on && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !v->drag) end_try(v, pp.name);
+        }
+        *y += lh;
+    }
+    *y += 6;
+}
+
 /* The code pane. Returns 1 when the selection changed. */
 static int draw_pane(mview *v, Rectangle r) {
     float x = r.x + 16, y = r.y + 14, lh = row_h(), gut, top, total = 0, ylist;
@@ -337,6 +516,11 @@ static int draw_pane(mview *v, Rectangle r) {
     }
     y += ui_size(FONT_SMALL) + 12;
     DrawRectangleRec((Rectangle){r.x, y - 4, r.width, 1}, TH.border);
+    if (v->m && plob_mat_param_count(v->m)) {
+        y += 6;
+        draw_params(v, x, &y, r.width - 32);
+        DrawRectangleRec((Rectangle){r.x, y - 4, r.width, 1}, TH.border);
+    }
     list = (Rectangle){r.x + 1, y, r.width - 2, r.y + r.height - y - 1};
     ylist = y;
 
@@ -450,7 +634,34 @@ static void parse_light(mat_light *l, const char *s) {
     if (s) sscanf(s, "%lf,%lf,%lf,%lf", &l->hour, &l->overcast, &l->ev, &l->angle);
 }
 
-int material_main(const char *path, const char *screenshot, int step, const char *keys, const char *light, int win_w, int win_h, double wait) {
+/* --try NAME=V[,V,V];... (testing): values to try once the file is loaded */
+static void apply_tries(mview *v, const char *spec) {
+    const char *p = spec;
+    while (p && *p) {
+        char name[64];
+        double val[3] = {0, 0, 0};
+        int k, n = 0;
+        const char *eq = strchr(p, '='), *end = strchr(p, ';');
+        if (!eq || (end && end < eq)) break;
+        snprintf(name, sizeof name, "%.*s", (int)(eq - p), p);
+        p = eq + 1;
+        while (n < 3) {
+            char *e;
+            val[n++] = strtod(p, &e);
+            p = e;
+            if (*p != ',') break;
+            p++;
+        }
+        for (k = 0; v->m && k < plob_mat_param_count(v->m); k++) {
+            plob_mat_param pp = plob_mat_param_get(v->m, k);
+            if (!strcmp(pp.name, name) && pp.ncomp == n) set_try(v, &pp, val);
+        }
+        if (*p == ';') p++;
+    }
+}
+
+int material_main(const char *path, const char *screenshot, int step, const char *keys, const char *light, const char *tries, int win_w,
+                  int win_h, double wait) {
     mview v;
     double t_start, t_ready = 0;
     int exit_code = 0, frames_ready = 0, first = 1;
@@ -505,6 +716,7 @@ int material_main(const char *path, const char *screenshot, int step, const char
                     if (*c == 'h' && v.field > 0) v.field--;
                 }
             }
+            if (first) apply_tries(&v, tries);
             first = 0;
             v.follow = 1;
             repost = 1;
@@ -568,6 +780,11 @@ int material_main(const char *path, const char *screenshot, int step, const char
             repost = 1;
         }
         if (draw_pane(&v, pane)) repost = 1;
+        if (v.tries_changed) { /* quick while a slider moves, else the full grid */
+            v.tries_changed = 0;
+            if (v.drag) post(&v, CAP_DRAG);
+            else repost = 1;
+        }
         if (repost && v.text) post(&v, CAP_FULL);
         { /* the status bar */
             char buf[400], node[160];

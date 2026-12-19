@@ -343,8 +343,9 @@ a deterministic CPU reference; TypeScript in the browser gives way to the C libr
 5. **Imports and instances** of models, object transforms, markers per object
    ([references.md](references.md)).
 6. **Studio** (built, for viewing): the file's code beside the contact sheet, any node by
-   selecting its line, and lighting controls (time of day, overcast, exposure, light angle);
-   following the file on disk. Editing in Studio, and a node editor, come with its redesign.
+   selecting its line, params to try (not saved), and lighting controls (time of day, overcast,
+   exposure, light angle); following the file on disk. Editing in Studio, and a node editor, come
+   with its redesign.
 
 ## Decided after review
 
