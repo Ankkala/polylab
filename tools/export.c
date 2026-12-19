@@ -58,7 +58,8 @@ static void color_of(const plob_result *r, int mat, double *c) {
  * `plob bake` writes them), and whether it exists. */
 static int texture_source(const char *model, const plob_texture *t, char *path, size_t n) {
     FILE *f;
-    if (t->file) texture_file_path(model, t->file, path, n);
+    if (t->file) texture_file_path(t->origin ? t->origin : model, t->file, path, n);
+    else if (t->origin) baked_texture_path(t->origin, NULL, t->origin_name, path, n);
     else baked_texture_path(model, NULL, t->name, path, n);
     f = fopen(path, "rb");
     if (!f) return 0;
@@ -583,48 +584,169 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
     g->nmesh++;
 }
 
+/* glTF nodes: a tree built as models are walked, written at the end. */
+typedef struct gnode {
+    char name[256];
+    int mesh;              /* -1: none */
+    int has_matrix;
+    double m[16];          /* column-major */
+    int has_t;
+    double t[3];
+    int *kids, nkids, capkids;
+} gnode;
+
+/* A model whose objects are exported once (an instanced model is shared by every node placing it). */
+typedef struct gmodel {
+    plob_result *r;
+    const char *model;     /* its path or id, for resolving its textures */
+    int *matmap, *imgmap, *mesh_of;
+} gmodel;
+
+typedef struct gtree {
+    gnode *n;
+    int nn, capn;
+    gmodel *m;
+    int nm, capm;
+} gtree;
+
+static int gt_node(gtree *T, const char *name) {
+    if (T->nn == T->capn) {
+        T->capn = T->capn * 2 + 16;
+        T->n = (gnode *)realloc(T->n, sizeof(gnode) * (size_t)T->capn);
+    }
+    memset(&T->n[T->nn], 0, sizeof(gnode));
+    snprintf(T->n[T->nn].name, sizeof T->n[T->nn].name, "%s", name);
+    T->n[T->nn].mesh = -1;
+    return T->nn++;
+}
+
+static void gt_kid(gtree *T, int parent, int kid) {
+    gnode *p = &T->n[parent];
+    if (p->nkids == p->capkids) {
+        p->capkids = p->capkids * 2 + 4;
+        p->kids = (int *)realloc(p->kids, sizeof(int) * (size_t)p->capkids);
+    }
+    p->kids[p->nkids++] = kid;
+}
+
+static gmodel *gt_model(gtree *T, plob_result *r, const char *model) {
+    int i, n;
+    plob_mesh m0;
+    for (i = 0; i < T->nm; i++)
+        if (T->m[i].r == r) return &T->m[i];
+    if (T->nm == T->capm) {
+        T->capm = T->capm * 2 + 4;
+        T->m = (gmodel *)realloc(T->m, sizeof(gmodel) * (size_t)T->capm);
+    }
+    memset(&T->m[T->nm], 0, sizeof(gmodel));
+    T->m[T->nm].r = r;
+    T->m[T->nm].model = model;
+    memset(&m0, 0, sizeof m0);
+    if (plob_result_object_count(r)) plob_result_object_mesh(r, 0, &m0);
+    n = 2 * (plob_result_material_count(r) + 1);
+    T->m[T->nm].matmap = (int *)malloc(sizeof(int) * (size_t)n);
+    for (i = 0; i < n; i++) T->m[T->nm].matmap[i] = -1;
+    n = plob_result_texture_count(r) + 1;
+    T->m[T->nm].imgmap = (int *)malloc(sizeof(int) * (size_t)n);
+    for (i = 0; i < n; i++) T->m[T->nm].imgmap[i] = -1;
+    n = plob_result_object_count(r) + 1;
+    T->m[T->nm].mesh_of = (int *)malloc(sizeof(int) * (size_t)n);
+    for (i = 0; i < n; i++) T->m[T->nm].mesh_of[i] = -1;
+    return &T->m[T->nm++];
+}
+
+/* A 3x4 PLOB3D transform as a glTF matrix (column-major), Y up unless --zup: C·M·C^-1 with
+ * C (x, y, z) -> (x, z, -y). */
+static void gl_matrix(const double *M, double *out) {
+    double A[16] = {M[0], M[1], M[2], M[3], M[4], M[5], M[6], M[7], M[8], M[9], M[10], M[11], 0, 0, 0, 1}, B[16];
+    int i, j;
+    if (zup) memcpy(B, A, sizeof B);
+    else {
+        static const int row[4] = {0, 2, 1, 3};      /* C·A·C^T: rows and columns reordered, y negated */
+        static const double sgn[4] = {1, 1, -1, 1};
+        for (i = 0; i < 4; i++)
+            for (j = 0; j < 4; j++) B[4 * i + j] = sgn[i] * sgn[j] * A[4 * row[i] + row[j]];
+    }
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++) out[4 * j + i] = B[4 * i + j];
+}
+
+/* The nodes of a model's exported objects under parent: meshes (written once per model), and
+ * instances as nodes with their matrix over the nodes of the model they place. Markers of
+ * placed models come along (the root's are added by write_glb). */
+static void gl_model_nodes(glb *g, gtree *T, plob_result *r, const char *model, int parent, int with_markers) {
+    gmodel *gm = gt_model(T, r, model);
+    int i, nobj = plob_result_object_count(r);
+    for (i = 0; i < nobj; i++) {
+        plob_object o = plob_result_object(r, i);
+        int nd;
+        if (!o.exported) continue;
+        nd = gt_node(T, o.name);
+        gt_kid(T, parent, nd);
+        if (o.kind == PLOB_OBJECT_INSTANCE) {
+            plob_instance in = plob_result_instance(r, i);
+            T->n[nd].has_matrix = 1;
+            gl_matrix(o.transform, T->n[nd].m);
+            gl_model_nodes(g, T, plob_result_instance_result(r, i), in.id, nd, 1);
+            gm = gt_model(T, r, model); /* (the model table may have moved) */
+            continue;
+        }
+        if (gm->mesh_of[i] < 0) {
+            gl_mesh(g, r, gm->model, i, gm->matmap, gm->imgmap);
+            gm->mesh_of[i] = g->nmesh - 1;
+        }
+        T->n[nd].mesh = gm->mesh_of[i];
+    }
+    for (i = 0; with_markers && i < plob_result_marker_count(r); i++) {
+        plob_marker mk = plob_result_marker(r, i);
+        int nd = gt_node(T, mk.name);
+        T->n[nd].has_t = 1;
+        conv(mk.at, T->n[nd].t);
+        gt_kid(T, parent, nd);
+    }
+}
+
 static int write_glb(plob_result *r, const char *model, const char *path) {
     glb g;
+    gtree T;
     buf js = {0, 0, 0}, out = {0, 0, 0};
-    int i, nobj = plob_result_object_count(r), nm = plob_result_marker_count(r), *matmap, *imgmap, nmat2, child = 0;
-    int *objnode = (int *)calloc((size_t)nobj + 1, sizeof(int));
+    int i, k, nm = plob_result_marker_count(r), root, nobjects = 0, ninst = 0;
     FILE *f;
     memset(&g, 0, sizeof g);
-    {
-        plob_mesh m0;
-        memset(&m0, 0, sizeof m0);
-        if (nobj) plob_result_object_mesh(r, 0, &m0);
-        nmat2 = 2 * (m0.nmaterials + 1);
-    }
-    matmap = (int *)malloc(sizeof(int) * (size_t)nmat2);
-    imgmap = (int *)malloc(sizeof(int) * (size_t)(plob_result_texture_count(r) + 1));
-    for (i = 0; i < nmat2; i++) matmap[i] = -1;
-    for (i = 0; i <= plob_result_texture_count(r); i++) imgmap[i] = -1;
-    for (i = 0; i < nobj; i++) {
-        objnode[i] = -1;
-        if (!plob_result_object(r, i).exported) continue;
-        gl_mesh(&g, r, model, i, matmap, imgmap);
-        objnode[i] = g.nmesh - 1;
-    }
-    /* node 0: the model; its children: one node per exported object, then the markers */
-    putf(&js, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"plob (PLOB3D)\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],");
-    putf(&js, "\"nodes\":[{\"name\":\"model\",\"children\":[");
-    for (i = 0; i < g.nmesh + nm; i++) putf(&js, "%s%d", i ? "," : "", i + 1);
-    putf(&js, "]}");
-    for (i = 0; i < nobj; i++) {
-        if (objnode[i] < 0) continue;
-        putf(&js, ",{\"name\":");
-        put_str(&js, plob_result_object(r, i).name);
-        putf(&js, ",\"mesh\":%d}", objnode[i]);
-        child++;
-    }
-    for (i = 0; i < nm; i++) {
+    memset(&T, 0, sizeof T);
+    root = gt_node(&T, "model");
+    gl_model_nodes(&g, &T, r, model, root, 0);
+    for (i = 0; i < nm; i++) { /* this file's markers, children of the model */
         plob_marker mk = plob_result_marker(r, i);
-        double p[3];
-        conv(mk.at, p);
-        putf(&js, ",{\"name\":");
-        put_str(&js, mk.name);
-        putf(&js, ",\"translation\":[%.9g,%.9g,%.9g]}", p[0], p[1], p[2]);
+        int nd = gt_node(&T, mk.name);
+        T.n[nd].has_t = 1;
+        conv(mk.at, T.n[nd].t);
+        gt_kid(&T, root, nd);
+    }
+    for (i = 0; i < plob_result_object_count(r); i++) {
+        plob_object o = plob_result_object(r, i);
+        if (!o.exported) continue;
+        if (o.kind == PLOB_OBJECT_INSTANCE) ninst++;
+        else nobjects++;
+    }
+    putf(&js, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"plob (PLOB3D)\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[");
+    for (i = 0; i < T.nn; i++) {
+        gnode *n = &T.n[i];
+        putf(&js, "%s{\"name\":", i ? "," : "");
+        put_str(&js, n->name);
+        if (n->mesh >= 0) putf(&js, ",\"mesh\":%d", n->mesh);
+        if (n->has_matrix) {
+            putf(&js, ",\"matrix\":[");
+            for (k = 0; k < 16; k++) putf(&js, "%s%.9g", k ? "," : "", n->m[k]);
+            putf(&js, "]");
+        }
+        if (n->has_t) putf(&js, ",\"translation\":[%.9g,%.9g,%.9g]", n->t[0], n->t[1], n->t[2]);
+        if (n->nkids) {
+            putf(&js, ",\"children\":[");
+            for (k = 0; k < n->nkids; k++) putf(&js, "%s%d", k ? "," : "", n->kids[k]);
+            putf(&js, "]");
+        }
+        putf(&js, "}");
     }
     putf(&js, "],\"meshes\":[");
     if (g.meshes.n) put(&js, g.meshes.d, g.meshes.n);
@@ -666,12 +788,17 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
     free(g.textures.d);
     free(js.d);
     free(out.d);
-    free(matmap);
-    free(imgmap);
-    free(objnode);
+    for (k = 0; k < T.nn; k++) free(T.n[k].kids);
+    for (k = 0; k < T.nm; k++) {
+        free(T.m[k].matmap);
+        free(T.m[k].imgmap);
+        free(T.m[k].mesh_of);
+    }
+    free(T.n);
+    free(T.m);
     if (i) return 1;
-    printf("wrote %s (%d object%s, %d material%s, %d image%s)\n", path, child, child == 1 ? "" : "s", g.nmat, g.nmat == 1 ? "" : "s", g.nimage,
-           g.nimage == 1 ? "" : "s");
+    printf("wrote %s (%d object%s, %d instance%s, %d mesh%s, %d material%s, %d image%s)\n", path, nobjects, nobjects == 1 ? "" : "s", ninst,
+           ninst == 1 ? "" : "s", g.nmesh, g.nmesh == 1 ? "" : "es", g.nmat, g.nmat == 1 ? "" : "s", g.nimage, g.nimage == 1 ? "" : "s");
     return 0;
 }
 

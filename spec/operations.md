@@ -378,13 +378,19 @@ whole file; one more fails with `arguments`.
 
 ### object
 
-`object name, from:, export:`
+`object name, from:, export:, import:, at:, rotate:, scale:, prefix:, params:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | name | string | | pos, req |
 | from | string (object name) | – | |
 | export | boolean | true (for a new object) | |
+| import | path (a model, optionally `#object`) | – | |
+| at | [x, y, z] | (0, 0, 0) | |
+| rotate | [x, y, z] (degrees) | (0, 0, 0) | |
+| scale | number or [x, y, z] | 1 | |
+| prefix | string | `''` | |
+| params | record | – | |
 
 Makes the object `name` current (model.md, Objects), creating it if it doesn't exist: a new
 object is appended to the object list, empty, or with a copy of the mesh of `from` (which must
@@ -393,6 +399,73 @@ attributes and the source's selection. `export` sets whether the object is part 
 geometry; for an existing object it must not differ from its current setting (`redefined`).
 The previous object keeps its mesh and selection; the groups are cleared (as by every step that
 isn't a selection or attribute step or `symmetry`).
+
+**Import.** With `import:`, the new object (`redefined` if `name` exists; `arguments` with
+`from`) gets a copy of another model's geometry, like Blender's *Append*. `at`, `rotate`,
+`scale`, `prefix` and `params` need `import` (`arguments`).
+
+1. The model is run (**Referenced models**, below) with `params`.
+2. Its exported objects in order, or the one named after `#` (`unknown-object` if it has none of
+   that name, `arguments` if it isn't exported), are appended to the new object's mesh, each
+   under the **placement** `P = [R·diag(s) at]`: `R` the rotation of `rotate` (X, then Y, then Z,
+   as for primitives), `s` the scale (`arguments` if a component is 0). A point p becomes
+   `P·p`, computed row by row as `P_i0·x + P_i1·y + P_i2·z + P_i3`. An instance in the model is
+   appended as its own model's geometry under `P·M` (recursively). Per object, vertices are
+   appended in order, then faces in order, with their corners (reversed, keeping the first, when
+   the determinant of the 3x3 part is negative), UVs, flags and tags (by name), then loose edges
+   and edge attributes.
+3. Its materials and textures come along by name, with `prefix` put in front of the names of
+   defined materials and of textures. A material or texture already here under that name must
+   have the same definition (`redefined` otherwise). A texture keeps its **origin**, the model
+   that declared it: its file is relative to that model, and a bake target stays that model's
+   (marked baked, so this file can't bake into it). A material file likewise.
+4. The markers of the copied objects are added to the new object: position `P·at`, direction
+   `norm(A·dir)` with A the 3x3 part (`redefined` if the object already has a marker of the name).
+   A marker of a model placed by an instance within it is named `instance.marker`.
+5. The copied faces are selected. Imports and their materials are part of the result like any
+   geometry: the result hash covers the copy, not the reference.
+
+### instance
+
+`instance name, of:, at:, rotate:, scale:, params:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| name | string | | pos, req |
+| of | path (a model) | | req |
+| at | [x, y, z] | (0, 0, 0) | |
+| rotate | [x, y, z] (degrees) | (0, 0, 0) | |
+| scale | number or [x, y, z] | 1 | |
+| params | record | – | |
+
+Places a model by reference, like Blender's *Link* or a Godot scene instance: appends an object
+of kind *instance* (`redefined` if `name` exists) whose transform is the placement `P` (as for
+`object ..., import:`), referring to the model `of` with `params`, which is run (**Referenced
+models**). The instance becomes current. Its geometry is the model's exported objects under its
+transform; it can be moved, rotated and scaled, but not edited.
+
+**On an instance**, only these operations run: `object`, `instance`, `marker`, `cursorTo`,
+`material.define`, `texture`, `symmetry`, `seed`, `expect`, `allow`, `select.none`, and
+`move`, `rotate`, `scale`, `moveTo`, which change the transform instead of vertices: the new
+transform is `T·M` with T the operation's transform about its pivot. Every other operation fails
+with `instance`. The pivots: `'origin'`, `'cursor'`, a point, `'median'` (the default: the
+instance's own origin, the translation t) and `'bounds'` (the center of the box around the model's
+exported vertices under M); `'individual'` and `falloff` fail (`instance`).
+
+- move: `t = t + offset`, component by component.
+- moveTo: `t = t + (target − pivot)`.
+- scale by s about q: row i of A times s_i, and `t_i = q_i + s_i·(t_i − q_i)`.
+- rotate by R (`axis`, `degrees`, as for vertices) about q: `T = [R q − R·q]` (each `(R·q)_i`
+  as `R_i0·q_x + R_i1·q_y + R_i2·q_z`), and the new transform is `T·M`, each entry
+  `Σ_k T_ik·M_kj` for k = 0, 1, 2 in order (plus `T_i3` in the last column).
+
+**Referenced models.** A model a step names (`import`, `of`) is resolved from this file
+([files.md](files.md)), loaded with the params (as the record gives them; values the file has no
+`param` for, or of another kind, are its errors), and run to its end. It must declare this run's
+model version (`version`), and must run without errors: its first error fails the step with
+`reference`, the message giving the model, line, code and message. A model that leads back to
+one being run fails with `cycle`; more than 16 levels, `depth`. Within a run, each file and set
+of params runs once: every import and instance of it shares the result.
 
 ### texture
 
@@ -450,9 +523,9 @@ on.
 | at | point or cursor | | req |
 | dir | direction | (0, 0, 0) | |
 
-Fails with `redefined` if a marker with this name exists. Otherwise appends a marker: its position
-is `at` (the current cursor for `'cursor'`), its direction the unit vector of `dir`, or (0, 0, 0)
-when absent.
+Fails with `redefined` if the current object has a marker with this name. Otherwise appends a
+marker belonging to the current object: its position is `at` (the current cursor for
+`'cursor'`), its direction the unit vector of `dir`, or (0, 0, 0) when absent.
 
 ### cursorTo
 

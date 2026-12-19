@@ -108,10 +108,15 @@ little-endian, with −0 written as +0. `str` is a `u32` byte length followed by
 ```
 str  "plob3d-result"
 str  version                          e.g. "0.1"
-u32  object count (non-empty objects)
+u32  object count (non-empty objects and instances)
      per object, in creation order:
 str  name
 u32  exported (0 or 1)
+u32  kind (0 mesh, 1 instance)
+f64  transform, 12 entries row by row
+     an instance: str path as written, u32 param count, then per param given (in strcmp order
+                  of names): str name, u32 components (1 or 3), f64 per component (true 1,
+                  false 0); and nothing more for this object
 u32  vertex count
      per vertex:  f64 x, f64 y, f64 z
 u32  face count
@@ -129,19 +134,21 @@ u32  edge attribute count
 u32  texture count
      per texture: str name, str file ("" if none), u32 width, u32 height,
                   f64 tile u, f64 tile v, u32 baked, str space ("srgb" or "linear"),
-                  u32 key (0xFFFFFFFF if none)
+                  u32 key (0xFFFFFFFF if none), str origin (the import that brought it, as
+                  written in this file; "" for this file's own)
 u32  material count
      per material: str name, u32 defined (0 or 1)
                    if defined: f64 color r, g, b, f64 metallic, f64 roughness,
                                f64 emit r, g, b, str texture name ("" if none),
                                str alpha ("opaque", "cutout" or "blend"),
                                str material file as written ("" if none)
-                               if a file: u32 param count, then per param given, in
+                               if a file: str origin (as for textures),
+                                          u32 param count, then per param given, in
                                           strcmp order of names: str name,
                                           u32 components (1 or 3), f64 per component
                                           (true 1, false 0)
 u32  marker count
-     per marker:  str name, f64 at x, y, z, f64 dir x, y, z
+     per marker:  str name, str object name, f64 at x, y, z, f64 dir x, y, z
 u32  bake count
      per bake:    str texture, str map, str source object, str target object,
                   u32 owner count, u32 owner face per owner,

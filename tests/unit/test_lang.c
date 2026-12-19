@@ -232,6 +232,179 @@ static void test_material_files(void) {
     plob_program_free(p);
 }
 
+/* a host over named strings: a path is its own id */
+typedef struct files_host {
+    const char *names[8];
+    const char *data[8];
+} files_host;
+
+static int files_resolve(void *user, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
+    files_host *h = (files_host *)user;
+    int i;
+    (void)from;
+    for (i = 0; i < 8 && h->names[i]; i++)
+        if (!strcmp(h->names[i], path)) {
+            snprintf(id, idlen, "%s", path);
+            return 0;
+        }
+    snprintf(err, errlen, "no file %s", path);
+    return 1;
+}
+
+static int files_fetch(void *user, const char *id, plob_bytes *out, char *err, size_t errlen) {
+    files_host *h = (files_host *)user;
+    int i;
+    for (i = 0; i < 8 && h->names[i]; i++)
+        if (!strcmp(h->names[i], id)) {
+            out->data = (const uint8_t *)h->data[i];
+            out->size = strlen(h->data[i]);
+            return 0;
+        }
+    snprintf(err, errlen, "gone");
+    return 1;
+}
+
+static files_host FH;
+
+static plob_result *run_files(const char *src, plob_program **pp) {
+    plob_host host;
+    memset(&host, 0, sizeof host);
+    host.user = &FH;
+    host.resolve = files_resolve;
+    host.fetch = files_fetch;
+    *pp = plob_load(src, strlen(src), "scene.plob");
+    return plob_run_with(*pp, PLOB_ALL_STEPS, &host);
+}
+
+static const char *first_error_code(const plob_result *r) {
+    int i;
+    for (i = 0; i < plob_result_diag_count(r); i++)
+        if (plob_result_diag(r, i)->severity == PLOB_ERROR) return plob_result_diag(r, i)->code;
+    return "";
+}
+
+static int find_object(const plob_result *r, const char *name) {
+    int i;
+    for (i = 0; i < plob_result_object_count(r); i++)
+        if (!strcmp(plob_result_object(r, i).name, name)) return i;
+    return -1;
+}
+
+/* imports and instances (spec/operations.md) */
+static void test_models_using_models(void) {
+    static const char *CRATE = "plob3d 0.1\nparam size = 1, range: [0.5, 2]\nmaterial.define 'wood', color: [0.6, 0.4, 0.2]\n"
+                               "add.cube size: size\nmaterial 'wood'\nmarker 'top', at: [0, 0, size / 2], dir: '+z'\n";
+    static const char *PAIR = "plob3d 0.1\nobject 'a'\nadd.cube size: 1\nobject 'b'\nadd.cube size: 0.5, at: [3, 0, 0]\n"
+                              "object 'helper', export: false\nadd.cube size: 9\n";
+    static const struct {
+        const char *what, *src, *code;
+    } errs[] = {
+        {"edit an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nextrude 0.1\n", "instance"},
+        {"falloff on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmove [1, 0, 0], falloff: 1\n", "instance"},
+        {"individual pivot", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nscale 2, pivot: 'individual'\n", "instance"},
+        {"missing model", "plob3d 0.1\ninstance 'c', of: 'nope.plob'\n", "unresolved"},
+        {"cycle", "plob3d 0.1\ninstance 'x', of: 'loop_a.plob'\n", "cycle"},
+        {"unknown param", "plob3d 0.1\ninstance 'c', of: 'crate.plob', params: { sise: 2 }\n", "reference"},
+        {"import an unexported object", "plob3d 0.1\nobject 'h', import: 'pair.plob#helper'\n", "arguments"},
+        {"import a missing object", "plob3d 0.1\nobject 'h', import: 'pair.plob#c'\n", "unknown-object"},
+        {"material clash", "plob3d 0.1\nmaterial.define 'wood', color: [1, 0, 0]\nobject 'i', import: 'crate.plob'\n", "redefined"},
+        {"same name twice", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\ninstance 'c', of: 'crate.plob'\n", "redefined"},
+    };
+    plob_program *p;
+    plob_result *r;
+    int i;
+    memset(&FH, 0, sizeof FH);
+    FH.names[0] = "crate.plob", FH.data[0] = CRATE;
+    FH.names[1] = "pair.plob", FH.data[1] = PAIR;
+    FH.names[2] = "loop_a.plob", FH.data[2] = "plob3d 0.1\ninstance 'b', of: 'loop_b.plob'\n";
+    FH.names[3] = "loop_b.plob", FH.data[3] = "plob3d 0.1\ninstance 'a', of: 'loop_a.plob'\n";
+    for (i = 0; i < (int)(sizeof errs / sizeof errs[0]); i++) {
+        r = run_files(errs[i].src, &p);
+        if (strcmp(first_error_code(r), errs[i].code) != 0) {
+            printf("FAIL models using models, %s: expected %s, got '%s'\n", errs[i].what, errs[i].code, first_error_code(r));
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    /* instances: transforms, params, one run per file and params */
+    r = run_files("plob3d 0.1\ninstance 'c1', of: 'crate.plob', at: [2, 0, 0]\ninstance 'c2', of: 'crate.plob', at: [4, 0, 0], params: { size: 2 }\n"
+                  "rotate 'z', 90\ninstance 'c3', of: 'crate.plob', at: [6, 0, 0]\nscale 2, pivot: 'origin'\n",
+                  &p);
+    {
+        int c1 = find_object(r, "c1"), c2 = find_object(r, "c2"), c3 = find_object(r, "c3");
+        plob_object o2 = c2 >= 0 ? plob_result_object(r, c2) : plob_result_object(r, 0), o3 = c3 >= 0 ? plob_result_object(r, c3) : o2;
+        plob_mesh m;
+        if (!plob_result_ok(r) || c1 < 0 || c2 < 0 || c3 < 0 || o2.kind != PLOB_OBJECT_INSTANCE) {
+            printf("FAIL instances: %s\n", first_error_code(r));
+            failures++;
+        } else {
+            plob_result_object_mesh(plob_result_instance_result(r, c2), 0, &m);
+            if (!(o2.transform[0] == 0 && o2.transform[1] == -1 && o2.transform[4] == 1 && o2.transform[3] == 4) || o2.mirrored ||
+                !(o3.transform[0] == 2 && o3.transform[3] == 12) || plob_result_instance_result(r, c1) != plob_result_instance_result(r, c3) ||
+                plob_result_instance_result(r, c1) == plob_result_instance_result(r, c2) || m.nverts != 8 || m.positions[0] != -1 ||
+                plob_result_instance(r, c2).nparams != 1 || strcmp(plob_result_instance(r, c2).param_names[0], "size")) {
+                printf("FAIL instances: transforms, params or caching\n");
+                failures++;
+            }
+        }
+        {
+            plob_flat fl;
+            plob_result_flatten(r, &fl);
+            if (fl.tris.ntris != 36 || fl.nmaterials < 1 || strcmp(fl.materials[fl.tri_material[0]], "wood")) {
+                printf("FAIL flatten: %d triangles\n", fl.tris.ntris);
+                failures++;
+            }
+        }
+    }
+    {
+        char err[300];
+        const char *bh = plob_result_build_hash(r, err, sizeof err);
+        if (!bh || plob_result_dependency_count(r) != 1 || plob_result_dependency(r, 0).kind != PLOB_REF_MODEL) {
+            printf("FAIL build hash with models (%s, %d dependencies)\n", bh ? bh : err, plob_result_dependency_count(r));
+            failures++;
+        }
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    /* imports: copied, placed, markers and materials along; '#' picks an object; prefix renames */
+    r = run_files("plob3d 0.1\nmaterial.define 'wood', color: [1, 0, 0]\nobject 'i', import: 'crate.plob', at: [0, 0, 1], scale: 2, prefix: 'crate_'\n"
+                  "object 'j', import: 'pair.plob#b', rotate: [0, 0, 180]\n",
+                  &p);
+    {
+        int oi = find_object(r, "i"), oj = find_object(r, "j"), k, found = 0;
+        plob_mesh m;
+        double zmax = -1e9, xmin = 1e9;
+        if (!plob_result_ok(r) || oi < 0 || oj < 0) {
+            printf("FAIL imports: %s\n", first_error_code(r));
+            failures++;
+        } else {
+            plob_result_object_mesh(r, oi, &m);
+            for (k = 0; k < m.nverts; k++) zmax = m.positions[3 * k + 2] > zmax ? m.positions[3 * k + 2] : zmax;
+            if (m.nverts != 8 || zmax != 2 || strcmp(m.materials[m.face_material[0]], "crate_wood")) {
+                printf("FAIL import: placement or materials\n");
+                failures++;
+            }
+            for (k = 0; k < plob_result_marker_count(r); k++) {
+                plob_marker mk = plob_result_marker(r, k);
+                if (!strcmp(mk.name, "top") && mk.object == oi && mk.at[2] == 2 && mk.dir[2] == 1) found = 1;
+            }
+            if (!found) {
+                printf("FAIL import: the marker\n");
+                failures++;
+            }
+            plob_result_object_mesh(r, oj, &m);
+            for (k = 0; k < m.nverts; k++) xmin = m.positions[3 * k] < xmin ? m.positions[3 * k] : xmin;
+            if (m.nverts != 8 || !(xmin < -3.2 && xmin > -3.3)) {
+                printf("FAIL import of one object: %d vertices, x from %g\n", m.nverts, xmin);
+                failures++;
+            }
+        }
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 /* tangents (spec/output.md): along +u, perpendicular to the normal, w by the UV handedness */
 static void test_tangents(void) {
     static const char *const srcs[2] = {"plob3d 0.1\nadd.cube size: 1\nuv.box\n",
@@ -318,6 +491,7 @@ int main(void) {
     test_references();
     test_material_files();
     test_tangents();
+    test_models_using_models();
     expect_error("absolute path", "plob3d 0.1\ntexture 't', file: '/tmp/t.png'\n", "path", 2);
     expect_error("backslash in a path", "plob3d 0.1\ntexture 't', file: 'a\\\\t.png'\n", "path", 2);
     expect_error("'#' in a path", "plob3d 0.1\ntexture 't', file: 'a#b.png'\n", "path", 2);

@@ -11,7 +11,20 @@ if needed (operations.md). Every operation works on the current object's mesh, s
 groups. Each object keeps its own mesh and selection. The tables below, the cursor, the seed
 and mirror editing are shared. An object has an *export* flag (true unless created with `export: false`)
 that tells consumers whether it belongs in the exported model or is a helper such as a
-high-poly bake source. Objects that end the run without vertices aren't part of the result.
+high-poly bake source. Objects that end the run without vertices aren't part of the result,
+except instances.
+
+An object is a **mesh** or an **instance** (`instance`, operations.md): a model placed by
+reference, with no mesh of its own. Every object has a **transform**, a 3x4 matrix
+`M = [a b c t]` (rows x, y, z; a point p goes to `A·p + t`). A mesh's is the identity (its
+vertices are in world space); an instance's places the model. Operations that edit geometry
+fail on an instance (`instance`).
+
+**Params** (`param name = value, range: [lo, hi]`): constants a file that imports or places this
+one may give other values (`params:`). A param is a number, `true`/`false` or `[x, y, z]`,
+written without names; given a value of the same kind by the referencing file, it takes it.
+`range` tells tools the useful span. A params value the file doesn't have, or of another kind,
+is an error of this file (`arguments`), which the referencing step reports.
 
 **Vertices**: an array of positions (binary64 x, y, z).
 
@@ -56,7 +69,8 @@ edges are kept as vertex pairs. At the start the kind is *face* and the set is e
 off, or on across a plane `axis = at` (`symmetry`); initially off. It isn't part of the result.
 **Expectations**:
 `closed` (false) and `maxTris` (none). **Allowed codes**: warnings downgraded to info.
-**Markers**: named points with an optional direction.
+**Markers**: named points with an optional direction, each belonging to the object that was
+current when it was made. Names are unique per object.
 
 **Groups**: named sets of elements that the most recent modeling operation exposes to
 `select.last`, such as `sides` after `extrude`.

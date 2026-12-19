@@ -1,22 +1,26 @@
 # Files a model uses
 
-A model can name other files: images (`texture 'x', file: '...'`) and material files
-(`material.define 'x', from: '...'`); a material file can name images (`image('...')`). This
+A model can name other files: images (`texture 'x', file: '...'`), material files
+(`material.define 'x', from: '...'`) and other models (`object 'x', import: '...'`,
+`instance 'x', of: '...'`); a material file can name images (`image('...')`). This
 chapter says how a file refers to them, how an engine gets them without reading files itself,
 how images are decoded, and how the build hash covers them.
 
 ## References
 
 A **path argument** (a parameter of type *path* in [operations.md](operations.md): `texture`'s
-`file` and `material.define`'s `from`; in a material file, `image`'s path) must be written as a
-**string literal**, not an expression, so the files a model uses are known from its text. The
-**references** of a file are its path arguments in text order, each with its kind (*image* or
-*material*) and its path as written.
+`file`, `material.define`'s `from`, `object`'s `import` and `instance`'s `of`; in a material
+file, `image`'s path) must be written as a **string literal**, not an expression, so the files a
+model uses are known from its text, whatever its params. The **references** of a file are its
+path arguments in text order, each with its kind (*image*, *material* or *model*) and its path as
+written. In `import:`, a `#` ends the path and names one object of the model
+(`'parts/hull.plob#low'`); the reference is the path before it.
 
 A path must follow these rules, or loading fails with `path` at the argument:
 
 - it isn't empty and doesn't start with `/` (paths are relative to the file that names them);
-- it contains no `\`, no `:` (drive letters, URLs), no `#` (reserved) and no control characters;
+- it contains no `\`, no `:` (drive letters, URLs), no `#` (it names an object in `import:`) and
+  no control characters;
 - its segments, separated by `/`, aren't empty, and none is `.`; `..` is allowed.
 
 Paths are kept exactly as written. Hashes use them as written.
@@ -38,7 +42,7 @@ exactly, including case, and that the file stays inside the project (the nearest
 the model that contains `.git`).
 
 Running a model reads the material files it defines materials from (`material.define ...,
-from:`, at that step), and no images. A bake reads the file textures it samples
+from:`) and the models it imports or places (and theirs), each at its step, and no images. A bake reads the file textures it samples
 ([bake.md](bake.md)), evaluating a material file reads the images it uses, and the build hash
 reads every reference, transitively.
 
@@ -94,8 +98,9 @@ str  path as written
 str  content hash                      16 lowercase hex digits
 ```
 
-The **content hash** of an image is the FNV-1a 64 of its bytes. That of a material file covers
-the files it uses too, so the build hash changes when an image a material uses does:
+The **content hash** of an image is the FNV-1a 64 of its bytes. Those of material files and
+models cover the files they use too, so the build hash changes when an image a material uses
+does, or a prop placed in a scene, three references deep:
 
 ```
 str  "plobmat-content"
@@ -103,3 +108,12 @@ str  bytes hash                        FNV-1a 64 of the file's bytes, 16 lowerca
 u32  reference count                   the material file's references
      per reference, in text order: str kind, str path as written, str content hash
 ```
+
+A model's is the same with `"plob3d-content"` and the model's references (whatever params it is
+given: paths are literals). Computing a build hash reads every file it covers once; a file that
+leads back to itself is an error.
+
+## Versions
+
+All the models of one run declare the same version, and all its material files the same material
+version: a referenced file declaring another is the error `version` at the referencing step.

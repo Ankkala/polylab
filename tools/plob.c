@@ -118,9 +118,19 @@ static void summary(FILE *o, plob_result *r, const plob_program *p) {
         }
         fprintf(o, "\n");
     }
+    for (i = 0; i < plob_result_object_count(r); i++) { /* placed models */
+        plob_object ob = plob_result_object(r, i);
+        plob_instance in;
+        if (ob.kind != PLOB_OBJECT_INSTANCE) continue;
+        in = plob_result_instance(r, i);
+        fprintf(o, "instance %s of %s at [%.4g, %.4g, %.4g]%s\n", ob.name, in.path, ob.transform[3], ob.transform[7], ob.transform[11],
+                ob.mirrored ? " (mirrored)" : "");
+    }
     for (i = 0; i < plob_result_marker_count(r); i++) {
         plob_marker mk = plob_result_marker(r, i);
-        fprintf(o, "marker %s at [%.4g, %.4g, %.4g]\n", mk.name, mk.at[0], mk.at[1], mk.at[2]);
+        if (plob_result_object_count(r) > 1 && mk.object >= 0)
+            fprintf(o, "marker %s (%s) at [%.4g, %.4g, %.4g]\n", mk.name, plob_result_object(r, mk.object).name, mk.at[0], mk.at[1], mk.at[2]);
+        else fprintf(o, "marker %s at [%.4g, %.4g, %.4g]\n", mk.name, mk.at[0], mk.at[1], mk.at[2]);
     }
 }
 
@@ -231,7 +241,8 @@ static int cmd_deps(int argc, char **argv) {
                             if (!strcmp(plob_result_dependency(r, q).id, f)) depth++, f = plob_result_dependency(r, q).from;
                         break;
                     }
-                printf("  %s  %*s%-8s %s -> %s\n", d.hash, 2 * depth, "", d.kind == PLOB_REF_MATERIAL ? "material" : "image", d.path, d.id);
+                printf("  %s  %*s%-8s %s -> %s\n", d.hash, 2 * depth, "", d.kind == PLOB_REF_MATERIAL ? "material" : d.kind == PLOB_REF_MODEL ? "model" : "image",
+                       d.path, d.id);
             }
         }
         plob_result_free(r);

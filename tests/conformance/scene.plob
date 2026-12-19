@@ -1,0 +1,17 @@
+plob3d 0.1
+# Conformance: a scene of placed models. Instances (transforms composed by later steps, params,
+# a mirrored one, a nested one) and imports (placed, prefixed, one object by '#'), so the
+# object transforms, the reference rules and the hashes of instances are pinned.
+add.plane size: [6, 4]
+
+instance 'a', of: 'props/crate.plob', at: [-2, 0, 0]
+instance 'b', of: 'props/crate.plob', at: [-1, 0, 0], params: { size: 0.8 }
+rotate [0, 0, 1], 30, pivot: 'bounds'
+scale [1, 1, 0.5], pivot: 'origin'
+instance 'c', of: 'props/crate.plob', at: [0, 1, 0], scale: [-1, 1, 1]
+moveTo [0.5, 1.5, 0]
+instance 'pile', of: 'props/stack.plob', at: [1.5, -1, 0], rotate: [0, 0, 90]
+
+material.define 'wood', color: [0.9, 0.1, 0.1]
+object 'copy', import: 'props/stack.plob', at: [2.5, 1, 0], prefix: 'stack_'
+object 'grip', import: 'props/crate.plob#handle', at: [-2, -1.5, 0], rotate: [0, 0, 45], prefix: 'crate_'

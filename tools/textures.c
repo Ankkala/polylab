@@ -62,7 +62,7 @@ static void load_material_file(tex_entry *e, const plob_result *r, int mat, cons
     e->info.tile[1] = mt.tile[1];
     e->info.space = "srgb";
     e->info.key = -1;
-    if (tools_resolve(model, mt.file, e->path, sizeof e->path, err, sizeof err) != 0) snprintf(e->path, sizeof e->path, "%s", mt.file);
+    if (tools_resolve(mt.origin ? mt.origin : model, mt.file, e->path, sizeof e->path, err, sizeof err) != 0) snprintf(e->path, sizeof e->path, "%s", mt.file);
     if (mat_preview(plob_result_material_file(r, mat), MATFILE_PREVIEW, &e->img, err, sizeof err) != 0) {
         e->status = TEX_UNREADABLE;
         snprintf(e->note, sizeof e->note, "material '%s' (%s): %s (magenta checker)", mt.name, mt.file, err);
@@ -106,15 +106,18 @@ void texset_load(texset *ts, const plob_result *r, const char *model, const char
         tex_entry *e = &ts->t[i];
         char err[256], id[1200];
         e->info = plob_result_texture(r, i);
+        const char *base = e->info.origin ? e->info.origin : model; /* an imported texture: relative to its model */
         if (e->info.file) {
-            texture_file_path(model, e->info.file, e->path, sizeof e->path);
-            if (tools_resolve(model, e->info.file, id, sizeof id, err, sizeof err) != 0) { /* the path rules, on disk */
+            texture_file_path(base, e->info.file, e->path, sizeof e->path);
+            if (tools_resolve(base, e->info.file, id, sizeof id, err, sizeof err) != 0) { /* the path rules, on disk */
                 e->status = TEX_MISSING;
                 snprintf(e->note, sizeof e->note, "texture '%s': %s (magenta checker)", e->info.name, err);
                 placeholder(e, 0xff00ff, 0x202020);
                 continue;
             }
-        } else baked_texture_path(model, bake_dir, e->info.name, e->path, sizeof e->path);
+        } else if (e->info.origin) /* baked by the model it comes from */
+            baked_texture_path(e->info.origin, NULL, e->info.origin_name, e->path, sizeof e->path);
+        else baked_texture_path(model, bake_dir, e->info.name, e->path, sizeof e->path);
         if (rn_png_load_ex(e->path, e->info.key, &e->img, err, sizeof err) == 0) {
             e->status = TEX_LOADED;
             if ((e->info.width && e->info.width != e->img.w) || (e->info.height && e->info.height != e->img.h))

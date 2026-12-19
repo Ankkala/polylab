@@ -167,6 +167,14 @@ library evaluates it on the CPU, so every consumer gets the same maps.
   reads only the file's header, because its tile sets the repeat of world-space UVs; pixels are
   evaluated by whoever needs them (renders, exports, bakes), at the resolution they need. The
   result hash covers the reference and params; the build hash adds the files' content.
+- **Models use models** two ways, as in Blender: an *import* copies geometry in (Append), an
+  *instance* places a model by reference with a 3x4 transform (Link). Instances keep each prop a
+  single asset, so a level gets a fix to its crate, and they map directly onto engine scene
+  instances and glTF nodes. The transform is stored as a matrix, not as at/rotate/scale, so
+  composing operations (scale, rotate, scale) never loses anything; mirroring is allowed and
+  flagged. Referenced models run once per file and params, and a cycle is an error.
+- **Params** make a file a family of assets (`param size = 0.6`), set where it is used. Paths stay
+  literals, so params never change which files a model uses.
 - **Our own tangents.** Normal maps need a tangent frame that the baker, the exporter and the
   engine agree on. Matching MikkTSpace bit for bit would tie the format to one implementation's
   details; instead the library defines per-vertex tangents (spec/output.md), bakes normal maps in
@@ -176,10 +184,8 @@ library evaluates it on the CPU, so every consumer gets the same maps.
 
 Designs that are agreed in direction but not built yet live in `docs/design/`, as proposals:
 
-- [references.md](docs/design/references.md): files that use other files. Models import models
-  as editable geometry or place them as instances (props in a scene), models use material files,
-  materials use images. The library still reads no files: the host supplies referenced bytes
-  through a resolver, and the library decodes images itself so results stay deterministic.
+- [references.md](docs/design/references.md): files that use other files (built: imports,
+  instances, material files, images through the host's resolver).
 - [materials.md](docs/design/materials.md): the material language (its core is built, above),
   then models that use materials, materials inside materials, and the Studio material view.
 

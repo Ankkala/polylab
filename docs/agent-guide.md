@@ -274,6 +274,35 @@ projections (`uv.box`, `uv.planar`, `uv.cylinder`) so the material shows at its 
 occlusion-roughness-metallic, with tangents). A bake from a high object in material files
 samples them with filtering, so a low-poly atlas can carry brick, its normals and roughness.
 
+## Scenes: props, imports and instances
+
+A model can use other models (paths relative to the file, see `tests/conformance/scene.plob`):
+
+```
+instance 'crate_1', of: 'props/crate.plob', at: [2, 0, 0]               # placed, not copied
+instance 'crate_2', of: 'props/crate.plob', at: [3.2, 0, 0], params: { size: 0.8 }
+rotate 'z', 15                                     # an instance moves as a whole
+object 'cart', import: 'props/cart.plob', at: [0, 4, 0], prefix: 'cart_'   # copied in, editable
+object 'wheel', import: 'props/cart.plob#wheel'                          # one object of it
+```
+
+- **Instance** when the prop stays a prop: a crate in a level. It is an object with a transform;
+  `move`, `rotate`, `scale` and `moveTo` move it (pivot `'median'` is its origin, `'bounds'` its
+  middle), and anything that edits geometry is an error (`instance`). Fix the prop's file and
+  every scene that places it gets the fix. Exports write instances as glTF nodes that share the
+  prop's meshes.
+- **Import** when you want to change the copy: it becomes this file's geometry, placed by `at`,
+  `rotate`, `scale`. Its materials and textures come along; `prefix:` renames them when the names
+  clash with this file's (`redefined`). Markers come along (a nested instance's as
+  `lower.top`), and the copied faces are left selected.
+- **Params** make one prop file serve many variants: `param size = 0.6, range: [0.3, 1.2]` at
+  the top of the prop, `params: { size: 0.8 }` where it's used. Each set of params is its own
+  asset; the prop runs once per set however often it is placed.
+- Markers belong to the object that was current when they were made (`marker 'socket', at: ...`
+  after `object 'turret'`), so placing a prop places its attachment points too.
+- `plob check` lists the instances; `plob render` draws them (in their materials' plain colors);
+  `plob deps` lists every file a scene uses, nested.
+
 ## Diagnostics you'll meet
 
 | code | meaning, and what to do |
@@ -281,6 +310,8 @@ samples them with filtering, so a low-poly atlas can carry brick, its normals an
 | `expect` | your selection count changed: look at the render, fix the predicate |
 | `empty-selection` | nothing matched: check positions against the grids |
 | `unknown-option` | misspelled option. The message suggests the right one. |
+| `instance` | the current object is an instance: switch to a mesh object (`object 'main'`), or import the model to edit it |
+| `reference` | the model a step imports or places has an error: the message gives its file and line |
 | `topology` | the operation can't work on this selection (e.g. a loop cut whose ring leaves the plane: use `near:` or `selected: true`) |
 | `non-manifold-edge`, `flipped`, `zero-area` | the step broke the mesh. Undo the idea or change the selection. |
 | `non-planar`, `coincident`, `bowtie`, `inverted` | warnings: usually a sign of a wrong pivot or a fold. `allow 'code'` silences one on purpose. |

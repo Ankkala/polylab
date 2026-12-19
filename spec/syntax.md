@@ -36,7 +36,8 @@ Blank lines and comment-only lines are ignored.
 ```ebnf
 file        = { blank } version { statement } ;
 version     = "plob3d" number NEWLINE ;                 (* number's text is the version, e.g. 0.1 *)
-statement   = ( let | operation ) NEWLINE ;
+statement   = ( let | param | operation ) NEWLINE ;
+param       = "param" name "=" expr [ "," arguments ] ;
 let         = "let" binding { "," binding } ;
 binding     = name "=" expr ;
 operation   = opname [ arguments ] ;
@@ -72,6 +73,9 @@ in an operation.
 The first statement, after any blank or comment lines, must be `plob3d` followed by the version
 number. Its source text is compared exactly with the versions the engine implements: `0.1` and
 `0.10` are different versions. A missing or unknown version is the error `version`.
+
+A model can declare params: `param name = value, range: [lo, hi]` (model.md), a statement like
+`let` whose value a referencing file may replace.
 
 A material file starts with `plobmat` and its own version instead, and has the statements of
 [materials.md](materials.md) (`graph`, `param`, `let`, `output`) in place of operations.

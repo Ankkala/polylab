@@ -93,7 +93,7 @@ PLOB_API plob_step_info plob_program_step(const plob_program *p, int step); /* 1
 
 /* References: the other files a file uses, known from its text (paths are string literals), in
  * text order. A host can fetch them, or declare them as dependencies, before running. */
-typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1, PLOB_REF_MATERIAL = 2 } plob_ref_kind;
+typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1, PLOB_REF_MATERIAL = 2, PLOB_REF_MODEL = 3 } plob_ref_kind;
 typedef struct plob_reference {
     plob_ref_kind kind;
     const char *path;      /* as written: relative to the file, '/' separators */
@@ -146,9 +146,14 @@ PLOB_API const plob_diag *plob_result_diag(const plob_result *r, int i);
  * current object: the one the last step worked on. The plob_result_object_* forms take an
  * index 0 .. plob_result_object_count() - 1. */
 
+enum { PLOB_OBJECT_MESH = 0, PLOB_OBJECT_INSTANCE = 1 };
 typedef struct plob_object {
     const char *name;
     int exported;              /* 0 for bake sources and helpers (`object 'x', export: false`) */
+    int kind;                  /* PLOB_OBJECT_MESH, or PLOB_OBJECT_INSTANCE: a placed model */
+    double transform[12];      /* 3x4 row-major: p' = (t0 x + t1 y + t2 z + t3, t4 .. t7, t8 .. t11);
+                                * identity for meshes, whose vertices are in world space */
+    int mirrored;              /* the transform's determinant is negative: reverse the winding */
 } plob_object;
 PLOB_API int plob_result_object_count(const plob_result *r);
 PLOB_API plob_object plob_result_object(const plob_result *r, int i);
@@ -157,6 +162,21 @@ PLOB_API const char *plob_result_current_object_name(const plob_result *r); /* e
 /* Mirror editing (`symmetry`) as the run left it: 1 when on, with the plane: axis (0 x, 1 y, 2 z)
  * = at; 0 when off (axis -1). An editing mode for tools to show, not part of the model. */
 PLOB_API int plob_result_symmetry(const plob_result *r, int *axis, double *at);
+
+/* An instance (spec/operations.md, `instance`): the model it places, and that model's result,
+ * run once per file and params for the lifetime of r (owned by r; don't free it). A consumer
+ * walks instances recursively, or takes everything as one soup with plob_result_flatten. */
+typedef struct plob_instance {
+    const char *path;          /* as written */
+    const char *id;            /* the host's id */
+    int nparams;               /* the params given, sorted by name */
+    const char *const *param_names;
+    const int *param_ncomp;    /* 1, or 3 for [x, y, z] */
+    const double *param_values;/* 3 per param */
+} plob_instance;
+PLOB_API plob_instance plob_result_instance(const plob_result *r, int obj);
+PLOB_API plob_result *plob_result_instance_result(const plob_result *r, int obj);
+
 
 /* The polygon mesh as modeled. */
 typedef struct plob_mesh {
@@ -197,6 +217,9 @@ typedef struct plob_texture {
     int baked;                 /* produced by a bake step of this file */
     const char *space;         /* "srgb" (default) or "linear": what the file's samples mean */
     int key;                   /* palette index that is transparent, or -1 */
+    const char *origin;        /* imported: the id of the model that declared it (file is relative to
+                                * it, and a bake target was baked there); NULL for this file */
+    const char *origin_name;   /* imported: its name in that model (before a prefix) */
 } plob_texture;
 PLOB_API int plob_result_texture_count(const plob_result *r);
 PLOB_API plob_texture plob_result_texture(const plob_result *r, int i);
@@ -217,6 +240,7 @@ typedef struct plob_material {
                                 * consumers that don't evaluate material files
                                 * (plob_result_material_file gives it) */
     double tile[2];            /* the material file's tile in meters (0 without a file) */
+    const char *origin;        /* imported: the id of the model that defined it (file is relative to it) */
 } plob_material;
 PLOB_API int plob_result_material_count(const plob_result *r);
 PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_result_material_count */
@@ -239,6 +263,7 @@ PLOB_API uint32_t plob_result_object_edge_flags(const plob_result *r, int obj, i
 /* Markers: named points (attachment points, pivots). */
 typedef struct plob_marker {
     const char *name;
+    int object;                /* the object it belongs to (index), or -1 if that object is empty */
     double at[3];
     double dir[3];             /* unit, or zero when not given */
 } plob_marker;
@@ -263,6 +288,18 @@ typedef struct plob_tris {
 } plob_tris;
 PLOB_API void plob_result_tris(plob_result *r, plob_tris *out);
 PLOB_API void plob_result_object_tris(plob_result *r, int obj, plob_tris *out);
+
+/* Every exported object as one triangle soup, instances placed (recursively): normals by the
+ * inverse transpose, tangents by the transform, and the winding reversed where a transform
+ * mirrors. Materials are merged by name. Cached in r. */
+typedef struct plob_flat {
+    plob_tris tris;            /* source_vert and tri_face are -1 */
+    const int *tri_material;   /* per triangle: index into materials */
+    const int *tri_object;     /* per triangle: the object of r it comes from (an instance's index for its geometry) */
+    int nmaterials;
+    const char *const *materials;
+} plob_flat;
+PLOB_API void plob_result_flatten(plob_result *r, plob_flat *out);
 
 /* ------------------------------------------------------------------ baking
  *
@@ -933,6 +970,13 @@ typedef struct stmt {
     int step;             /* op: 1-based step number */
 } stmt;
 
+typedef struct pl_param {
+    const char *name;
+    int nc, is_switch, has_range, overridden;
+    double v[3], range[2];
+    int line;
+} pl_param;
+
 typedef struct program {
     pl_arena arena;
     const char *filename;
@@ -947,6 +991,14 @@ typedef struct program {
     env *globals;
     int nrefs, caprefs;   /* references to other files, in text order (spec/files.md) */
     plob_reference *refs;
+    /* a model's params (`param`), and the values a referencing file gives them (bound in their
+     * place by pl_bind_program) */
+    int nparams;
+    struct pl_param *params;
+    int nover;
+    const char **ov_names;
+    int *ov_nc;
+    double *ov_vals;      /* 3 per override */
     /* diagnostics from loading */
     int ndiags, capdiags;
     plob_diag *diags;
@@ -992,6 +1044,7 @@ PLOB_INTERNAL int op_param_index(const opdef *d, const char *name);
 typedef struct marker {
     const char *name;
     v3 at, dir;
+    int obj;              /* the object it belongs to (c->objs index) */
 } marker;
 
 typedef struct matdef {
@@ -1005,6 +1058,9 @@ typedef struct matdef {
      * its tile, and the params given, sorted by name (for the hash) */
     const char *file;
     plob_mat *mat;
+    int mat_borrowed;     /* mat belongs to an imported model's result */
+    const char *origin;   /* the id of the file that defined it, NULL for this file */
+    const char *origin_path; /* the import that brought it, as written in this file (hashed) */
     double tile[2];
     int nparams;
     const char **pnames;
@@ -1018,16 +1074,33 @@ typedef struct pl_texture {
     int w, h;             /* declared size, 0 when not given */
     double tile[2];       /* meters per repeat for world projections */
     int baked;
+    const char *origin;   /* the id of the file that declared it, NULL for this file */
+    const char *origin_name; /* its name there (before an import's prefix), NULL: name */
+    const char *origin_path; /* the import that brought it, as written in this file (hashed) */
     int linear;           /* space: 'linear' (else sRGB) */
     int key;              /* transparent palette index, or -1 */
 } pl_texture;
+
+enum { PL_OBJ_MESH = 0, PL_OBJ_INSTANCE = 1 };
 
 typedef struct pl_object {
     const char *name;
     int exported;
     mesh m;               /* holds the mesh while the object isn't current (the current one is
                              in pl_ctx.m) */
+    int kind;             /* PL_OBJ_* */
+    double xf[12];        /* the object's transform, 3x4 row-major (identity for meshes) */
+    /* an instance: the model it places (path as written, the host's id, the params given sorted
+     * by name), and that model's result (owned by the run's reference cache) */
+    const char *ref_path, *ref_id;
+    int nparams;
+    const char **pnames;
+    int *pncomp;
+    double *pvals;
+    plob_result *ref;
 } pl_object;
+
+struct pl_refcache; /* refs.c: referenced models run once per file and params */
 
 /* A recorded bake: snapshots of the target object (with its owner faces) and of the source
  * object as they were at the bake step. Computed later by plob_bake (bake.c). */
@@ -1096,6 +1169,7 @@ typedef struct pl_ctx {
     v3 cursor;
     uint64_t seed;
     const char *matversion; /* the version of the run's material files (one per run) */
+    struct pl_refcache *refs; /* models this run references (shared with nested runs) */
     int sym_axis;     /* mirror editing (`symmetry`): plane axis = sym_at, or -1 when off */
     double sym_at;
 
@@ -1143,6 +1217,22 @@ PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *from, const char *
                                   size_t idlen, char *err, size_t errlen); /* from: the referencing file's id, NULL for the root */
 PLOB_INTERNAL plob_result *pl_ctx_result(pl_ctx *c);     /* the result a running context belongs to */
 PLOB_INTERNAL const char *pl_mat_version(const plob_mat *m); /* mat.c */
+/* refs.c: imports and instances (spec/operations.md) */
+PLOB_INTERNAL struct pl_refcache *pl_refcache_new(const char *version, const char *root_id);
+PLOB_INTERNAL void pl_refcache_free(struct pl_refcache *rc);
+PLOB_INTERNAL int pl_instance_allows(const char *opname);
+PLOB_INTERNAL int pl_instance_transform(pl_ctx *c, const char *opname);
+PLOB_INTERNAL void pl_import(pl_ctx *c, int obj, const char *path);
+PLOB_INTERNAL void pl_object_identity(double *xf);
+PLOB_INTERNAL int pl_add_object(pl_ctx *c, const char *name);
+/* run a referenced program inside a run (engine.c) */
+PLOB_INTERNAL plob_result *pl_run_nested(const plob_program *p, const plob_host *host, struct pl_refcache *rc);
+PLOB_INTERNAL const program *pl_program_of(const plob_program *p);
+PLOB_INTERNAL plob_program *pl_load_with(const char *src, size_t len, const char *filename, int nover, const char *const *names,
+                                         const int *nc, const double *vals);
+PLOB_INTERNAL int pl_result_visible_index(const plob_result *r, int obj); /* c->objs index -> object index, or -1 */
+PLOB_INTERNAL pl_arena *pl_result_out(plob_result *r);
+PLOB_INTERNAL void **pl_result_flat(plob_result *r);
 PLOB_INTERNAL const mesh *pl_object_mesh(const pl_ctx *c, int obj);
 PLOB_INTERNAL void pl_switch_object(pl_ctx *c, int obj);
 /* meters per texture repeat for world-space UV projections of face f (its material's texture's
@@ -1342,6 +1432,7 @@ PLOB_INTERNAL void op_uv_move(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_scale(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_rotate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_object(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_instance(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_texture(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g);
@@ -4087,6 +4178,11 @@ static void parse_stmt(parser *P, stmt ***stmts, int *n, int *cap) {
         }
         perr(P, t, "a material file has `let`, `param`, `graph` and `output` statements, not '%.*s'", t->len, t->s);
     }
+    if (P->p->kind == PL_PROG_MODEL && t->len == 5 && !memcmp(t->s, "param", 5)) { /* `param name = value, range:` */
+        parse_mat_stmt(P, stmts, n, cap);
+        if (peek(P)->t != TK_NL && peek(P)->t != TK_EOF) perr(P, peek(P), "expected the end of the line, found %s", tok_desc(peek(P), b, sizeof b));
+        return;
+    }
     if (t->len == 3 && !memcmp(t->s, "let", 3)) {
         next(P);
         for (;;) {
@@ -5255,7 +5351,14 @@ const char *pl_path_problem(const char *s) {
 
 /* A path argument: a string literal that follows the path rules, recorded as a reference. */
 static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, const char *path) {
-    const char *why;
+    const char *why, *hash = strchr(path, '#');
+    if (hash && !strcmp(d->name, "object") && a->e->k == E_STR) { /* import: 'file.plob#object' */
+        if (!hash[1]) {
+            prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "'%s': name the object after '#', or leave the '#' out", path);
+            return;
+        }
+        path = pl_strndup(&p->arena, path, (size_t)(hash - path));
+    }
     if (a->e->k != E_STR) {
         prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "%s's file must be written as a string literal, so the files a model uses are "
                   "known from its text", d->name);
@@ -5266,11 +5369,105 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
         return;
     }
     PL_RESERVE(plob_reference, p->refs, p->caprefs, p->nrefs + 1);
-    p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL : PLOB_REF_IMAGE;
+    p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL
+                           : !strcmp(d->name, "object") || !strcmp(d->name, "instance") ? PLOB_REF_MODEL : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
     p->refs[p->nrefs].line = a->line;
     p->refs[p->nrefs].step = s->step;
     p->nrefs++;
+}
+
+/* `param name = value, range: [lo, hi]` in a model: a number, true/false or a 3-list, evaluated
+ * without names; an override from the referencing file replaces it (same kind). Bound as a global. */
+static int bind_param(program *p, pl_eval *E, char *errbuf, stmt *s, env *g) {
+    value v;
+    pl_param *pa;
+    int j, k;
+    for (j = 0; j < g->n; j++)
+        if (!strcmp(g->names[j], s->name)) {
+            prog_diag(p, PLOB_ERROR, "redefined", s->line, s->col, "'%s' is already defined (names are constants)", s->name);
+            return 0;
+        }
+    if (!guarded_eval(E, s->init, NULL, &v)) {
+        prog_diag(p, PLOB_ERROR, E->err_code ? E->err_code : "type", E->err_line, E->err_col, "%s", errbuf);
+        return 0;
+    }
+    p->params = (pl_param *)pl_realloc(p->params, sizeof(pl_param) * (size_t)(p->nparams + 1));
+    pa = &p->params[p->nparams];
+    memset(pa, 0, sizeof *pa);
+    pa->name = s->name;
+    pa->line = s->line;
+    pa->is_switch = v.k == V_BOOL;
+    if (v.k == V_NUM || v.k == V_BOOL) {
+        pa->nc = 1;
+        pa->v[0] = v.k == V_NUM ? v.u.n : v.u.b;
+    } else if (v.k == V_LIST && v.u.l->n == 3 && v.u.l->items[0].k == V_NUM && v.u.l->items[1].k == V_NUM && v.u.l->items[2].k == V_NUM) {
+        pa->nc = 3;
+        for (k = 0; k < 3; k++) pa->v[k] = v.u.l->items[k].u.n;
+    } else {
+        prog_diag(p, PLOB_ERROR, "type", s->line, s->col, "a param is a number, true/false or [x, y, z], not a %s", pl_vkind_name(v.k));
+        return 0;
+    }
+    for (j = 0; j < s->nargs; j++) {
+        const arg *a = &s->args[j];
+        value r;
+        if (!a->name || strcmp(a->name, "range") != 0) {
+            prog_diag(p, PLOB_ERROR, "unknown-option", a->line, a->col, "param has one option, range: [lo, hi]");
+            continue;
+        }
+        if (!guarded_eval(E, a->e, NULL, &r) || r.k != V_LIST || r.u.l->n != 2 || r.u.l->items[0].k != V_NUM ||
+            r.u.l->items[1].k != V_NUM || !(r.u.l->items[1].u.n > r.u.l->items[0].u.n) || pa->nc != 1 || pa->is_switch) {
+            prog_diag(p, PLOB_ERROR, "arguments", a->line, a->col, "a number param's range is [lo, hi] with hi > lo");
+            continue;
+        }
+        pa->has_range = 1;
+        pa->range[0] = r.u.l->items[0].u.n;
+        pa->range[1] = r.u.l->items[1].u.n;
+    }
+    for (j = 0; j < p->nover; j++) /* the referencing file's value */
+        if (!strcmp(p->ov_names[j], s->name)) {
+            if (p->ov_nc[j] != pa->nc)
+                prog_diag(p, PLOB_ERROR, "arguments", s->line, s->col, "param '%s' is %s; the referencing file gives %d value%s", s->name,
+                          pa->is_switch ? "true or false" : pa->nc == 3 ? "[x, y, z]" : "a number", p->ov_nc[j], p->ov_nc[j] == 1 ? "" : "s");
+            else {
+                for (k = 0; k < pa->nc; k++) pa->v[k] = pa->is_switch ? (p->ov_vals[3 * j + k] != 0) : p->ov_vals[3 * j + k];
+                pa->overridden = 1;
+            }
+        }
+    p->nparams++;
+    /* the value, as a global */
+    if (pa->nc == 1) {
+        if (pa->is_switch) {
+            v.k = V_BOOL;
+            v.u.b = pa->v[0] != 0;
+        } else {
+            v.k = V_NUM;
+            v.u.n = pa->v[0];
+        }
+    } else {
+        v.k = V_LIST;
+        v.u.l = PL_NEW(&p->arena, vlist, 1);
+        v.u.l->n = 3;
+        v.u.l->items = PL_NEW(&p->arena, value, 3);
+        for (k = 0; k < 3; k++) {
+            v.u.l->items[k].k = V_NUM;
+            v.u.l->items[k].u.n = pa->v[k];
+        }
+    }
+    {
+        const char **nn = PL_NEW(&p->arena, const char *, g->n + 1);
+        value *nv = PL_NEW(&p->arena, value, g->n + 1);
+        if (g->n) {
+            memcpy((void *)nn, g->names, sizeof(char *) * (size_t)g->n);
+            memcpy(nv, g->vals, sizeof(value) * (size_t)g->n);
+        }
+        nn[g->n] = s->name;
+        nv[g->n] = v;
+        g->names = nn;
+        g->vals = nv;
+        g->n++;
+    }
+    return 1;
 }
 
 void pl_bind_program(program *p) {
@@ -5286,6 +5483,11 @@ void pl_bind_program(program *p) {
     E.err = errbuf;
     for (i = 0; i < p->nstmts; i++) {
         stmt *s = p->stmts[i];
+        if (s->k == S_PARAM) { /* a constant a referencing file may give another value */
+            if (!bind_param(p, &E, errbuf, s, g)) continue;
+            cap++;
+            continue;
+        }
         if (s->k == S_LET) {
             int j;
             value v;
@@ -5404,6 +5606,21 @@ void pl_bind_program(program *p) {
                 }
         }
     }
+    {   /* every value the referencing file gives must name a param */
+        int j, k;
+        for (j = 0; j < p->nover; j++) {
+            for (k = 0; k < p->nparams && strcmp(p->params[k].name, p->ov_names[j]); k++) {
+            }
+            if (k == p->nparams) {
+                char names[300];
+                size_t len = 0;
+                names[0] = 0;
+                for (k = 0; k < p->nparams && len < sizeof names - 40; k++)
+                    len += (size_t)snprintf(names + len, sizeof names - len, "%s%s", k ? ", " : "", p->params[k].name);
+                prog_diag(p, PLOB_ERROR, "arguments", 1, 1, "this file has no param '%s' (it has: %s)", p->ov_names[j], len ? names : "none");
+            }
+        }
+    }
     (void)cap;
 }
 
@@ -5431,7 +5648,11 @@ static const opdef OPS[] = {
     {"symmetry", op_symmetry, 0, "mirror editing on or off: transforms also move the mirror-image vertices",
         {{"axis", T_ENUM, PR, "x|y|z|none"}, {"at", T_NUM, 0, 0}}},
     {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0}}},
-    {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0}}},
+    {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0},
+        {"import", T_PATH, 0, 0}, {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"scale", T_NUM_OR_VEC3, 0, 0}, {"prefix", T_STR, 0, 0},
+        {"params", T_REC, 0, 0}}},
+    {"instance", op_instance, 0, "place a model: a reference with a transform, not a copy", {{"name", T_STR, PR, 0}, {"of", T_PATH, REQ, 0},
+        {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"scale", T_NUM_OR_VEC3, 0, 0}, {"params", T_REC, 0, 0}}},
     {"texture", op_texture, 0, "declare a texture: an image file, or a bake target", {{"name", T_STR, PR, 0}, {"file", T_PATH, 0, 0},
         {"size", T_VEC2, 0, 0}, {"tile", T_NUM_OR_VEC2, 0, 0}, {"space", T_ENUM, 0, "srgb|linear"}, {"key", T_INT, 0, 0}}},
     {"cursorTo", op_cursor_to, 0, "place the 3D cursor", {{"point", T_VEC3, PR, 0}}},
@@ -5662,7 +5883,12 @@ struct plob_result {
     char build_hash[17];
     int ndeps, capdeps;
     plob_dependency *deps;
+    int owns_refs;        /* the root run owns the reference cache */
+    void *flat;           /* plob_result_flatten's (refs.c), in out */
 };
+
+pl_arena *pl_result_out(plob_result *r) { return &r->out; }
+void **pl_result_flat(plob_result *r) { return &r->flat; }
 
 /* ------------------------------------------------------------------ diagnostics */
 
@@ -5783,7 +6009,7 @@ void pl_switch_object(pl_ctx *c, int obj) {
     c->curobj = obj;
 }
 
-static int add_object(pl_ctx *c, const char *name) {
+int pl_add_object(pl_ctx *c, const char *name) {
     pl_object *o;
     PL_RESERVE(pl_object, c->objs, c->capobjs, c->nobjs + 1);
     o = &c->objs[c->nobjs];
@@ -5791,6 +6017,8 @@ static int add_object(pl_ctx *c, const char *name) {
     o->name = pl_strndup(&c->keep, name, strlen(name));
     o->exported = 1;
     mesh_init(&o->m);
+    o->kind = PL_OBJ_MESH;
+    pl_object_identity(o->xf);
     return c->nobjs++;
 }
 
@@ -5813,12 +6041,24 @@ void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv)
     *tv = t >= 0 ? c->textures[t].tile[1] : 1;
 }
 
-/* object 'name' [from: 'other'] [export: false] */
+/* object 'name' [from: 'other' | import: 'file.plob#object', at:, rotate:, scale:, prefix:, params:] [export: false] */
 void op_object(pl_ctx *c, const value *a, const uint8_t *g) {
-    const char *name = opt_str(c, "name", "main"), *from = opt_str(c, "from", NULL);
+    const char *name = opt_str(c, "name", "main"), *from = opt_str(c, "from", NULL), *imp = opt_str(c, "import", NULL);
     int i, found = -1, src = -1;
+    static const char *const place[] = {"at", "rotate", "scale", "prefix", "params"};
     for (i = 0; i < c->nobjs; i++)
         if (!strcmp(c->objs[i].name, name)) found = i;
+    for (i = 0; i < 5 && !imp; i++)
+        if (opt(c, place[i])) pl_fail(c, "arguments", "object's %s: places an import; it needs import:", place[i]);
+    if (imp) {
+        if (from) pl_fail(c, "arguments", "an object is a copy (from:) or an import (import:), not both");
+        if (found >= 0) pl_fail(c, "redefined", "object '%s' already exists; `import:` creates a new object", name);
+        found = pl_add_object(c, name);
+        if (opt(c, "export")) c->objs[found].exported = opt_bool(c, "export", 1);
+        pl_switch_object(c, found);
+        pl_import(c, found, imp);
+        return;
+    }
     if (from) {
         for (i = 0; i < c->nobjs; i++)
             if (!strcmp(c->objs[i].name, from)) src = i;
@@ -5826,7 +6066,7 @@ void op_object(pl_ctx *c, const value *a, const uint8_t *g) {
         if (found >= 0) pl_fail(c, "redefined", "object '%s' already exists; `from:` creates a new object", name);
     }
     if (found < 0) {
-        found = add_object(c, name);
+        found = pl_add_object(c, name);
         if (src >= 0) {
             mesh_init(&c->objs[found].m);
             mesh_copy(&c->objs[found].m, pl_object_mesh(c, src));
@@ -6005,6 +6245,13 @@ static int run_step(pl_ctx *c, const stmt *s) {
         strcmp(d->name, "tag") != 0 && strcmp(d->name, "untag") != 0 && strcmp(d->name, "smooth") != 0 &&
         strcmp(d->name, "flat") != 0 && strcmp(d->name, "symmetry") != 0)
         pl_clear_groups(c);
+    if (c->objs[c->curobj].kind == PL_OBJ_INSTANCE && !pl_instance_allows(d->name))
+        pl_fail(c, "instance", "'%s' is an instance: move, rotate or scale it, or import the model to edit its geometry",
+                c->objs[c->curobj].name);
+    if (c->objs[c->curobj].kind == PL_OBJ_INSTANCE && pl_instance_transform(c, d->name)) { /* moves the whole instance */
+        pl_arena_free(&c->scratch);
+        return c->nerrors == 0;
+    }
     if (c->sym_axis >= 0 && moves_vertices(d->name)) sym = pl_symmetry_begin(c, c->sym_axis, c->sym_at);
     d->run(c, s->bound, s->given);
     if (sym) pl_symmetry_end(c, sym);
@@ -6037,7 +6284,7 @@ static void ctx_init(pl_ctx *c, const program *p) {
     memset(c, 0, sizeof *c);
     c->prog = p;
     mesh_init(&c->m);
-    add_object(c, "main");
+    pl_add_object(c, "main");
     c->curobj = 0;
     pl_material(c, "default");
     c->max_tris = -1;
@@ -6049,8 +6296,8 @@ static void finish_result(plob_result *r) {
     pl_ctx *c = &r->c;
     int i;
     r->vis = PL_NEW(&r->out, int, c->nobjs + 1);
-    for (i = 0; i < c->nobjs; i++)
-        if (pl_object_mesh(c, i)->nv > 0) r->vis[r->nvis++] = i;
+    for (i = 0; i < c->nobjs; i++) /* instances are objects even without vertices */
+        if (pl_object_mesh(c, i)->nv > 0 || c->objs[i].kind == PL_OBJ_INSTANCE) r->vis[r->nvis++] = i;
     r->tris_built = PL_NEW(&r->out, uint8_t, c->nobjs + 1);
     r->tris = PL_NEW(&r->out, plob_tris, c->nobjs + 1);
     r->cnormals = PL_NEW(&r->out, double *, c->nobjs + 1);
@@ -6058,7 +6305,7 @@ static void finish_result(plob_result *r) {
 
 plob_result *plob_run(const plob_program *pp, int last) { return plob_run_with(pp, last, NULL); }
 
-plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *host) {
+static plob_result *run_program(const plob_program *pp, int last, const plob_host *host, struct pl_refcache *rc) {
     plob_result *r = (plob_result *)pl_realloc(NULL, sizeof(plob_result));
     const program *p = &pp->p;
     pl_ctx *c = &r->c;
@@ -6070,6 +6317,11 @@ plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *ho
         r->host = *host;
         r->has_host = 1;
     }
+    if (!rc) { /* the root of a run: referenced models are cached for its lifetime */
+        rc = pl_refcache_new(p->version, p->filename);
+        r->owns_refs = 1;
+    }
+    c->refs = rc;
     for (k = 0; k < p->ndiags; k++) {
         plob_diag *d = diag_push(c);
         *d = p->diags[k];
@@ -6105,6 +6357,35 @@ plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *ho
 
 /* ------------------------------------------------------------------ API: programs */
 
+plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *host) { return run_program(pp, last, host, NULL); }
+
+plob_result *pl_run_nested(const plob_program *pp, const plob_host *host, struct pl_refcache *rc) {
+    return run_program(pp, PLOB_ALL_STEPS, host, rc);
+}
+
+const program *pl_program_of(const plob_program *pp) { return &pp->p; }
+
+/* Load a model with values for its params (a referencing file's `params:`). */
+plob_program *pl_load_with(const char *source, size_t len, const char *filename, int nover, const char *const *names, const int *nc,
+                           const double *vals) {
+    program *p = pl_parse(source, len, filename);
+    plob_program *pp = (plob_program *)pl_realloc(NULL, sizeof(plob_program));
+    int i;
+    pp->p = *p;
+    pl_free(p);
+    pp->p.nover = nover;
+    pp->p.ov_names = PL_NEW(&pp->p.arena, const char *, nover + 1);
+    pp->p.ov_nc = PL_NEW(&pp->p.arena, int, nover + 1);
+    pp->p.ov_vals = PL_NEW(&pp->p.arena, double, 3 * nover + 1);
+    for (i = 0; i < nover; i++) {
+        pp->p.ov_names[i] = pl_strndup(&pp->p.arena, names[i], strlen(names[i]));
+        pp->p.ov_nc[i] = nc[i];
+        memcpy(&pp->p.ov_vals[3 * i], &vals[3 * i], 3 * sizeof(double));
+    }
+    pl_bind_program(&pp->p);
+    return pp;
+}
+
 plob_program *plob_load(const char *source, size_t len, const char *filename) {
     program *p = pl_parse(source, len, filename);
     plob_program *pp = (plob_program *)pl_realloc(NULL, sizeof(plob_program));
@@ -6118,6 +6399,7 @@ void plob_program_free(plob_program *pp) {
     if (!pp) return;
     pl_free(pp->p.diags);
     pl_free(pp->p.refs);
+    pl_free(pp->p.params);
     pl_arena_free(&pp->p.arena);
     pl_free(pp);
 }
@@ -6166,7 +6448,9 @@ void plob_result_free(plob_result *r) {
     pl_free(c->mats);
     {
         int i;
-        for (i = 0; i < c->nmats; i++) plob_mat_free(c->matdefs[i].mat);
+        for (i = 0; i < c->nmats; i++)
+            if (!c->matdefs[i].mat_borrowed) plob_mat_free(c->matdefs[i].mat);
+        if (r->owns_refs) pl_refcache_free(c->refs);
     }
     pl_free(c->matdefs);
     pl_free(c->tags);
@@ -6242,10 +6526,22 @@ plob_object plob_result_object(const plob_result *r, int i) {
     int k = obj_index(r, i);
     memset(&o, 0, sizeof o);
     if (k >= 0) {
-        o.name = r->c.objs[k].name;
-        o.exported = r->c.objs[k].exported;
+        const pl_object *ob = &r->c.objs[k];
+        const double *x = ob->xf;
+        o.name = ob->name;
+        o.exported = ob->exported;
+        o.kind = ob->kind;
+        memcpy(o.transform, ob->xf, sizeof o.transform);
+        o.mirrored = x[0] * (x[5] * x[10] - x[6] * x[9]) - x[1] * (x[4] * x[10] - x[6] * x[8]) + x[2] * (x[4] * x[9] - x[5] * x[8]) < 0;
     }
     return o;
+}
+
+int pl_result_visible_index(const plob_result *r, int obj) {
+    int i;
+    for (i = 0; i < r->nvis; i++)
+        if (r->vis[i] == obj) return i;
+    return -1;
 }
 
 const char *plob_result_current_object_name(const plob_result *r) { return r->c.objs[r->c.curobj].name; }
@@ -6298,6 +6594,8 @@ plob_texture plob_result_texture(const plob_result *r, int i) {
     t.baked = s->baked;
     t.space = s->linear ? "linear" : "srgb";
     t.key = s->key;
+    t.origin = s->origin;
+    t.origin_name = s->origin ? (s->origin_name ? s->origin_name : s->name) : NULL;
     return t;
 }
 
@@ -6319,6 +6617,7 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.alpha = md->defined && md->alpha ? md->alpha : "opaque";
     mt.texture = md->texture >= 0 ? r->c.textures[md->texture].name : NULL;
     mt.file = md->defined ? md->file : NULL;
+    mt.origin = md->defined ? md->origin : NULL;
     if (mt.file) {
         mt.tile[0] = md->tile[0];
         mt.tile[1] = md->tile[1];
@@ -6350,6 +6649,7 @@ plob_marker plob_result_marker(const plob_result *r, int i) {
     plob_marker mk;
     const marker *s = &r->c.markers[i];
     mk.name = s->name;
+    mk.object = pl_result_visible_index(r, s->obj);
     mk.at[0] = s->at.x;
     mk.at[1] = s->at.y;
     mk.at[2] = s->at.z;
@@ -6423,6 +6723,20 @@ static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
 
 plob_result *pl_ctx_result(pl_ctx *c) { return (plob_result *)(void *)c; } /* c is the result's first member */
 
+/* The id of path as named from `from` (NULL: the root); 0 on failure. */
+static int pl_result_resolve(plob_result *r, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
+    if (!r->has_host) {
+        if (err && errlen) snprintf(err, errlen, "no host was given to resolve '%s'", path);
+        return 0;
+    }
+    id[0] = 0;
+    if (r->host.resolve(r->host.user, from ? from : r->prog->filename, path, id, idlen, err, errlen) != 0) {
+        if (err && errlen && !err[0]) snprintf(err, errlen, "can't resolve '%s'", path);
+        return 0;
+    }
+    return 1;
+}
+
 int pl_result_fetch(plob_result *r, const char *from, const char *path, uint8_t **data, size_t *size, char *idout, size_t idlen,
                     char *err, size_t errlen) {
     char id[1024];
@@ -6459,16 +6773,32 @@ static void hex16(uint64_t x, char *out) {
     out[16] = 0;
 }
 
-static const char *ref_kind_name(plob_ref_kind k) { return k == PLOB_REF_IMAGE ? "image" : k == PLOB_REF_MATERIAL ? "material" : "?"; }
+static const char *ref_kind_name(plob_ref_kind k) {
+    return k == PLOB_REF_IMAGE ? "image" : k == PLOB_REF_MATERIAL ? "material" : k == PLOB_REF_MODEL ? "model" : "?";
+}
 
 /* The content hash of a reference (spec/files.md) into hx, listing it and what it uses in r->deps.
  * An image's is the hash of its bytes; a material's also covers the files it uses. */
-static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, const char *path, char *hx, char *err, size_t errlen) {
+static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, const char *path, char *hx, char *err, size_t errlen, int depth) {
     uint8_t *data;
     size_t size;
     char id[1024], bytes_hex[17];
     pl_hash ch;
     int slot, k;
+    if (depth > 16) {
+        if (err && errlen) snprintf(err, errlen, "'%s': files reference files more than 16 deep (a cycle?)", path);
+        return 0;
+    }
+    if (!pl_result_resolve(r, from, path, id, sizeof id, err, errlen)) return 0;
+    for (k = 0; k < r->ndeps; k++) /* each file is read once */
+        if (!strcmp(r->deps[k].id, id) && r->deps[k].kind == kind) {
+            if (!r->deps[k].hash) { /* still being hashed: it uses itself */
+                if (err && errlen) snprintf(err, errlen, "'%s' uses itself: the files it references lead back to it", path);
+                return 0;
+            }
+            memcpy(hx, r->deps[k].hash, 17);
+            return 1;
+        }
     if (!pl_result_fetch(r, from, path, &data, &size, id, sizeof id, err, errlen)) return 0;
     ph_init(&ch);
     ph_bytes(&ch, data, size);
@@ -6479,6 +6809,7 @@ static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, co
     r->deps[slot].path = pl_strndup(&r->out, path, strlen(path));
     r->deps[slot].from = pl_strndup(&r->out, from ? from : r->prog->filename, strlen(from ? from : r->prog->filename));
     r->deps[slot].kind = kind;
+    r->deps[slot].hash = NULL;
     if (kind == PLOB_REF_MATERIAL) {
         plob_mat *m = plob_mat_load((const char *)data, size, id);
         const char *mid = r->deps[slot].id;
@@ -6492,7 +6823,7 @@ static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, co
         for (k = 0; k < plob_mat_reference_count(m); k++) {
             plob_reference ref = plob_mat_reference(m, k);
             char sub[17];
-            if (!content_hash(r, mid, ref.kind, ref.path, sub, err, errlen)) {
+            if (!content_hash(r, mid, ref.kind, ref.path, sub, err, errlen, depth + 1)) {
                 plob_mat_free(m);
                 return 0;
             }
@@ -6501,6 +6832,29 @@ static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, co
             ph_str(&mh, sub);
         }
         plob_mat_free(m);
+        hex16(mh.h, hx);
+    } else if (kind == PLOB_REF_MODEL) { /* a model: its bytes and what it uses */
+        plob_program *pp = plob_load((const char *)data, size, r->deps[slot].id);
+        const char *mid = r->deps[slot].id;
+        pl_hash mh;
+        pl_free(data);
+        data = NULL;
+        ph_init(&mh);
+        ph_str(&mh, "plob3d-content");
+        ph_str(&mh, bytes_hex);
+        ph_u32(&mh, (uint32_t)plob_program_reference_count(pp));
+        for (k = 0; k < plob_program_reference_count(pp); k++) {
+            plob_reference ref = plob_program_reference(pp, k);
+            char sub[17];
+            if (!content_hash(r, mid, ref.kind, ref.path, sub, err, errlen, depth + 1)) {
+                plob_program_free(pp);
+                return 0;
+            }
+            ph_str(&mh, ref_kind_name(ref.kind));
+            ph_str(&mh, ref.path);
+            ph_str(&mh, sub);
+        }
+        plob_program_free(pp);
         hex16(mh.h, hx);
     } else memcpy(hx, bytes_hex, 17);
     pl_free(data);
@@ -6523,7 +6877,7 @@ const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
     r->capdeps = 0;
     for (i = 0; i < p->nrefs; i++) {
         char hx[17];
-        if (!content_hash(r, NULL, p->refs[i].kind, p->refs[i].path, hx, err, errlen)) return NULL;
+        if (!content_hash(r, NULL, p->refs[i].kind, p->refs[i].path, hx, err, errlen, 0)) return NULL;
         ph_str(&h, ref_kind_name(p->refs[i].kind));
         ph_str(&h, p->refs[i].path);
         ph_str(&h, hx);
@@ -6550,8 +6904,21 @@ const char *plob_result_hash(plob_result *r) {
     ph_u32(&h, (uint32_t)r->nvis);
     for (o = 0; o < r->nvis; o++) {
         const mesh *m = pl_object_mesh(c, r->vis[o]);
-        ph_str(&h, c->objs[r->vis[o]].name);
-        ph_u32(&h, (uint32_t)c->objs[r->vis[o]].exported);
+        const pl_object *ob = &c->objs[r->vis[o]];
+        ph_str(&h, ob->name);
+        ph_u32(&h, (uint32_t)ob->exported);
+        ph_u32(&h, (uint32_t)ob->kind);
+        for (i = 0; i < 12; i++) ph_f64(&h, ob->xf[i]);
+        if (ob->kind == PL_OBJ_INSTANCE) { /* the reference as written: path and params */
+            ph_str(&h, ob->ref_path);
+            ph_u32(&h, (uint32_t)ob->nparams);
+            for (i = 0; i < ob->nparams; i++) {
+                ph_str(&h, ob->pnames[i]);
+                ph_u32(&h, (uint32_t)ob->pncomp[i]);
+                for (k = 0; k < ob->pncomp[i]; k++) ph_f64(&h, ob->pvals[3 * i + k]);
+            }
+            continue;
+        }
         ph_u32(&h, (uint32_t)m->nv);
         for (i = 0; i < m->nv; i++) {
             ph_f64(&h, m->co[i].x);
@@ -6594,6 +6961,7 @@ const char *plob_result_hash(plob_result *r) {
         ph_u32(&h, (uint32_t)tx->baked);
         ph_str(&h, tx->linear ? "linear" : "srgb");
         ph_u32(&h, (uint32_t)tx->key);
+        ph_str(&h, tx->origin_path ? tx->origin_path : "");
     }
     ph_u32(&h, (uint32_t)c->nmats);
     for (i = 0; i < c->nmats; i++) {
@@ -6613,6 +6981,7 @@ const char *plob_result_hash(plob_result *r) {
         ph_str(&h, md->alpha ? md->alpha : "opaque");
         ph_str(&h, md->file ? md->file : "");
         if (md->file) {
+            ph_str(&h, md->origin_path ? md->origin_path : "");
             ph_u32(&h, (uint32_t)md->nparams);
             for (k = 0; k < md->nparams; k++) {
                 ph_str(&h, md->pnames[k]);
@@ -6624,6 +6993,7 @@ const char *plob_result_hash(plob_result *r) {
     ph_u32(&h, (uint32_t)c->nmarkers);
     for (i = 0; i < c->nmarkers; i++) {
         ph_str(&h, c->markers[i].name);
+        ph_str(&h, c->objs[c->markers[i].obj].name);
         ph_f64(&h, c->markers[i].at.x);
         ph_f64(&h, c->markers[i].at.y);
         ph_f64(&h, c->markers[i].at.z);
@@ -8757,12 +9127,14 @@ void op_marker(pl_ctx *c, const value *a, const uint8_t *g) {
     int i;
     const char *name = opt_str(c, "name", "");
     for (i = 0; i < c->nmarkers; i++)
-        if (!strcmp(c->markers[i].name, name)) pl_fail(c, "redefined", "there is already a marker '%s'", name);
+        if (c->markers[i].obj == c->curobj && !strcmp(c->markers[i].name, name))
+            pl_fail(c, "redefined", "object '%s' already has a marker '%s'", c->objs[c->curobj].name, name);
     PL_RESERVE(marker, c->markers, c->capmarkers, c->nmarkers + 1);
     mk = &c->markers[c->nmarkers++];
     mk->name = pl_strndup(&c->keep, name, strlen(name));
     mk->at = at->k == V_STR ? c->cursor : av_vec3(at);
     mk->dir = dir ? av_dir(dir) : V3(0, 0, 0);
+    mk->obj = c->curobj;
 }
 
 void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -14543,7 +14915,7 @@ static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, cons
         char why[300];
         bk_tex *bt;
         if (!need[t] || !r) continue;
-        if (!pl_result_fetch(r, NULL, tx->file, &data, &size, NULL, 0, why, sizeof why)) {
+        if (!pl_result_fetch(r, tx->origin, tx->file, &data, &size, NULL, 0, why, sizeof why)) {
             if (err && errlen) snprintf(err, errlen, "texture '%s' (%s): %s", tx->name, tx->file, why);
             return 0;
         }
@@ -17789,6 +18161,679 @@ void plob_mat_encode(const plob_mat_eval *e, int ch, int bits, void *out) {
 size_t plob_mat_peak_bytes(const plob_mat_eval *e) { return e->peak; }
 
 void plob_mat_end(plob_mat_eval *e) { ev_free(e); }
+
+/* ==== refs.c ==== */
+/* Models that use other models (spec/operations.md: `object ..., import:` and `instance`). A
+ * referenced model runs once per run for each file and set of params: the reference cache is
+ * owned by the root run and shared by the runs it starts, which also lets it see cycles. An
+ * import copies the referenced geometry in; an instance is an object that places the model with a
+ * 3x4 transform, which transform operations compose onto. */
+
+
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define PL_MAX_REF_DEPTH 16
+
+typedef struct pl_refentry {
+    char *key;            /* id, then the params */
+    plob_program *prog;
+    plob_result *res;
+} pl_refentry;
+
+struct pl_refcache {
+    int n, cap;
+    pl_refentry *e;
+    const char *stack[PL_MAX_REF_DEPTH + 1]; /* the files being run, the root first */
+    int depth;
+    char version[16];     /* one model version per run */
+};
+
+struct pl_refcache *pl_refcache_new(const char *version, const char *root_id) {
+    struct pl_refcache *rc = (struct pl_refcache *)pl_realloc(NULL, sizeof *rc);
+    memset(rc, 0, sizeof *rc);
+    snprintf(rc->version, sizeof rc->version, "%s", version);
+    rc->stack[0] = root_id;
+    rc->depth = 1;
+    return rc;
+}
+
+void pl_refcache_free(struct pl_refcache *rc) {
+    int i;
+    if (!rc) return;
+    for (i = rc->n - 1; i >= 0; i--) { /* results before the programs they point into */
+        plob_result_free(rc->e[i].res);
+        plob_program_free(rc->e[i].prog);
+        pl_free(rc->e[i].key);
+    }
+    pl_free(rc->e);
+    pl_free(rc);
+}
+
+void pl_object_identity(double *xf) {
+    int i;
+    for (i = 0; i < 12; i++) xf[i] = 0;
+    xf[0] = xf[5] = xf[10] = 1;
+}
+
+/* ------------------------------------------------------------------ running a referenced model */
+
+/* `params: { name: value }`: sorted by name (strcmp); numbers and switches have 1 value, [x, y, z] 3. */
+static int ref_params(pl_ctx *c, const char **names, int *nc, double *vals) {
+    const value *pv = opt(c, "params");
+    int n = pv ? pv->u.r->n : 0, i, j, k;
+    for (i = 0; i < n; i++) {
+        const char *key = pv->u.r->keys[i];
+        const value *v = &pv->u.r->vals[i];
+        double x[3] = {0, 0, 0};
+        int m = 0;
+        if (v->k == V_NUM) x[0] = v->u.n, m = 1;
+        else if (v->k == V_BOOL) x[0] = v->u.b ? 1 : 0, m = 1;
+        else if (v->k == V_LIST && v->u.l->n == 3) {
+            for (k = 0; k < 3 && v->u.l->items[k].k == V_NUM; k++) x[k] = v->u.l->items[k].u.n;
+            if (k == 3) m = 3;
+        }
+        if (!m) pl_fail(c, "arguments", "params: '%s' is a number, true/false or [x, y, z]", key);
+        for (j = i; j > 0 && strcmp(names[j - 1], key) > 0; j--) {
+            names[j] = names[j - 1];
+            nc[j] = nc[j - 1];
+            memcpy(&vals[3 * j], &vals[3 * (j - 1)], 3 * sizeof(double));
+        }
+        names[j] = key;
+        nc[j] = m;
+        memcpy(&vals[3 * j], x, 3 * sizeof(double));
+    }
+    return n;
+}
+
+/* The first error of a program or result, for the referencing step's message. */
+static const plob_diag *first_error(const plob_diag *d, int n) {
+    int i;
+    for (i = 0; i < n; i++)
+        if (d[i].severity == PLOB_ERROR) return &d[i];
+    return NULL;
+}
+
+/* The result of the model at `path` (relative to this file) with these params: run now, or from
+ * the cache. *idout gets the host's id for it. Fails the step on any problem. */
+static plob_result *ref_model(pl_ctx *c, const char *path, int np, const char *const *pn, const int *pnc, const double *pv,
+                              const char **idout) {
+    plob_result *r = pl_ctx_result(c), *res;
+    struct pl_refcache *rc = c->refs;
+    uint8_t *data;
+    size_t size, klen;
+    char id[1024], err[600], *key;
+    plob_program *pp;
+    const program *prog;
+    const plob_diag *d;
+    int i, k;
+    if (!pl_result_fetch(r, NULL, path, &data, &size, id, sizeof id, err, sizeof err)) pl_fail(c, "unresolved", "model '%s': %s", path, err);
+    klen = strlen(id) + 2;
+    for (i = 0; i < np; i++) klen += strlen(pn[i]) + 80;
+    key = (char *)pl_realloc(NULL, klen);
+    k = snprintf(key, klen, "%s\x1f", id);
+    for (i = 0; i < np; i++) {
+        int j;
+        k += snprintf(key + k, klen - (size_t)k, "%s=", pn[i]);
+        for (j = 0; j < pnc[i]; j++) k += snprintf(key + k, klen - (size_t)k, "%.17g;", pv[3 * i + j]);
+    }
+    for (i = 0; i < rc->n; i++)
+        if (!strcmp(rc->e[i].key, key)) {
+            pl_free(key);
+            pl_free(data);
+            *idout = pl_program_of(rc->e[i].prog)->filename;
+            return rc->e[i].res;
+        }
+    for (i = 0; i < rc->depth; i++)
+        if (!strcmp(rc->stack[i], id)) {
+            pl_free(key);
+            pl_free(data);
+            pl_fail(c, "cycle", "'%s' uses itself: the models it references lead back to it", path);
+        }
+    if (rc->depth >= PL_MAX_REF_DEPTH) {
+        pl_free(key);
+        pl_free(data);
+        pl_fail(c, "depth", "'%s': models reference models more than %d deep", path, PL_MAX_REF_DEPTH);
+    }
+    pp = pl_load_with((const char *)data, size, id, np, pn, pnc, pv);
+    pl_free(data);
+    prog = pl_program_of(pp);
+    if ((d = first_error(prog->diags, prog->ndiags)) != NULL || strcmp(prog->version, rc->version) != 0) {
+        char msg[700];
+        if (d) snprintf(msg, sizeof msg, "model '%s', line %d: [%s] %s", path, d->line, d->code, d->message);
+        else snprintf(msg, sizeof msg, "model '%s' is plob3d %s, but this run's models are plob3d %s: one version per run", path, prog->version, rc->version);
+        const char *code = d && strcmp(d->code, "version") != 0 ? "reference" : "version";
+        pl_free(key);
+        plob_program_free(pp);
+        pl_fail(c, code, "%s", msg);
+    }
+    rc->stack[rc->depth++] = prog->filename;
+    res = pl_run_nested(pp, pl_result_host(r), rc);
+    rc->depth--;
+    d = plob_result_diag_count(res) ? first_error(plob_result_diag(res, 0), plob_result_diag_count(res)) : NULL;
+    if (d || !plob_result_ok(res)) {
+        char msg[700], code[32];
+        snprintf(msg, sizeof msg, "model '%s', line %d: [%s] %s", path, d ? d->line : 0, d ? d->code : "error", d ? d->message : "it has errors");
+        snprintf(code, sizeof code, "%s", d && (!strcmp(d->code, "cycle") || !strcmp(d->code, "depth")) ? d->code : "reference");
+        pl_free(key);
+        plob_result_free(res);
+        plob_program_free(pp);
+        pl_fail(c, code, "%s", msg);
+    }
+    PL_RESERVE(pl_refentry, rc->e, rc->cap, rc->n + 1);
+    rc->e[rc->n].key = key;
+    rc->e[rc->n].prog = pp;
+    rc->e[rc->n].res = res;
+    rc->n++;
+    *idout = prog->filename;
+    return res;
+}
+
+/* The placement `at:`, `rotate:` (degrees, X then Y then Z), `scale:` as a 3x4 matrix: R·diag(s), then
+ * the translation. */
+static void placement(pl_ctx *c, double *xf, v3 *at, m3 *R, v3 *s) {
+    int i, j;
+    *at = opt_vec3(c, "at", V3(0, 0, 0));
+    *R = opt(c, "rotate") ? m3_euler_xyz(opt_vec3(c, "rotate", V3(0, 0, 0))) : m3_identity();
+    *s = opt_num_or_vec(c, "scale", V3(1, 1, 1));
+    if (s->x == 0 || s->y == 0 || s->z == 0) pl_fail(c, "arguments", "scale: can't be zero along an axis");
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) xf[4 * i + j] = R->m[i][j] * v3_comp(*s, j);
+        xf[4 * i + 3] = v3_comp(*at, i);
+    }
+}
+
+static v3 xf_point(const double *M, v3 p) {
+    return V3(M[0] * p.x + M[1] * p.y + M[2] * p.z + M[3], M[4] * p.x + M[5] * p.y + M[6] * p.z + M[7],
+              M[8] * p.x + M[9] * p.y + M[10] * p.z + M[11]);
+}
+
+/* A · B for 3x4 transforms (B applied first). */
+static void xf_mul(const double *A, const double *B, double *out) {
+    double o[12];
+    int i, j;
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) o[4 * i + j] = A[4 * i] * B[j] + A[4 * i + 1] * B[4 + j] + A[4 * i + 2] * B[8 + j];
+        o[4 * i + 3] = A[4 * i] * B[3] + A[4 * i + 1] * B[7] + A[4 * i + 2] * B[11] + A[4 * i + 3];
+    }
+    memcpy(out, o, sizeof o);
+}
+
+static double xf_det(const double *x) { return x[0] * (x[5] * x[10] - x[6] * x[9]) - x[1] * (x[4] * x[10] - x[6] * x[8]) + x[2] * (x[4] * x[9] - x[5] * x[8]); }
+
+/* ------------------------------------------------------------------ instances */
+
+void op_instance(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *name = opt_str(c, "name", ""), *path = opt_str(c, "of", ""), *id;
+    const value *pv = opt(c, "params");
+    int n = pv ? pv->u.r->n : 0, i, obj;
+    const char **pn = PL_NEW(&c->keep, const char *, n + 1);
+    int *pnc = PL_NEW(&c->keep, int, n + 1);
+    double *pvals = PL_NEW(&c->keep, double, 3 * n + 1);
+    plob_result *res;
+    pl_object *o;
+    v3 at, s;
+    m3 R;
+    double xf[12];
+    for (i = 0; i < c->nobjs; i++)
+        if (!strcmp(c->objs[i].name, name)) pl_fail(c, "redefined", "object '%s' already exists", name);
+    n = ref_params(c, pn, pnc, pvals);
+    placement(c, xf, &at, &R, &s);
+    res = ref_model(c, path, n, pn, pnc, pvals, &id);
+    obj = pl_add_object(c, name);
+    o = &c->objs[obj];
+    o->kind = PL_OBJ_INSTANCE;
+    memcpy(o->xf, xf, sizeof xf);
+    o->ref_path = path;
+    o->ref_id = id;
+    o->nparams = n;
+    o->pnames = pn;
+    o->pncomp = pnc;
+    o->pvals = pvals;
+    o->ref = res;
+    pl_switch_object(c, obj);
+}
+
+int pl_instance_allows(const char *op) {
+    static const char *const ok[] = {"object", "instance", "move", "rotate", "scale", "moveTo", "marker", "cursorTo", "material.define",
+                                     "texture", "symmetry", "seed", "expect", "allow", "select.none", NULL};
+    int i;
+    for (i = 0; ok[i]; i++)
+        if (!strcmp(ok[i], op)) return 1;
+    return 0;
+}
+
+/* The bounds of a model's exported geometry under a transform, instances within it included. */
+static void model_bounds(const plob_result *r, const double *M, v3 *lo, v3 *hi, int *any) {
+    const pl_ctx *rc = pl_result_ctx((plob_result *)r);
+    int k, i;
+    for (k = 0; k < rc->nobjs; k++) {
+        const pl_object *o = &rc->objs[k];
+        if (!o->exported) continue;
+        if (o->kind == PL_OBJ_INSTANCE) {
+            double C[12];
+            xf_mul(M, o->xf, C);
+            model_bounds(o->ref, C, lo, hi, any);
+            continue;
+        }
+        {
+            const mesh *m = pl_object_mesh(rc, k);
+            for (i = 0; i < m->nv; i++) {
+                v3 p = xf_point(M, m->co[i]);
+                if (!*any) *lo = *hi = p;
+                *lo = V3(dm_min(lo->x, p.x), dm_min(lo->y, p.y), dm_min(lo->z, p.z));
+                *hi = V3(dm_max(hi->x, p.x), dm_max(hi->y, p.y), dm_max(hi->z, p.z));
+                *any = 1;
+            }
+        }
+    }
+}
+
+/* An instance's pivot: 'origin', 'cursor', a point, 'median' (its own origin) or 'bounds'. */
+static v3 instance_pivot(pl_ctx *c, const pl_object *o, const value *pv, const char *dflt) {
+    const char *s = pv ? (pv->k == V_STR ? pv->u.s : NULL) : dflt;
+    if (pv && pv->k != V_STR) return av_vec3(pv);
+    if (!strcmp(s, "origin")) return V3(0, 0, 0);
+    if (!strcmp(s, "cursor")) return c->cursor;
+    if (!strcmp(s, "median")) return V3(o->xf[3], o->xf[7], o->xf[11]);
+    if (!strcmp(s, "bounds")) {
+        v3 lo = V3(0, 0, 0), hi = V3(0, 0, 0);
+        int any = 0;
+        model_bounds(o->ref, o->xf, &lo, &hi, &any);
+        return any ? v3_mid(lo, hi) : V3(o->xf[3], o->xf[7], o->xf[11]);
+    }
+    pl_fail(c, "instance", "pivot '%s' doesn't apply to an instance (it moves as a whole): use 'median', 'bounds', 'origin', 'cursor' or a point", s);
+}
+
+/* move, rotate, scale and moveTo on an instance: compose onto its transform, M' = T · M about the
+ * pivot (spec/operations.md). 1 when the operation was one of them. */
+int pl_instance_transform(pl_ctx *c, const char *op) {
+    pl_object *o = &c->objs[c->curobj];
+    double *x = o->xf;
+    int i, j;
+    if (strcmp(op, "move") && strcmp(op, "rotate") && strcmp(op, "scale") && strcmp(op, "moveTo")) return 0;
+    if ((!strcmp(op, "move") || !strcmp(op, "rotate") || !strcmp(op, "scale")) && opt(c, "falloff"))
+        pl_fail(c, "instance", "falloff: bends geometry; an instance moves as a whole");
+    if (!strcmp(op, "move")) {
+        v3 d = opt_vec3(c, "offset", V3(0, 0, 0));
+        x[3] = x[3] + d.x;
+        x[7] = x[7] + d.y;
+        x[11] = x[11] + d.z;
+    } else if (!strcmp(op, "moveTo")) {
+        const value *tv = opt(c, "target");
+        v3 target = tv->k == V_STR ? c->cursor : av_vec3(tv), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
+        x[3] = x[3] + (target.x - pv.x);
+        x[7] = x[7] + (target.y - pv.y);
+        x[11] = x[11] + (target.z - pv.z);
+    } else if (!strcmp(op, "scale")) {
+        v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1)), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
+        if (s.x == 0 || s.y == 0 || s.z == 0) pl_fail(c, "arguments", "an instance can't be scaled to zero");
+        for (i = 0; i < 3; i++) {
+            double si = v3_comp(s, i), p = v3_comp(pv, i);
+            for (j = 0; j < 3; j++) x[4 * i + j] = si * x[4 * i + j];
+            x[4 * i + 3] = p + si * (x[4 * i + 3] - p);
+        }
+    } else {
+        v3 axis = v3_norm(av_dir(opt(c, "axis"))), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
+        m3 R = m3_axis_angle(axis, opt_num(c, "degrees", 0));
+        double T[12], C[12];
+        for (i = 0; i < 3; i++) { /* T(pv) · R · T(-pv) */
+            for (j = 0; j < 3; j++) T[4 * i + j] = R.m[i][j];
+            T[4 * i + 3] = v3_comp(pv, i) - (R.m[i][0] * pv.x + R.m[i][1] * pv.y + R.m[i][2] * pv.z);
+        }
+        xf_mul(T, x, C);
+        memcpy(x, C, sizeof C);
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ imports */
+
+typedef struct import_ctx {
+    pl_ctx *c;
+    const char *path;      /* the import's path as written */
+    const pl_ctx *rc;      /* the referenced run */
+    const char *rid;       /* its file's id */
+    const char *prefix;
+    int *matmap, *texmap, *tagmap;
+} import_ctx;
+
+static int same_v3(v3 a, v3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+static const char *prefixed(pl_ctx *c, const char *prefix, const char *name) {
+    return prefix[0] ? pl_sprintf(&c->keep, "%s%s", prefix, name) : name;
+}
+
+/* The referenced run's texture t in this run (by name, prefixed): copied with its origin, or an
+ * identical one already here. */
+static int import_texture(import_ctx *I, int t) {
+    pl_ctx *c = I->c;
+    const pl_texture *src = &I->rc->textures[t];
+    const char *name = prefixed(c, I->prefix, src->name), *origin = src->origin ? src->origin : I->rid;
+    int k;
+    if (I->texmap[t] >= 0) return I->texmap[t];
+    k = pl_texture_find(c, name);
+    if (k >= 0) {
+        const pl_texture *d = &c->textures[k];
+        if (!((d->file ? src->file && !strcmp(d->file, src->file) : !src->file) && d->w == src->w && d->h == src->h && d->tile[0] == src->tile[0] &&
+              d->tile[1] == src->tile[1] && d->baked == src->baked && d->linear == src->linear && d->key == src->key && d->origin &&
+              !strcmp(d->origin, origin)))
+            pl_fail(c, "redefined", "texture '%s' is already declared here; prefix: renames an import's materials and textures", name);
+        return I->texmap[t] = k;
+    }
+    PL_RESERVE(pl_texture, c->textures, c->captextures, c->ntextures + 1);
+    c->textures[c->ntextures] = *src;
+    c->textures[c->ntextures].name = name;
+    c->textures[c->ntextures].origin = pl_strndup(&c->keep, origin, strlen(origin));
+    c->textures[c->ntextures].origin_name = src->origin_name ? src->origin_name : src->name;
+    c->textures[c->ntextures].origin_path = I->path;
+    return I->texmap[t] = c->ntextures++;
+}
+
+/* The referenced run's material mt in this run: by name (prefixed); a definition comes along,
+ * and must equal one already made here. */
+static int import_material(import_ctx *I, int mt) {
+    pl_ctx *c = I->c;
+    const matdef *src = &I->rc->matdefs[mt];
+    const char *name = prefixed(c, src->defined ? I->prefix : "", I->rc->mats[mt]);
+    matdef def;
+    int k, i;
+    if (I->matmap[mt] >= 0) return I->matmap[mt];
+    k = pl_material(c, name);
+    if (!src->defined) return I->matmap[mt] = k;
+    def = *src;
+    def.texture = src->texture >= 0 ? import_texture(I, src->texture) : -1;
+    def.mat_borrowed = src->mat != NULL;
+    if (src->file) {
+        def.origin = src->origin ? src->origin : I->rid;
+        def.origin_path = I->path;
+    }
+    if (c->matdefs[k].defined) {
+        const matdef *d = &c->matdefs[k];
+        int same = same_v3(d->color, def.color) && d->metallic == def.metallic && d->roughness == def.roughness && same_v3(d->emit, def.emit) &&
+                   d->texture == def.texture && !strcmp(d->alpha ? d->alpha : "opaque", def.alpha ? def.alpha : "opaque") &&
+                   (d->file ? def.file && !strcmp(d->file, def.file) && d->origin && def.origin && !strcmp(d->origin, def.origin) : !def.file) &&
+                   d->nparams == def.nparams;
+        for (i = 0; same && i < d->nparams; i++)
+            same = !strcmp(d->pnames[i], def.pnames[i]) && d->pncomp[i] == def.pncomp[i] && !memcmp(&d->pvals[3 * i], &def.pvals[3 * i], 3 * sizeof(double));
+        if (!same) pl_fail(c, "redefined", "material '%s' is already defined differently here; prefix: renames an import's materials and textures", name);
+        return I->matmap[mt] = k;
+    }
+    c->matdefs[k] = def;
+    return I->matmap[mt] = k;
+}
+
+/* Append mesh m (an object of the referenced run) under transform M, then the placement. */
+static void append_mesh(import_ctx *I, const mesh *m, const double *M, int *added_faces) {
+    pl_ctx *c = I->c;
+    mesh *d = &c->m;
+    int v0 = d->nv, f, i, k, flip = xf_det(M) < 0;
+    int *vmap = PL_NEW(&c->scratch, int, m->nv + 1), *vs = NULL;
+    for (i = 0; i < m->nv; i++) vmap[i] = mesh_add_vert(d, xf_point(M, m->co[i]));
+    for (f = 0; f < m->nf; f++) {
+        int n = m->fn[f], nf;
+        vs = PL_NEW(&c->scratch, int, n);
+        for (k = 0; k < n; k++) vs[k] = vmap[m->cv[m->fc[f] + (flip ? (n - k) % n : k)]];
+        nf = mesh_add_face(d, vs, n, -1);
+        d->fmat[nf] = import_material(I, m->fmat[f]);
+        d->fflags[nf] = m->fflags[f];
+        for (k = 0; k < n; k++) {
+            int sc = m->fc[f] + (flip ? (n - k) % n : k);
+            d->cuv[2 * (d->fc[nf] + k)] = m->cuv[2 * sc];
+            d->cuv[2 * (d->fc[nf] + k) + 1] = m->cuv[2 * sc + 1];
+        }
+        for (k = 0; k < I->rc->ntags; k++)
+            if (mesh_face_has_tag(m, f, k)) mesh_face_set_tag(d, nf, I->tagmap[k], 1);
+        (*added_faces)++;
+    }
+    for (i = 0; i < m->nw; i++) mesh_add_wire(d, vmap[m->wire[2 * i]], vmap[m->wire[2 * i + 1]]);
+    for (i = 0; i < m->nea; i++) mesh_set_edge_flags(d, vmap[m->ea[i].a], vmap[m->ea[i].b], m->ea[i].flags, 0);
+    (void)v0;
+}
+
+/* Append the referenced run's objects (all exported ones, or the one named) under M, instances
+ * within it flattened into geometry; their markers come along (a nested instance's under its
+ * name: `lower.top`). */
+static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const double *M, const char *only, int *found, int *added,
+                         const char *mprefix) {
+    pl_ctx *c = I->c;
+    import_ctx sub = *I;
+    int k, i;
+    if (rc != I->rc) { /* a nested instance: its own tables */
+        sub.rc = rc;
+        sub.rid = rid;
+        sub.matmap = PL_NEW(&c->scratch, int, rc->nmats + 1);
+        sub.texmap = PL_NEW(&c->scratch, int, rc->ntextures + 1);
+        sub.tagmap = PL_NEW(&c->scratch, int, rc->ntags + 1);
+        for (i = 0; i < rc->nmats; i++) sub.matmap[i] = -1;
+        for (i = 0; i < rc->ntextures; i++) sub.texmap[i] = -1;
+        for (i = 0; i < rc->ntags; i++) sub.tagmap[i] = pl_tag(c, rc->tags[i], 1);
+    }
+    for (k = 0; k < rc->nobjs; k++) {
+        const pl_object *o = &rc->objs[k];
+        if (only ? strcmp(o->name, only) != 0 : !o->exported) continue;
+        if (only && !o->exported) pl_fail(c, "arguments", "object '%s' of the model isn't exported (export: false), so it can't be imported", only);
+        (*found)++;
+        if (o->kind == PL_OBJ_INSTANCE) {
+            double C[12];
+            const char *nid = o->ref_id;
+            int dummy = 0;
+            xf_mul(M, o->xf, C);
+            append_model(&sub, pl_result_ctx(o->ref), nid, C, NULL, &dummy, added, pl_sprintf(&c->scratch, "%s%s.", mprefix, o->name));
+        } else append_mesh(&sub, pl_object_mesh(rc, k), M, added);
+        for (i = 0; i < rc->nmarkers; i++) { /* the object's markers, placed */
+            const marker *mk = &rc->markers[i];
+            marker *nm;
+            const char *mname;
+            int j;
+            if (mk->obj != k) continue;
+            mname = pl_sprintf(&c->keep, "%s%s", mprefix, mk->name);
+            for (j = 0; j < c->nmarkers; j++)
+                if (c->markers[j].obj == c->curobj && !strcmp(c->markers[j].name, mname))
+                    pl_fail(c, "redefined", "object '%s' already has a marker '%s' (imported objects bring their markers)", c->objs[c->curobj].name, mname);
+            PL_RESERVE(marker, c->markers, c->capmarkers, c->nmarkers + 1);
+            nm = &c->markers[c->nmarkers++];
+            nm->name = mname;
+            nm->obj = c->curobj;
+            nm->at = xf_point(M, mk->at);
+            nm->dir = v3_norm(V3(M[0] * mk->dir.x + M[1] * mk->dir.y + M[2] * mk->dir.z, M[4] * mk->dir.x + M[5] * mk->dir.y + M[6] * mk->dir.z,
+                                 M[8] * mk->dir.x + M[9] * mk->dir.y + M[10] * mk->dir.z));
+        }
+    }
+}
+
+/* object 'name', import: 'file.plob#object', at:, rotate:, scale:, prefix:, params: (the new
+ * object is current). The copied faces end up selected. */
+void pl_import(pl_ctx *c, int obj, const char *spec) {
+    const char *hash = strchr(spec, '#'), *path = hash ? pl_strndup(&c->keep, spec, (size_t)(hash - spec)) : spec, *id;
+    const value *pv = opt(c, "params");
+    int n = pv ? pv->u.r->n : 0, i, found = 0, added = 0;
+    const char **pn = PL_NEW(&c->keep, const char *, n + 1);
+    int *pnc = PL_NEW(&c->keep, int, n + 1);
+    double *pvals = PL_NEW(&c->keep, double, 3 * n + 1), M[12];
+    plob_result *res;
+    import_ctx I;
+    v3 at, s;
+    m3 R;
+    (void)obj;
+    n = ref_params(c, pn, pnc, pvals);
+    placement(c, M, &at, &R, &s);
+    res = ref_model(c, path, n, pn, pnc, pvals, &id);
+    memset(&I, 0, sizeof I);
+    I.c = c;
+    I.path = path;
+    I.rc = pl_result_ctx(res);
+    I.rid = id;
+    I.prefix = opt_str(c, "prefix", "");
+    I.matmap = PL_NEW(&c->scratch, int, I.rc->nmats + 1);
+    I.texmap = PL_NEW(&c->scratch, int, I.rc->ntextures + 1);
+    I.tagmap = PL_NEW(&c->scratch, int, I.rc->ntags + 1);
+    for (i = 0; i < I.rc->nmats; i++) I.matmap[i] = -1;
+    for (i = 0; i < I.rc->ntextures; i++) I.texmap[i] = -1;
+    for (i = 0; i < I.rc->ntags; i++) I.tagmap[i] = pl_tag(c, I.rc->tags[i], 1);
+    {
+        int f0 = c->m.nf;
+        append_model(&I, I.rc, id, M, hash ? hash + 1 : NULL, &found, &added, "");
+        select_new_faces(c, f0);
+    }
+    if (hash && !found) pl_fail(c, "unknown-object", "model '%s' has no object '%s'", path, hash + 1);
+    if (!added) pl_fail(c, "topology", "model '%s' exports no geometry to import", path);
+}
+
+/* ------------------------------------------------------------------ the result API */
+
+plob_instance plob_result_instance(const plob_result *r, int obj) {
+    plob_instance in;
+    const pl_ctx *c = pl_result_ctx((plob_result *)r);
+    plob_object o = plob_result_object(r, obj);
+    int k;
+    memset(&in, 0, sizeof in);
+    if (o.kind != PLOB_OBJECT_INSTANCE) return in;
+    for (k = 0; k < c->nobjs && pl_result_visible_index(r, k) != obj; k++) {
+    }
+    in.path = c->objs[k].ref_path;
+    in.id = c->objs[k].ref_id;
+    in.nparams = c->objs[k].nparams;
+    in.param_names = c->objs[k].pnames;
+    in.param_ncomp = c->objs[k].pncomp;
+    in.param_values = c->objs[k].pvals;
+    return in;
+}
+
+plob_result *plob_result_instance_result(const plob_result *r, int obj) {
+    const pl_ctx *c = pl_result_ctx((plob_result *)r);
+    int k;
+    if (plob_result_object(r, obj).kind != PLOB_OBJECT_INSTANCE) return NULL;
+    for (k = 0; k < c->nobjs && pl_result_visible_index(r, k) != obj; k++) {
+    }
+    return c->objs[k].ref;
+}
+
+typedef struct flatb {
+    int nv, capv, nt, capt, nmat, capmat;
+    double *pos, *nor, *uv, *tan;
+    int *idx, *tmat, *tobj;
+    const char **mats;
+} flatb;
+
+static int flat_material(flatb *F, const char *name) {
+    int i;
+    for (i = 0; i < F->nmat; i++)
+        if (!strcmp(F->mats[i], name)) return i;
+    PL_RESERVE(const char *, F->mats, F->capmat, F->nmat + 1);
+    F->mats[F->nmat] = name;
+    return F->nmat++;
+}
+
+static void flat_add(flatb *F, plob_result *r, const double *M, int top) {
+    int nobj = plob_result_object_count(r), i, k, v, t;
+    double d = xf_det(M), sg = d < 0 ? -1 : 1, IT[9];
+    /* the inverse transpose of M's 3x3, up to a positive factor: the cofactors, times the sign of det */
+    IT[0] = (M[5] * M[10] - M[6] * M[9]) * sg, IT[1] = (M[6] * M[8] - M[4] * M[10]) * sg, IT[2] = (M[4] * M[9] - M[5] * M[8]) * sg;
+    IT[3] = (M[2] * M[9] - M[1] * M[10]) * sg, IT[4] = (M[0] * M[10] - M[2] * M[8]) * sg, IT[5] = (M[1] * M[8] - M[0] * M[9]) * sg;
+    IT[6] = (M[1] * M[6] - M[2] * M[5]) * sg, IT[7] = (M[2] * M[4] - M[0] * M[6]) * sg, IT[8] = (M[0] * M[5] - M[1] * M[4]) * sg;
+    for (i = 0; i < nobj; i++) {
+        plob_object o = plob_result_object(r, i);
+        plob_tris tr;
+        plob_mesh m;
+        int v0 = F->nv, *mmap;
+        if (!o.exported) continue;
+        if (o.kind == PLOB_OBJECT_INSTANCE) {
+            double C[12];
+            xf_mul(M, o.transform, C);
+            flat_add(F, plob_result_instance_result(r, i), C, top < 0 ? i : top);
+            continue;
+        }
+        plob_result_object_tris(r, i, &tr);
+        plob_result_object_mesh(r, i, &m);
+        mmap = (int *)pl_realloc(NULL, sizeof(int) * (size_t)(m.nmaterials + 1));
+        for (k = 0; k < m.nmaterials; k++) mmap[k] = flat_material(F, m.materials[k]);
+        if (F->nv + tr.nverts > F->capv) {
+            F->capv = (F->nv + tr.nverts) * 2;
+            F->pos = (double *)pl_realloc(F->pos, sizeof(double) * 3 * (size_t)F->capv);
+            F->nor = (double *)pl_realloc(F->nor, sizeof(double) * 3 * (size_t)F->capv);
+            F->uv = (double *)pl_realloc(F->uv, sizeof(double) * 2 * (size_t)F->capv);
+            F->tan = (double *)pl_realloc(F->tan, sizeof(double) * 4 * (size_t)F->capv);
+        }
+        for (v = 0; v < tr.nverts; v++) {
+            const double *p = tr.positions + 3 * v, *n = tr.normals + 3 * v, *tg = tr.tangents + 4 * v;
+            v3 q = xf_point(M, V3(p[0], p[1], p[2]));
+            v3 nn = v3_norm(V3(IT[0] * n[0] + IT[1] * n[1] + IT[2] * n[2], IT[3] * n[0] + IT[4] * n[1] + IT[5] * n[2], IT[6] * n[0] + IT[7] * n[1] + IT[8] * n[2]));
+            v3 tt = v3_norm(V3(M[0] * tg[0] + M[1] * tg[1] + M[2] * tg[2], M[4] * tg[0] + M[5] * tg[1] + M[6] * tg[2], M[8] * tg[0] + M[9] * tg[1] + M[10] * tg[2]));
+            double *P = F->pos + 3 * F->nv, *N = F->nor + 3 * F->nv, *T = F->tan + 4 * F->nv;
+            P[0] = q.x, P[1] = q.y, P[2] = q.z;
+            N[0] = nn.x, N[1] = nn.y, N[2] = nn.z;
+            T[0] = tt.x, T[1] = tt.y, T[2] = tt.z, T[3] = tg[3] * sg;
+            F->uv[2 * F->nv] = tr.uvs[2 * v];
+            F->uv[2 * F->nv + 1] = tr.uvs[2 * v + 1];
+            F->nv++;
+        }
+        if (F->nt + tr.ntris > F->capt) {
+            F->capt = (F->nt + tr.ntris) * 2;
+            F->idx = (int *)pl_realloc(F->idx, sizeof(int) * 3 * (size_t)F->capt);
+            F->tmat = (int *)pl_realloc(F->tmat, sizeof(int) * (size_t)F->capt);
+            F->tobj = (int *)pl_realloc(F->tobj, sizeof(int) * (size_t)F->capt);
+        }
+        for (t = 0; t < tr.ntris; t++) {
+            int *I = F->idx + 3 * F->nt;
+            I[0] = v0 + tr.indices[3 * t];
+            I[1] = v0 + tr.indices[3 * t + (d < 0 ? 2 : 1)];
+            I[2] = v0 + tr.indices[3 * t + (d < 0 ? 1 : 2)];
+            F->tmat[F->nt] = mmap[m.face_material[tr.tri_face[t]]];
+            F->tobj[F->nt] = top < 0 ? i : top;
+            F->nt++;
+        }
+        pl_free(mmap);
+    }
+}
+
+void plob_result_flatten(plob_result *r, plob_flat *out) {
+    plob_flat **slot = (plob_flat **)pl_result_flat(r);
+    if (!*slot) {
+        pl_arena *A = pl_result_out(r);
+        plob_flat *f = PL_NEW(A, plob_flat, 1);
+        flatb F;
+        double I[12];
+        int i, *neg;
+        memset(&F, 0, sizeof F);
+        pl_object_identity(I);
+        flat_add(&F, r, I, -1);
+#define FLAT_KEEP(type, src, n)                                                                                                            \
+    do {                                                                                                                                   \
+        type *d_ = PL_NEW(A, type, (size_t)(n) + 1);                                                                                       \
+        if (n) memcpy(d_, src, sizeof(type) * (size_t)(n));                                                                                \
+        pl_free(src);                                                                                                                      \
+        src = d_;                                                                                                                          \
+    } while (0)
+        FLAT_KEEP(double, F.pos, 3 * F.nv);
+        FLAT_KEEP(double, F.nor, 3 * F.nv);
+        FLAT_KEEP(double, F.uv, 2 * F.nv);
+        FLAT_KEEP(double, F.tan, 4 * F.nv);
+        FLAT_KEEP(int, F.idx, 3 * F.nt);
+        FLAT_KEEP(int, F.tmat, F.nt);
+        FLAT_KEEP(int, F.tobj, F.nt);
+        FLAT_KEEP(const char *, F.mats, F.nmat);
+#undef FLAT_KEEP
+        neg = PL_NEW(A, int, (size_t)(F.nv > F.nt ? F.nv : F.nt) + 1);
+        for (i = 0; i < (F.nv > F.nt ? F.nv : F.nt); i++) neg[i] = -1;
+        f->tris.nverts = F.nv;
+        f->tris.positions = F.pos;
+        f->tris.normals = F.nor;
+        f->tris.uvs = F.uv;
+        f->tris.tangents = F.tan;
+        f->tris.source_vert = neg;
+        f->tris.ntris = F.nt;
+        f->tris.indices = F.idx;
+        f->tris.tri_face = neg;
+        f->tri_material = F.tmat;
+        f->tri_object = F.tobj;
+        f->nmaterials = F.nmat;
+        f->materials = F.mats;
+        *slot = f;
+    }
+    *out = **slot;
+}
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop

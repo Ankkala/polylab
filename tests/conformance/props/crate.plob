@@ -1,0 +1,14 @@
+plob3d 0.1
+# A prop for the scene conformance case: a crate with a param, a material, a tag and a marker.
+param size = 0.6, range: [0.3, 1.2]
+material.define 'wood', color: [0.55, 0.38, 0.2]
+add.cube size: size, at: [0, 0, size / 2], tag: 'body'
+material 'wood'
+select.faces normal: '+z'
+inset size * 0.1
+extrude -size * 0.05
+marker 'top', at: [0, 0, size], dir: '+z'
+object 'handle'
+add.cube size: [size * 0.3, 0.04, 0.04], at: [0, -size / 2 - 0.02, size * 0.7]
+object 'collision', export: false
+add.cube size: size * 1.1, at: [0, 0, size / 2]

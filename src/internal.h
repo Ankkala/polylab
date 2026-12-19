@@ -397,6 +397,13 @@ typedef struct stmt {
     int step;             /* op: 1-based step number */
 } stmt;
 
+typedef struct pl_param {
+    const char *name;
+    int nc, is_switch, has_range, overridden;
+    double v[3], range[2];
+    int line;
+} pl_param;
+
 typedef struct program {
     pl_arena arena;
     const char *filename;
@@ -411,6 +418,14 @@ typedef struct program {
     env *globals;
     int nrefs, caprefs;   /* references to other files, in text order (spec/files.md) */
     plob_reference *refs;
+    /* a model's params (`param`), and the values a referencing file gives them (bound in their
+     * place by pl_bind_program) */
+    int nparams;
+    struct pl_param *params;
+    int nover;
+    const char **ov_names;
+    int *ov_nc;
+    double *ov_vals;      /* 3 per override */
     /* diagnostics from loading */
     int ndiags, capdiags;
     plob_diag *diags;
@@ -456,6 +471,7 @@ PLOB_INTERNAL int op_param_index(const opdef *d, const char *name);
 typedef struct marker {
     const char *name;
     v3 at, dir;
+    int obj;              /* the object it belongs to (c->objs index) */
 } marker;
 
 typedef struct matdef {
@@ -469,6 +485,9 @@ typedef struct matdef {
      * its tile, and the params given, sorted by name (for the hash) */
     const char *file;
     plob_mat *mat;
+    int mat_borrowed;     /* mat belongs to an imported model's result */
+    const char *origin;   /* the id of the file that defined it, NULL for this file */
+    const char *origin_path; /* the import that brought it, as written in this file (hashed) */
     double tile[2];
     int nparams;
     const char **pnames;
@@ -482,16 +501,33 @@ typedef struct pl_texture {
     int w, h;             /* declared size, 0 when not given */
     double tile[2];       /* meters per repeat for world projections */
     int baked;
+    const char *origin;   /* the id of the file that declared it, NULL for this file */
+    const char *origin_name; /* its name there (before an import's prefix), NULL: name */
+    const char *origin_path; /* the import that brought it, as written in this file (hashed) */
     int linear;           /* space: 'linear' (else sRGB) */
     int key;              /* transparent palette index, or -1 */
 } pl_texture;
+
+enum { PL_OBJ_MESH = 0, PL_OBJ_INSTANCE = 1 };
 
 typedef struct pl_object {
     const char *name;
     int exported;
     mesh m;               /* holds the mesh while the object isn't current (the current one is
                              in pl_ctx.m) */
+    int kind;             /* PL_OBJ_* */
+    double xf[12];        /* the object's transform, 3x4 row-major (identity for meshes) */
+    /* an instance: the model it places (path as written, the host's id, the params given sorted
+     * by name), and that model's result (owned by the run's reference cache) */
+    const char *ref_path, *ref_id;
+    int nparams;
+    const char **pnames;
+    int *pncomp;
+    double *pvals;
+    plob_result *ref;
 } pl_object;
+
+struct pl_refcache; /* refs.c: referenced models run once per file and params */
 
 /* A recorded bake: snapshots of the target object (with its owner faces) and of the source
  * object as they were at the bake step. Computed later by plob_bake (bake.c). */
@@ -560,6 +596,7 @@ typedef struct pl_ctx {
     v3 cursor;
     uint64_t seed;
     const char *matversion; /* the version of the run's material files (one per run) */
+    struct pl_refcache *refs; /* models this run references (shared with nested runs) */
     int sym_axis;     /* mirror editing (`symmetry`): plane axis = sym_at, or -1 when off */
     double sym_at;
 
@@ -607,6 +644,22 @@ PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *from, const char *
                                   size_t idlen, char *err, size_t errlen); /* from: the referencing file's id, NULL for the root */
 PLOB_INTERNAL plob_result *pl_ctx_result(pl_ctx *c);     /* the result a running context belongs to */
 PLOB_INTERNAL const char *pl_mat_version(const plob_mat *m); /* mat.c */
+/* refs.c: imports and instances (spec/operations.md) */
+PLOB_INTERNAL struct pl_refcache *pl_refcache_new(const char *version, const char *root_id);
+PLOB_INTERNAL void pl_refcache_free(struct pl_refcache *rc);
+PLOB_INTERNAL int pl_instance_allows(const char *opname);
+PLOB_INTERNAL int pl_instance_transform(pl_ctx *c, const char *opname);
+PLOB_INTERNAL void pl_import(pl_ctx *c, int obj, const char *path);
+PLOB_INTERNAL void pl_object_identity(double *xf);
+PLOB_INTERNAL int pl_add_object(pl_ctx *c, const char *name);
+/* run a referenced program inside a run (engine.c) */
+PLOB_INTERNAL plob_result *pl_run_nested(const plob_program *p, const plob_host *host, struct pl_refcache *rc);
+PLOB_INTERNAL const program *pl_program_of(const plob_program *p);
+PLOB_INTERNAL plob_program *pl_load_with(const char *src, size_t len, const char *filename, int nover, const char *const *names,
+                                         const int *nc, const double *vals);
+PLOB_INTERNAL int pl_result_visible_index(const plob_result *r, int obj); /* c->objs index -> object index, or -1 */
+PLOB_INTERNAL pl_arena *pl_result_out(plob_result *r);
+PLOB_INTERNAL void **pl_result_flat(plob_result *r);
 PLOB_INTERNAL const mesh *pl_object_mesh(const pl_ctx *c, int obj);
 PLOB_INTERNAL void pl_switch_object(pl_ctx *c, int obj);
 /* meters per texture repeat for world-space UV projections of face f (its material's texture's

@@ -127,12 +127,14 @@ void op_marker(pl_ctx *c, const value *a, const uint8_t *g) {
     int i;
     const char *name = opt_str(c, "name", "");
     for (i = 0; i < c->nmarkers; i++)
-        if (!strcmp(c->markers[i].name, name)) pl_fail(c, "redefined", "there is already a marker '%s'", name);
+        if (c->markers[i].obj == c->curobj && !strcmp(c->markers[i].name, name))
+            pl_fail(c, "redefined", "object '%s' already has a marker '%s'", c->objs[c->curobj].name, name);
     PL_RESERVE(marker, c->markers, c->capmarkers, c->nmarkers + 1);
     mk = &c->markers[c->nmarkers++];
     mk->name = pl_strndup(&c->keep, name, strlen(name));
     mk->at = at->k == V_STR ? c->cursor : av_vec3(at);
     mk->dir = dir ? av_dir(dir) : V3(0, 0, 0);
+    mk->obj = c->curobj;
 }
 
 void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g) {

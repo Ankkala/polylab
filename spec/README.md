@@ -62,8 +62,8 @@ such gap is a defect in the spec, to be closed before 1.0.
 
 ## Determinism
 
-The result is a function of the file's text, and of the text of the material files it defines
-materials from, and is the same on every platform. (Bakes and material evaluation also read
+The result is a function of the file's text, and of the text of the material files and models it
+references, and is the same on every platform. (Bakes and material evaluation also read
 image files; their results are a function of the text and those files' bytes,
 [files.md](files.md).) Engines
 compute in IEEE 754 binary64 with round-to-nearest-even. Operations are never fused (no FMA

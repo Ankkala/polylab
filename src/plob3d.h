@@ -83,7 +83,7 @@ PLOB_API plob_step_info plob_program_step(const plob_program *p, int step); /* 1
 
 /* References: the other files a file uses, known from its text (paths are string literals), in
  * text order. A host can fetch them, or declare them as dependencies, before running. */
-typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1, PLOB_REF_MATERIAL = 2 } plob_ref_kind;
+typedef enum plob_ref_kind { PLOB_REF_IMAGE = 1, PLOB_REF_MATERIAL = 2, PLOB_REF_MODEL = 3 } plob_ref_kind;
 typedef struct plob_reference {
     plob_ref_kind kind;
     const char *path;      /* as written: relative to the file, '/' separators */
@@ -136,9 +136,14 @@ PLOB_API const plob_diag *plob_result_diag(const plob_result *r, int i);
  * current object: the one the last step worked on. The plob_result_object_* forms take an
  * index 0 .. plob_result_object_count() - 1. */
 
+enum { PLOB_OBJECT_MESH = 0, PLOB_OBJECT_INSTANCE = 1 };
 typedef struct plob_object {
     const char *name;
     int exported;              /* 0 for bake sources and helpers (`object 'x', export: false`) */
+    int kind;                  /* PLOB_OBJECT_MESH, or PLOB_OBJECT_INSTANCE: a placed model */
+    double transform[12];      /* 3x4 row-major: p' = (t0 x + t1 y + t2 z + t3, t4 .. t7, t8 .. t11);
+                                * identity for meshes, whose vertices are in world space */
+    int mirrored;              /* the transform's determinant is negative: reverse the winding */
 } plob_object;
 PLOB_API int plob_result_object_count(const plob_result *r);
 PLOB_API plob_object plob_result_object(const plob_result *r, int i);
@@ -147,6 +152,21 @@ PLOB_API const char *plob_result_current_object_name(const plob_result *r); /* e
 /* Mirror editing (`symmetry`) as the run left it: 1 when on, with the plane: axis (0 x, 1 y, 2 z)
  * = at; 0 when off (axis -1). An editing mode for tools to show, not part of the model. */
 PLOB_API int plob_result_symmetry(const plob_result *r, int *axis, double *at);
+
+/* An instance (spec/operations.md, `instance`): the model it places, and that model's result,
+ * run once per file and params for the lifetime of r (owned by r; don't free it). A consumer
+ * walks instances recursively, or takes everything as one soup with plob_result_flatten. */
+typedef struct plob_instance {
+    const char *path;          /* as written */
+    const char *id;            /* the host's id */
+    int nparams;               /* the params given, sorted by name */
+    const char *const *param_names;
+    const int *param_ncomp;    /* 1, or 3 for [x, y, z] */
+    const double *param_values;/* 3 per param */
+} plob_instance;
+PLOB_API plob_instance plob_result_instance(const plob_result *r, int obj);
+PLOB_API plob_result *plob_result_instance_result(const plob_result *r, int obj);
+
 
 /* The polygon mesh as modeled. */
 typedef struct plob_mesh {
@@ -187,6 +207,9 @@ typedef struct plob_texture {
     int baked;                 /* produced by a bake step of this file */
     const char *space;         /* "srgb" (default) or "linear": what the file's samples mean */
     int key;                   /* palette index that is transparent, or -1 */
+    const char *origin;        /* imported: the id of the model that declared it (file is relative to
+                                * it, and a bake target was baked there); NULL for this file */
+    const char *origin_name;   /* imported: its name in that model (before a prefix) */
 } plob_texture;
 PLOB_API int plob_result_texture_count(const plob_result *r);
 PLOB_API plob_texture plob_result_texture(const plob_result *r, int i);
@@ -207,6 +230,7 @@ typedef struct plob_material {
                                 * consumers that don't evaluate material files
                                 * (plob_result_material_file gives it) */
     double tile[2];            /* the material file's tile in meters (0 without a file) */
+    const char *origin;        /* imported: the id of the model that defined it (file is relative to it) */
 } plob_material;
 PLOB_API int plob_result_material_count(const plob_result *r);
 PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_result_material_count */
@@ -229,6 +253,7 @@ PLOB_API uint32_t plob_result_object_edge_flags(const plob_result *r, int obj, i
 /* Markers: named points (attachment points, pivots). */
 typedef struct plob_marker {
     const char *name;
+    int object;                /* the object it belongs to (index), or -1 if that object is empty */
     double at[3];
     double dir[3];             /* unit, or zero when not given */
 } plob_marker;
@@ -253,6 +278,18 @@ typedef struct plob_tris {
 } plob_tris;
 PLOB_API void plob_result_tris(plob_result *r, plob_tris *out);
 PLOB_API void plob_result_object_tris(plob_result *r, int obj, plob_tris *out);
+
+/* Every exported object as one triangle soup, instances placed (recursively): normals by the
+ * inverse transpose, tangents by the transform, and the winding reversed where a transform
+ * mirrors. Materials are merged by name. Cached in r. */
+typedef struct plob_flat {
+    plob_tris tris;            /* source_vert and tri_face are -1 */
+    const int *tri_material;   /* per triangle: index into materials */
+    const int *tri_object;     /* per triangle: the object of r it comes from (an instance's index for its geometry) */
+    int nmaterials;
+    const char *const *materials;
+} plob_flat;
+PLOB_API void plob_result_flatten(plob_result *r, plob_flat *out);
 
 /* ------------------------------------------------------------------ baking
  *

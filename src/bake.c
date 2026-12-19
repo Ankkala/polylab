@@ -955,7 +955,7 @@ static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, cons
         char why[300];
         bk_tex *bt;
         if (!need[t] || !r) continue;
-        if (!pl_result_fetch(r, NULL, tx->file, &data, &size, NULL, 0, why, sizeof why)) {
+        if (!pl_result_fetch(r, tx->origin, tx->file, &data, &size, NULL, 0, why, sizeof why)) {
             if (err && errlen) snprintf(err, errlen, "texture '%s' (%s): %s", tx->name, tx->file, why);
             return 0;
         }

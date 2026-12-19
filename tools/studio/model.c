@@ -467,8 +467,8 @@ static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, c
             e->alpha = am;
             snprintf(e->name, sizeof e->name, "%s", mt.name);
             snprintf(e->file, sizeof e->file, "%s", mt.file);
-            if (tools_resolve(path ? path : "", mt.file, e->path, sizeof e->path, err, sizeof err) != 0)
-                texture_file_path(path ? path : "", mt.file, e->path, sizeof e->path);
+            if (tools_resolve(mt.origin ? mt.origin : path ? path : "", mt.file, e->path, sizeof e->path, err, sizeof err) != 0)
+                texture_file_path(mt.origin ? mt.origin : path ? path : "", mt.file, e->path, sizeof e->path);
             len = strlen(e->path);
             if (len + 1 < sizeof e->path) e->path[len++] = '\x1f', e->path[len] = 0;
             for (k = 0; mf && k < plob_mat_param_count(mf); k++) {
@@ -490,8 +490,9 @@ static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, c
             snprintf(e->name, sizeof e->name, "%s", tx.name ? tx.name : "");
             e->baked = tx.baked || !tx.file;
             snprintf(e->file, sizeof e->file, "%s", e->baked || !tx.file ? "" : tx.file);
-            if (e->baked) baked_texture_path(path ? path : "", NULL, e->name, e->path, sizeof e->path);
-            else texture_file_path(path ? path : "", tx.file, e->path, sizeof e->path);
+            if (e->baked && tx.origin) baked_texture_path(tx.origin, NULL, tx.origin_name, e->path, sizeof e->path);
+            else if (e->baked) baked_texture_path(path ? path : "", NULL, e->name, e->path, sizeof e->path);
+            else texture_file_path(tx.origin ? tx.origin : path ? path : "", tx.file, e->path, sizeof e->path);
             e->key = tx.key;
             e->w = tx.width;
             e->h = tx.height;
@@ -517,6 +518,33 @@ static void snapshot_ghosts(snapshot *s, plob_result *r, int cur) {
         ekeys poly = {0};
         float *seg;
         int nseg;
+        plob_object ob = plob_result_object(r, o);
+        if (ob.kind == PLOB_OBJECT_INSTANCE) { /* a placed model: its flattened triangles, transformed */
+            plob_flat fl;
+            const double *M = ob.transform;
+            double d = M[0] * (M[5] * M[10] - M[6] * M[9]) - M[1] * (M[4] * M[10] - M[6] * M[8]) + M[2] * (M[4] * M[9] - M[5] * M[8]);
+            double sg = d < 0 ? -1 : 1, IT[9];
+            IT[0] = (M[5] * M[10] - M[6] * M[9]) * sg, IT[1] = (M[6] * M[8] - M[4] * M[10]) * sg, IT[2] = (M[4] * M[9] - M[5] * M[8]) * sg;
+            IT[3] = (M[2] * M[9] - M[1] * M[10]) * sg, IT[4] = (M[0] * M[10] - M[2] * M[8]) * sg, IT[5] = (M[1] * M[8] - M[0] * M[9]) * sg;
+            IT[6] = (M[1] * M[6] - M[2] * M[5]) * sg, IT[7] = (M[2] * M[4] - M[0] * M[6]) * sg, IT[8] = (M[0] * M[5] - M[1] * M[4]) * sg;
+            plob_result_flatten(plob_result_instance_result(r, o), &fl);
+            for (i = 0; i < fl.tris.ntris; i++)
+                for (k = 0; k < 3; k++) {
+                    int v = fl.tris.indices[3 * i + (d < 0 && k ? 3 - k : k)], a;
+                    const double *p = fl.tris.positions + 3 * v, *n = fl.tris.normals + 3 * v;
+                    double q[3], nn[3], l;
+                    for (a = 0; a < 3; a++) {
+                        q[a] = M[4 * a] * p[0] + M[4 * a + 1] * p[1] + M[4 * a + 2] * p[2] + M[4 * a + 3];
+                        nn[a] = IT[3 * a] * n[0] + IT[3 * a + 1] * n[1] + IT[3 * a + 2] * n[2];
+                    }
+                    l = sqrt(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+                    for (a = 0; a < 3; a++) nn[a] = l > 0 ? nn[a] / l : 0;
+                    fb_push(&pos, q);
+                    fb_push(&nrm, nn);
+                    bounds_add(s->gmin, s->gmax, &s->has_ghost_bounds, q);
+                }
+            continue;
+        }
         if (o == cur) continue;
         plob_result_object_mesh(r, o, &m);
         plob_result_object_tris(r, o, &t);

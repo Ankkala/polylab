@@ -976,7 +976,14 @@ const char *pl_path_problem(const char *s) {
 
 /* A path argument: a string literal that follows the path rules, recorded as a reference. */
 static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, const char *path) {
-    const char *why;
+    const char *why, *hash = strchr(path, '#');
+    if (hash && !strcmp(d->name, "object") && a->e->k == E_STR) { /* import: 'file.plob#object' */
+        if (!hash[1]) {
+            prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "'%s': name the object after '#', or leave the '#' out", path);
+            return;
+        }
+        path = pl_strndup(&p->arena, path, (size_t)(hash - path));
+    }
     if (a->e->k != E_STR) {
         prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "%s's file must be written as a string literal, so the files a model uses are "
                   "known from its text", d->name);
@@ -987,11 +994,105 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
         return;
     }
     PL_RESERVE(plob_reference, p->refs, p->caprefs, p->nrefs + 1);
-    p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL : PLOB_REF_IMAGE;
+    p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL
+                           : !strcmp(d->name, "object") || !strcmp(d->name, "instance") ? PLOB_REF_MODEL : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
     p->refs[p->nrefs].line = a->line;
     p->refs[p->nrefs].step = s->step;
     p->nrefs++;
+}
+
+/* `param name = value, range: [lo, hi]` in a model: a number, true/false or a 3-list, evaluated
+ * without names; an override from the referencing file replaces it (same kind). Bound as a global. */
+static int bind_param(program *p, pl_eval *E, char *errbuf, stmt *s, env *g) {
+    value v;
+    pl_param *pa;
+    int j, k;
+    for (j = 0; j < g->n; j++)
+        if (!strcmp(g->names[j], s->name)) {
+            prog_diag(p, PLOB_ERROR, "redefined", s->line, s->col, "'%s' is already defined (names are constants)", s->name);
+            return 0;
+        }
+    if (!guarded_eval(E, s->init, NULL, &v)) {
+        prog_diag(p, PLOB_ERROR, E->err_code ? E->err_code : "type", E->err_line, E->err_col, "%s", errbuf);
+        return 0;
+    }
+    p->params = (pl_param *)pl_realloc(p->params, sizeof(pl_param) * (size_t)(p->nparams + 1));
+    pa = &p->params[p->nparams];
+    memset(pa, 0, sizeof *pa);
+    pa->name = s->name;
+    pa->line = s->line;
+    pa->is_switch = v.k == V_BOOL;
+    if (v.k == V_NUM || v.k == V_BOOL) {
+        pa->nc = 1;
+        pa->v[0] = v.k == V_NUM ? v.u.n : v.u.b;
+    } else if (v.k == V_LIST && v.u.l->n == 3 && v.u.l->items[0].k == V_NUM && v.u.l->items[1].k == V_NUM && v.u.l->items[2].k == V_NUM) {
+        pa->nc = 3;
+        for (k = 0; k < 3; k++) pa->v[k] = v.u.l->items[k].u.n;
+    } else {
+        prog_diag(p, PLOB_ERROR, "type", s->line, s->col, "a param is a number, true/false or [x, y, z], not a %s", pl_vkind_name(v.k));
+        return 0;
+    }
+    for (j = 0; j < s->nargs; j++) {
+        const arg *a = &s->args[j];
+        value r;
+        if (!a->name || strcmp(a->name, "range") != 0) {
+            prog_diag(p, PLOB_ERROR, "unknown-option", a->line, a->col, "param has one option, range: [lo, hi]");
+            continue;
+        }
+        if (!guarded_eval(E, a->e, NULL, &r) || r.k != V_LIST || r.u.l->n != 2 || r.u.l->items[0].k != V_NUM ||
+            r.u.l->items[1].k != V_NUM || !(r.u.l->items[1].u.n > r.u.l->items[0].u.n) || pa->nc != 1 || pa->is_switch) {
+            prog_diag(p, PLOB_ERROR, "arguments", a->line, a->col, "a number param's range is [lo, hi] with hi > lo");
+            continue;
+        }
+        pa->has_range = 1;
+        pa->range[0] = r.u.l->items[0].u.n;
+        pa->range[1] = r.u.l->items[1].u.n;
+    }
+    for (j = 0; j < p->nover; j++) /* the referencing file's value */
+        if (!strcmp(p->ov_names[j], s->name)) {
+            if (p->ov_nc[j] != pa->nc)
+                prog_diag(p, PLOB_ERROR, "arguments", s->line, s->col, "param '%s' is %s; the referencing file gives %d value%s", s->name,
+                          pa->is_switch ? "true or false" : pa->nc == 3 ? "[x, y, z]" : "a number", p->ov_nc[j], p->ov_nc[j] == 1 ? "" : "s");
+            else {
+                for (k = 0; k < pa->nc; k++) pa->v[k] = pa->is_switch ? (p->ov_vals[3 * j + k] != 0) : p->ov_vals[3 * j + k];
+                pa->overridden = 1;
+            }
+        }
+    p->nparams++;
+    /* the value, as a global */
+    if (pa->nc == 1) {
+        if (pa->is_switch) {
+            v.k = V_BOOL;
+            v.u.b = pa->v[0] != 0;
+        } else {
+            v.k = V_NUM;
+            v.u.n = pa->v[0];
+        }
+    } else {
+        v.k = V_LIST;
+        v.u.l = PL_NEW(&p->arena, vlist, 1);
+        v.u.l->n = 3;
+        v.u.l->items = PL_NEW(&p->arena, value, 3);
+        for (k = 0; k < 3; k++) {
+            v.u.l->items[k].k = V_NUM;
+            v.u.l->items[k].u.n = pa->v[k];
+        }
+    }
+    {
+        const char **nn = PL_NEW(&p->arena, const char *, g->n + 1);
+        value *nv = PL_NEW(&p->arena, value, g->n + 1);
+        if (g->n) {
+            memcpy((void *)nn, g->names, sizeof(char *) * (size_t)g->n);
+            memcpy(nv, g->vals, sizeof(value) * (size_t)g->n);
+        }
+        nn[g->n] = s->name;
+        nv[g->n] = v;
+        g->names = nn;
+        g->vals = nv;
+        g->n++;
+    }
+    return 1;
 }
 
 void pl_bind_program(program *p) {
@@ -1007,6 +1108,11 @@ void pl_bind_program(program *p) {
     E.err = errbuf;
     for (i = 0; i < p->nstmts; i++) {
         stmt *s = p->stmts[i];
+        if (s->k == S_PARAM) { /* a constant a referencing file may give another value */
+            if (!bind_param(p, &E, errbuf, s, g)) continue;
+            cap++;
+            continue;
+        }
         if (s->k == S_LET) {
             int j;
             value v;
@@ -1123,6 +1229,21 @@ void pl_bind_program(program *p) {
                 if ((d->params[j].flags & P_REQ) && !s->given[j]) {
                     prog_diag(p, PLOB_ERROR, "missing-option", s->line, s->col, "%s needs '%s'", d->name, d->params[j].name);
                 }
+        }
+    }
+    {   /* every value the referencing file gives must name a param */
+        int j, k;
+        for (j = 0; j < p->nover; j++) {
+            for (k = 0; k < p->nparams && strcmp(p->params[k].name, p->ov_names[j]); k++) {
+            }
+            if (k == p->nparams) {
+                char names[300];
+                size_t len = 0;
+                names[0] = 0;
+                for (k = 0; k < p->nparams && len < sizeof names - 40; k++)
+                    len += (size_t)snprintf(names + len, sizeof names - len, "%s%s", k ? ", " : "", p->params[k].name);
+                prog_diag(p, PLOB_ERROR, "arguments", 1, 1, "this file has no param '%s' (it has: %s)", p->ov_names[j], len ? names : "none");
+            }
         }
     }
     (void)cap;

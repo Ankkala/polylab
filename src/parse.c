@@ -709,6 +709,11 @@ static void parse_stmt(parser *P, stmt ***stmts, int *n, int *cap) {
         }
         perr(P, t, "a material file has `let`, `param`, `graph` and `output` statements, not '%.*s'", t->len, t->s);
     }
+    if (P->p->kind == PL_PROG_MODEL && t->len == 5 && !memcmp(t->s, "param", 5)) { /* `param name = value, range:` */
+        parse_mat_stmt(P, stmts, n, cap);
+        if (peek(P)->t != TK_NL && peek(P)->t != TK_EOF) perr(P, peek(P), "expected the end of the line, found %s", tok_desc(peek(P), b, sizeof b));
+        return;
+    }
     if (t->len == 3 && !memcmp(t->s, "let", 3)) {
         next(P);
         for (;;) {

@@ -1,7 +1,13 @@
 # Design: files that use other files
 
-Status: **proposal**, revised after review. Nothing here is implemented or specified yet. When a
-part is built, its rules move into `spec/` and the reasons into `DESIGN.md`.
+Status: **built** (milestones 1 and 5), specified in spec/files.md, model.md, operations.md
+(`object ..., import:`, `instance`, transforms of instances) and output.md, which are normative
+where they differ from this document. Built differently or not yet: a referenced model's error
+is reported at the referencing step with the file and line in its message (no structured chain
+on `plob_diag` yet); changing UVs of faces with an imported baked texture doesn't warn yet;
+mesh objects' transforms stay the identity (no object-mode transforms of meshes); a nested
+instance's markers are named `instance.marker` when imported; `plob render` and Studio draw
+instances in their materials' plain colors.
 
 A model or material is text in source control, and it can build on other files:
 

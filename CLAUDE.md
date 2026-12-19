@@ -52,7 +52,8 @@ library:
   topo.c, ops_cut.c, ops_mod.c and ops_bevel.c. mesh.c is storage and adjacency, validate.c the
   checks, tri.c the triangulation and normals, engine.c the runner and API, dmath.c the numerics.
   bake.c is the baker, image.c the PNG decoder, mat.c the material language (its nodes and the
-  staged evaluator).
+  staged evaluator), refs.c imports and instances (models using models, the reference cache,
+  flattening).
 - `tools/`: the `plob` CLI (plob.c, view.c, export.c, uvsheet.c for `plob uv`, bakecmd.c for
   `plob bake`, matcmd.c and matview.c for `plob mat`, matpreview.c for drawing models' material
   files, textures.c to load texture files, paths.c for where they are and the host resolver),

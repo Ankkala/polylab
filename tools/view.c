@@ -67,6 +67,7 @@ typedef struct scene_buf {
     int textured_sel;  /* selected faces include textured ones */
     int nouv_faces;    /* faces of a textured material without UVs */
     uint8_t *tex_used; /* per texture: drawn on some face */
+    int placed_face;   /* face ids for placed models' faces, after every object's */
 } scene_buf;
 
 #define SYMMETRY_COLOR 0x0097a7 /* the mirror plane of mirror editing (`symmetry`) */
@@ -144,6 +145,56 @@ static void add_object_tris(plob_result *r, int obj, int is_cur, const uint8_t *
     }
 }
 
+/* The exported objects of a placed model (an instance's result) under transform M (3x4), instances
+ * within it included: plain material colors, normals by the inverse transpose, the winding
+ * reversed when M mirrors. */
+static void add_placed_model(plob_result *r, const double *M, scene_buf *sb) {
+    int i, t, k, nobj = plob_result_object_count(r);
+    double d = M[0] * (M[5] * M[10] - M[6] * M[9]) - M[1] * (M[4] * M[10] - M[6] * M[8]) + M[2] * (M[4] * M[9] - M[5] * M[8]), sg = d < 0 ? -1 : 1;
+    double IT[9];
+    IT[0] = (M[5] * M[10] - M[6] * M[9]) * sg, IT[1] = (M[6] * M[8] - M[4] * M[10]) * sg, IT[2] = (M[4] * M[9] - M[5] * M[8]) * sg;
+    IT[3] = (M[2] * M[9] - M[1] * M[10]) * sg, IT[4] = (M[0] * M[10] - M[2] * M[8]) * sg, IT[5] = (M[1] * M[8] - M[0] * M[9]) * sg;
+    IT[6] = (M[1] * M[6] - M[2] * M[5]) * sg, IT[7] = (M[2] * M[4] - M[0] * M[6]) * sg, IT[8] = (M[0] * M[5] - M[1] * M[4]) * sg;
+    for (i = 0; i < nobj; i++) {
+        plob_object o = plob_result_object(r, i);
+        plob_mesh m;
+        plob_tris tr;
+        if (!o.exported) continue;
+        if (o.kind == PLOB_OBJECT_INSTANCE) {
+            double C[12];
+            int a, b;
+            for (a = 0; a < 3; a++) {
+                for (b = 0; b < 3; b++) C[4 * a + b] = M[4 * a] * o.transform[b] + M[4 * a + 1] * o.transform[4 + b] + M[4 * a + 2] * o.transform[8 + b];
+                C[4 * a + 3] = M[4 * a] * o.transform[3] + M[4 * a + 1] * o.transform[7] + M[4 * a + 2] * o.transform[11] + M[4 * a + 3];
+            }
+            add_placed_model(plob_result_instance_result(r, i), C, sb);
+            continue;
+        }
+        plob_result_object_mesh(r, i, &m);
+        plob_result_object_tris(r, i, &tr);
+        sb->tris = (rn_tri *)realloc(sb->tris, sizeof(rn_tri) * (size_t)(sb->nt + tr.ntris + 1));
+        for (t = 0; t < tr.ntris; t++) {
+            rn_tri *o3 = &sb->tris[sb->nt++];
+            memset(o3, 0, sizeof *o3);
+            for (k = 0; k < 3; k++) {
+                int v = tr.indices[3 * t + (d < 0 && k ? 3 - k : k)], a;
+                const double *p = tr.positions + 3 * v, *n = tr.normals + 3 * v;
+                double nn[3], l;
+                for (a = 0; a < 3; a++) {
+                    o3->p[k][a] = M[4 * a] * p[0] + M[4 * a + 1] * p[1] + M[4 * a + 2] * p[2] + M[4 * a + 3];
+                    nn[a] = IT[3 * a] * n[0] + IT[3 * a + 1] * n[1] + IT[3 * a + 2] * n[2];
+                }
+                l = sqrt(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+                for (a = 0; a < 3; a++) o3->n[k][a] = l > 0 ? nn[a] / l : 0;
+            }
+            o3->color = face_base_color(r, m.face_material[tr.tri_face[t]]);
+            o3->face = sb->placed_face + tr.tri_face[t];
+            o3->tex = -1;
+        }
+        sb->placed_face += m.nfaces;
+    }
+}
+
 /* Build the scene: the current object with its selection and diagnostics (errors magenta,
  * warnings orange), and with `all` every other exported object. ts: textures, or NULL. */
 static void build_scene(plob_result *r, int all, const texset *ts, rn_scene *sc, scene_buf *sb, double *sel_center, double *sel_radius) {
@@ -173,9 +224,14 @@ static void build_scene(plob_result *r, int all, const texset *ts, rn_scene *sc,
         add_object_tris(r, cur, 1, fflag, ts, 0, sb);
         face0 = m.nfaces;
     }
+    sb->placed_face = 1 << 28;
+    for (i = 0; i < nobj; i++) { /* instances: the scene's placed models, always drawn */
+        plob_object o = plob_result_object(r, i);
+        if (o.kind == PLOB_OBJECT_INSTANCE && (o.exported || i == cur)) add_placed_model(plob_result_instance_result(r, i), o.transform, sb);
+    }
     for (i = 0; all && i < nobj; i++) {
         plob_mesh om;
-        if (i == cur || !plob_result_object(r, i).exported) continue;
+        if (i == cur || !plob_result_object(r, i).exported || plob_result_object(r, i).kind == PLOB_OBJECT_INSTANCE) continue;
         plob_result_object_mesh(r, i, &om);
         add_object_tris(r, i, 0, NULL, ts, face0, sb);
         face0 += om.nfaces;

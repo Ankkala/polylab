@@ -1,5 +1,6 @@
 # Build hashes (spec/files.md) of models that use other files, resolved from their directory.
 # Regenerate: build/test_conformance --print-builds > (keep these lines)
-68ad1217dbb6dca5  tests/conformance/matfile.plob
-590e124d9c215ca7  tests/conformance/matbake.plob
-25750ff1540d21d6  models/wall.plob
+58cf5a84c442f2ac  tests/conformance/matfile.plob
+0c25c42fdc12b508  tests/conformance/matbake.plob
+3af426657a918a7c  models/wall.plob
+1a1819e4a16c26a4  tests/conformance/scene.plob

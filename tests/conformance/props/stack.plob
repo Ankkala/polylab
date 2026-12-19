@@ -1,0 +1,5 @@
+plob3d 0.1
+# A prop that places another: two crates, the upper one smaller and turned.
+instance 'lower', of: 'crate.plob'
+instance 'upper', of: 'crate.plob', at: [0, 0, 0.6], params: { size: 0.4 }
+rotate 'z', 25

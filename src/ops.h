@@ -105,6 +105,7 @@ PLOB_INTERNAL void op_uv_move(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_scale(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_rotate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_object(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_instance(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_texture(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g);
