@@ -521,6 +521,8 @@ typedef struct pl_ctx {
 
     v3 cursor;
     uint64_t seed;
+    int sym_axis;     /* mirror editing (`symmetry`): plane axis = sym_at, or -1 when off */
+    double sym_at;
 
     /* groups an operation exposes for select.last (scratch-allocated in `keep` per step) */
     int ngroups;
@@ -563,6 +565,20 @@ PLOB_INTERNAL void pl_switch_object(pl_ctx *c, int obj);
 /* meters per texture repeat for world-space UV projections of face f (its material's texture's
  * tile, or 1 m) */
 PLOB_INTERNAL void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv);
+/* Per vertex of the current mesh, its mirror twin across axis = at (spec/operations.md 2.22): of the
+ * vertices within 1e-6 (each coordinate) of its mirror image, the lowest index in its own island,
+ * else the lowest index; -1 if none (ops_xform.c). */
+PLOB_INTERNAL void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin);
+/* The face using the mirror twins of all of f's corners, with f's corner count: the first, ascending,
+ * of the faces of the twin of f's first corner; f itself for a face symmetric across the plane; -1
+ * if a corner has no twin or there is no such face (spec/operations.md 2.23; ops_xform.c). */
+PLOB_INTERNAL int pl_mirror_face(mesh *m, const int *twin, int f);
+/* Mirror editing after a UV operation (ops_xform.c) */
+PLOB_INTERNAL void pl_symmetry_uvs(pl_ctx *c, int axis, double at);
+/* Mirror editing (`symmetry`) around a vertex-moving operation: before and after it (ops_xform.c) */
+typedef struct pl_symmetry pl_symmetry;
+PLOB_INTERNAL pl_symmetry *pl_symmetry_begin(pl_ctx *c, int axis, double at);
+PLOB_INTERNAL void pl_symmetry_end(pl_ctx *c, pl_symmetry *s);
 PLOB_INTERNAL int pl_tag(pl_ctx *c, const char *name, int create);
 PLOB_INTERNAL void pl_set_group(pl_ctx *c, const char *name, int kind, const int *items, int n);
 PLOB_INTERNAL void pl_clear_groups(pl_ctx *c);

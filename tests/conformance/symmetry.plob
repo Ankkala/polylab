@@ -1,0 +1,40 @@
+plob3d 0.1
+# Mirror editing: `symmetry` turns it on for the transforms that follow (spec/operations.md 6.2)
+allow 'non-planar'                               # the bent lower edge folds its end quads
+add.cube size: [2, 3, 1], divisions: [4, 3, 2], tag: 'body'
+symmetry 'x'
+# the sides of the top slope in
+select.verts where: v => v.x > 0.9 and v.z > 0.4
+align x: 0.7
+# a ridge: center vertices rise and stay on the plane, though the move has an x part
+select.verts where: v => abs(v.x) < 0.01 and v.z > 0.4
+move [0.2, 0, 0.3]
+# one side's lower edge rotates and scales; the other follows
+select.verts where: v => v.x > 0.9 and v.z < -0.4
+rotate 'y', -15, pivot: 'median'
+scale [1, 0.8, 1]
+# the back of the top moves back, and the front forward with it (across y)
+symmetry 'y'
+select.verts where: v => v.y > 1.4 and v.z > 0.4
+move [0, 0.25, 0]
+# proportional editing and deforms on the right half only
+symmetry 'x'
+select.verts where: v => v.x > 0.4 and v.y < -1.4
+move [0.1, -0.2, 0], falloff: 0.8
+select.verts where: v => v.x > 0.1 and v.has('body')
+twist 8, axis: 'y'
+randomize 0.02, seed: 3
+# UVs too: unwrapping the right half maps the left half, mirrored; a nudge of the right top follows
+select.faces tag: 'body', where: f => f.x > 0.01
+uv.unwrap
+select.faces tag: 'body', where: f => f.x > 0.01 and f.normal.z > 0.5
+uv.move [0.25, 0]
+# a second part, symmetric about its own plane x = 3
+add.cube size: [1, 1, 1], divisions: [2, 1, 1], at: [3, 0, 0], tag: 'post'
+symmetry 'x', at: 3
+select.verts where: v => v.has('post') and v.x > 3.1 and v.z > 0
+move [-0.2, 0, 0.1]
+# off again: only the selected side moves
+symmetry 'none'
+select.verts where: v => v.has('post') and v.x > 3.1 and v.z < 0
+move [0.15, 0, 0]

@@ -69,6 +69,8 @@ typedef struct scene_buf {
     uint8_t *tex_used; /* per texture: drawn on some face */
 } scene_buf;
 
+#define SYMMETRY_COLOR 0x0097a7 /* the mirror plane of mirror editing (`symmetry`) */
+
 static void add_line(scene_buf *s, const double *a, const double *b, uint32_t color, uint32_t flags) {
     if (s->nl == s->capl) {
         s->capl = s->capl ? s->capl * 2 : 256;
@@ -228,13 +230,50 @@ static void build_scene(plob_result *r, int all, const texset *ts, rn_scene *sc,
     }
     /* markers */
     sb->nlab = plob_result_marker_count(r);
-    sb->labels = (rn_label3d *)calloc((size_t)sb->nlab + 1, sizeof(rn_label3d));
+    sb->labels = (rn_label3d *)calloc((size_t)sb->nlab + 2, sizeof(rn_label3d));
     for (i = 0; i < sb->nlab; i++) {
         plob_marker mk = plob_result_marker(r, i);
         memcpy(sb->labels[i].p, mk.at, sizeof(double) * 3);
         sb->labels[i].color = 0x1060c0;
         sb->labels[i].text = mk.name;
         add_point(sb, mk.at, 0x1060c0, RN_SELECTED);
+    }
+    /* mirror editing: its plane as a frame around the object, with a cross through it */
+    {
+        int ax;
+        double at;
+        if (plob_result_symmetry(r, &ax, &at) && m.nverts > 0) {
+            static char text[64];
+            int u = (ax + 1) % 3, v = (ax + 2) % 3;
+            double blo[3], bhi[3], c[4][3], mid[2][2][3], pad;
+            for (k = 0; k < 3; k++) blo[k] = bhi[k] = m.positions[k];
+            for (i = 1; i < m.nverts; i++)
+                for (k = 0; k < 3; k++) {
+                    double x = m.positions[3 * i + k];
+                    if (x < blo[k]) blo[k] = x;
+                    if (x > bhi[k]) bhi[k] = x;
+                }
+            pad = 0.08 * (bhi[u] - blo[u] > bhi[v] - blo[v] ? bhi[u] - blo[u] : bhi[v] - blo[v]) + 0.05;
+            for (k = 0; k < 4; k++) {
+                c[k][ax] = at;
+                c[k][u] = (k == 1 || k == 2) ? bhi[u] + pad : blo[u] - pad;
+                c[k][v] = k >= 2 ? bhi[v] + pad : blo[v] - pad;
+            }
+            for (k = 0; k < 4; k++) add_line(sb, c[k], c[(k + 1) % 4], SYMMETRY_COLOR, RN_OVERLAY);
+            for (k = 0; k < 2; k++) { /* the cross: midlines of the frame */
+                mid[k][0][ax] = mid[k][1][ax] = at;
+                mid[k][0][u] = k ? (c[0][u] + c[1][u]) / 2 : c[0][u];
+                mid[k][1][u] = k ? (c[0][u] + c[1][u]) / 2 : c[1][u];
+                mid[k][0][v] = k ? c[0][v] : (c[0][v] + c[2][v]) / 2;
+                mid[k][1][v] = k ? c[2][v] : (c[0][v] + c[2][v]) / 2;
+                add_line(sb, mid[k][0], mid[k][1], SYMMETRY_COLOR, RN_OVERLAY);
+            }
+            snprintf(text, sizeof text, "mirror %c = %g", "xyz"[ax], at);
+            memcpy(sb->labels[sb->nlab].p, c[3], sizeof(double) * 3);
+            sb->labels[sb->nlab].color = SYMMETRY_COLOR;
+            sb->labels[sb->nlab].text = text;
+            sb->nlab++;
+        }
     }
     free(fflag);
     memset(sc, 0, sizeof *sc);
@@ -364,6 +403,14 @@ static int render_file(const char *path, const render_opts *o) {
         if (sb.nouv_faces && fl + 200 < sizeof footer)
             fl += (size_t)snprintf(footer + fl, sizeof footer - fl, "%d face%s of a textured material %s no UVs and show%s the material color (uv.box, uv.fit, uv.unwrap ...)\n",
                                    sb.nouv_faces, sb.nouv_faces == 1 ? "" : "s", sb.nouv_faces == 1 ? "has" : "have", sb.nouv_faces == 1 ? "s" : "");
+        {
+            int ax;
+            double at;
+            if (plob_result_symmetry(r, &ax, &at) && fl + 200 < sizeof footer)
+                fl += (size_t)snprintf(footer + fl, sizeof footer - fl,
+                                       "cyan: mirror editing is on (symmetry '%c'): transforms of one side also move the other side, mirrored across %c = %g\n",
+                                       "xyz"[ax], "xyz"[ax], at);
+        }
         if (fl + 200 < sizeof footer)
             fl += (size_t)snprintf(footer + fl, sizeof footer - fl,
                                    "red: selected faces (%shatched where hidden)  orange: selected edges  blue tint: back faces%s",

@@ -32,6 +32,7 @@ enum {
     RN_UNLIT = 8,      /* color used as is, no shading */
     RN_TEXTURED = 16,  /* base color from scene->textures[tex] at uv (texture times shading) */
     RN_CUTOUT = 32,    /* with RN_TEXTURED: texels with alpha below 0.5 are holes (alpha test) */
+    RN_OVERLAY = 64,   /* lines: on top of everything like selected ones, in their own color */
 };
 
 typedef struct rn_tri {

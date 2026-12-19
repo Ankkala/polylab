@@ -703,31 +703,6 @@ void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ sharing by symmetry */
 
-static int cmp_vpos(const void *ctx, int a, int b) {
-    const v3 *co = (const v3 *)ctx;
-    if (co[a].x != co[b].x) return co[a].x < co[b].x ? -1 : 1;
-    if (co[a].y != co[b].y) return co[a].y < co[b].y ? -1 : 1;
-    if (co[a].z != co[b].z) return co[a].z < co[b].z ? -1 : 1;
-    return 0;
-}
-
-/* The vertex within 1e-6 (each coordinate) of p, lowest index first; -1 if none. Vertices are
- * searched through `order`, sorted by position. */
-static int find_vertex(const mesh *m, const int *order, int n, v3 p) {
-    const double eps = 1e-6;
-    int lo = 0, hi = n, i, best = -1;
-    while (lo < hi) {
-        int mid = (lo + hi) / 2;
-        if (m->co[order[mid]].x < p.x - eps) lo = mid + 1;
-        else hi = mid;
-    }
-    for (i = lo; i < n && m->co[order[i]].x <= p.x + eps; i++) {
-        v3 q = m->co[order[i]];
-        if (dm_abs(q.y - p.y) <= eps && dm_abs(q.z - p.z) <= eps && (best < 0 || order[i] < best)) best = order[i];
-    }
-    return best;
-}
-
 /* Each selected face takes its UVs from its mirror image across the plane axis = at (a face on
  * the mirrored vertices), so both sides use the same region of the texture. Faces that are their
  * own mirror image keep their UVs. */
@@ -736,19 +711,13 @@ void op_uv_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = need_faces(c, "uv.mirror");
     int axis = opt(c, "axis") ? av_axis(opt(c, "axis")) : 0, i, k, missing = 0;
     double at = opt_num(c, "at", 0);
-    int *order = PL_NEW(&c->scratch, int, m->nv + 1), *mir = PL_NEW(&c->scratch, int, m->nv + 1);
+    int *mir = PL_NEW(&c->scratch, int, m->nv + 1);
     ivec bad;
     memset(&bad, 0, sizeof bad);
     mesh_adj(m);
-    for (i = 0; i < m->nv; i++) order[i] = i;
-    pl_sort_ints(&c->scratch, order, m->nv, cmp_vpos, m->co);
-    for (i = 0; i < m->nv; i++) {
-        v3 p = m->co[i];
-        v3_setcomp(&p, axis, at + (at - v3_comp(p, axis)));
-        mir[i] = find_vertex(m, order, m->nv, p);
-    }
+    pl_mirror_twins(c, axis, at, mir);
     for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i], n = m->fn[f], cand = -1, j, self = 1;
+        int f = fs.a[i], n = m->fn[f], cand, self = 1;
         for (k = 0; k < n; k++) {
             if (mir[mesh_fv(m, f, k)] < 0) break;
             if (mir[mesh_fv(m, f, k)] != mesh_fv(m, f, k)) self = 0;
@@ -759,15 +728,7 @@ void op_uv_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
             continue;
         }
         if (self) continue;
-        /* the face using all mirrored vertices: search the faces of the first one */
-        {
-            int w = mir[mesh_fv(m, f, 0)];
-            for (j = m->vf_off[w]; j < m->vf_off[w + 1] && cand < 0; j++) {
-                int h = m->vf[j], all = m->fn[h] == n;
-                for (k = 0; k < n && all; k++) all = mesh_face_corner(m, h, mir[mesh_fv(m, f, k)]) >= 0;
-                if (all) cand = h;
-            }
-        }
+        cand = pl_mirror_face(m, mir, f);
         if (cand < 0 || cand == f) {
             iv_push(&c->scratch, &bad, f);
             missing++;

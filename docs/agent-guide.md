@@ -85,6 +85,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `bevel w, segments:, angle:` | selected edges (a face selection uses all its edges). `angle: 30` bevels only edges sharper than 30°, the usual chamfer for a whole part. |
 | `move [x,y,z]`, `scale s \| [sx,sy,sz]`, `rotate axis, deg` | `pivot: 'median' \| 'bounds' \| 'origin' \| 'individual' \| 'cursor' \| [x,y,z]`. `falloff: r` gives proportional editing. |
 | `align z: 0` | snap coordinates, e.g. flatten feet onto the floor |
+| `symmetry 'x'` ... `symmetry 'none'` | mirror editing on and off. While on, transforms (`move`, `scale`, `rotate`, `align`, `push`, `twist`, ...) of one side of a symmetric model also move the other side, mirrored across x = 0 (`at:` moves the plane), and UV mapping (`uv.set`, `uv.fit`, `uv.unwrap`, ...) of one side maps the other side's faces with the same texels, mirrored. Vertices on the plane stay on it. Renders show the plane in cyan. |
 | `mirror 'x'` | everything, or `selected: true` for the selected parts. Vertices on the plane are shared. |
 | `array count:, offset:, rotate: { axis:, degrees:, pivot: }` | copies of the selected faces |
 | `bridge` | two selected face regions (removed and tunnelled) or two edge loops |
@@ -104,6 +105,19 @@ render shows the six, instead of silently extruding the wrong faces later.
   in predicates. Tags survive extrudes, bevels, mirrors and arrays.
 - **Model one, then copy.** Build one wheel, then `array` it. Build the left half, then
   `mirror 'x'`.
+- **Edit symmetric shapes once.** Don't select the right side, move it, then select the left side
+  and move it the other way. Turn mirror editing on, as a modeler would, and edit one side:
+
+  ```
+  symmetry 'x'
+  select.verts where: v => v.x > 0 and v.z > 1, expect: 2
+  align x: 2.4                      # the left side goes to -2.4
+  ```
+
+  It maps UVs the same way: with it on, map the right side and the left side shares those
+  texels, mirrored. Turn it off (`symmetry 'none'`) before asymmetric edits, or to map the two
+  sides differently (a texture that must read the right way round on both sides). Unlike modeling a half and
+  mirroring it, it adds no edges along the center line.
 - **Bevel last**, with `angle: 30` on a whole tagged part. Bevels multiply the face count and
   make later selections harder.
 - **Name the intent in comments** above each block. People read the file as a recipe.
@@ -196,4 +210,5 @@ These are the commands you check textured work with.
 | `non-manifold-edge`, `flipped`, `zero-area` | the step broke the mesh. Undo the idea or change the selection. |
 | `non-planar`, `coincident`, `bowtie`, `inverted` | warnings: usually a sign of a wrong pivot or a fold. `allow 'code'` silences one on purpose. |
 | `bake-untextured` | faces of the bake's source are in a textured material whose texture the bake can't use (no UVs, or a texture without a file, such as a bake target), so they bake as the plain material color: white by default. Usually the detail object kept the low object's materials: give it its own. |
+| `asymmetric` | with mirror editing on, a transform moved vertices that have no mirror image: the mesh isn't symmetric there, so they moved alone. Turn it off for asymmetric parts. |
 | `boundary` | open edges. That's fine for cards and planes, but with `expect closed: true` it's a warning. |

@@ -27,6 +27,7 @@ PLOB_INTERNAL int vert_islands(pl_ctx *c, int **island_of);     /* connected par
 PLOB_INTERNAL void op_expect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_allow(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_seed(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_symmetry(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_marker(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_cursor_to_selected(pl_ctx *c, const value *a, const uint8_t *g);

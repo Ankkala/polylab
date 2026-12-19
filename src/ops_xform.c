@@ -1,6 +1,158 @@
 /* Transforms of the selection (spec/operations.md, "Transforms"). */
 #include "ops.h"
 
+/* ------------------------------------------------------------------ mirror twins, symmetry */
+
+static int cmp_vpos(const void *ctx, int a, int b) {
+    const v3 *co = (const v3 *)ctx;
+    if (co[a].x != co[b].x) return co[a].x < co[b].x ? -1 : 1;
+    if (co[a].y != co[b].y) return co[a].y < co[b].y ? -1 : 1;
+    if (co[a].z != co[b].z) return co[a].z < co[b].z ? -1 : 1;
+    return 0;
+}
+
+/* The vertex within 1e-6 (each coordinate) of p: the lowest index in island `isl`, else the lowest
+ * index; -1 if none. Vertices are searched through `order`, sorted by position. */
+static int find_vertex(const mesh *m, const int *order, int n, v3 p, const int *island, int isl) {
+    const double eps = 1e-6;
+    int lo = 0, hi = n, i, best = -1, best_in = -1;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (m->co[order[mid]].x < p.x - eps) lo = mid + 1;
+        else hi = mid;
+    }
+    for (i = lo; i < n && m->co[order[i]].x <= p.x + eps; i++) {
+        v3 q = m->co[order[i]];
+        int v = order[i];
+        if (dm_abs(q.y - p.y) > eps || dm_abs(q.z - p.z) > eps) continue;
+        if (best < 0 || v < best) best = v;
+        if (island[v] == isl && (best_in < 0 || v < best_in)) best_in = v;
+    }
+    return best_in >= 0 ? best_in : best;
+}
+
+/* spec/operations.md 2.22: separately modeled parts often touch, leaving coincident vertices of
+ * different parts; a vertex's twin is looked for in its own part first. */
+void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin) {
+    mesh *m = &c->m;
+    int *order = PL_NEW(&c->scratch, int, m->nv + 1), *island, i;
+    mesh_islands(m, &c->scratch, &island);
+    for (i = 0; i < m->nv; i++) order[i] = i;
+    pl_sort_ints(&c->scratch, order, m->nv, cmp_vpos, m->co);
+    for (i = 0; i < m->nv; i++) {
+        v3 p = m->co[i];
+        v3_setcomp(&p, axis, at + (at - v3_comp(p, axis)));
+        twin[i] = find_vertex(m, order, m->nv, p, island, island[i]);
+    }
+}
+
+int pl_mirror_face(mesh *m, const int *twin, int f) {
+    int n = m->fn[f], k, j, w;
+    for (k = 0; k < n; k++)
+        if (twin[mesh_fv(m, f, k)] < 0) return -1;
+    w = twin[mesh_fv(m, f, 0)];
+    for (j = m->vf_off[w]; j < m->vf_off[w + 1]; j++) {
+        int h = m->vf[j], all = m->fn[h] == n;
+        for (k = 0; k < n && all; k++) all = mesh_face_corner(m, h, twin[mesh_fv(m, f, k)]) >= 0;
+        if (all) return h;
+    }
+    return -1;
+}
+
+/* After a UV operation with mirror editing on: each selected face hands its UVs, at the twin
+ * corners, to its mirror face when that face isn't selected itself (spec/operations.md 6.2). */
+void pl_symmetry_uvs(pl_ctx *c, int axis, double at) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "symmetry"), alone;
+    int *twin = PL_NEW(&c->scratch, int, m->nv + 1), i, k;
+    uint8_t *in_l = PL_NEW(&c->scratch, uint8_t, m->nf + 1), *set = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
+    memset(&alone, 0, sizeof alone);
+    mesh_adj(m);
+    pl_mirror_twins(c, axis, at, twin);
+    for (i = 0; i < fs.n; i++) in_l[fs.a[i]] = 1;
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], n = m->fn[f], g;
+        if (!(m->fflags[f] & FF_HAS_UV)) continue;
+        g = pl_mirror_face(m, twin, f);
+        if (g < 0) {
+            iv_push(&c->scratch, &alone, f);
+            continue;
+        }
+        if (g == f || in_l[g] || set[g]) continue; /* its own mirror image, mapped itself, or taken */
+        for (k = 0; k < n; k++) {
+            int ck = mesh_face_corner(m, g, twin[mesh_fv(m, f, k)]);
+            m->cuv[2 * (m->fc[g] + ck)] = m->cuv[2 * (m->fc[f] + k)];
+            m->cuv[2 * (m->fc[g] + ck) + 1] = m->cuv[2 * (m->fc[f] + k) + 1];
+        }
+        m->fflags[g] |= FF_HAS_UV;
+        set[g] = 1;
+    }
+    if (alone.n) {
+        plob_diag *d = pl_diag(c, PLOB_WARNING, "asymmetric",
+                               "%d mapped face%s no mirror image across %c = %g, so %s UVs weren't mirrored: the mesh isn't symmetric there",
+                               alone.n, alone.n == 1 ? " has" : "s have", "xyz"[axis], at, alone.n == 1 ? "its" : "their");
+        pl_diag_elems(c, d, K_FACE, alone.a, alone.n);
+    }
+}
+
+struct pl_symmetry {
+    int axis, nv;
+    double at;
+    v3 *before;  /* positions before the operation */
+    int *twin;   /* mirror twin across axis = at, or -1 */
+};
+
+pl_symmetry *pl_symmetry_begin(pl_ctx *c, int axis, double at) {
+    mesh *m = &c->m;
+    pl_symmetry *s = PL_NEW(&c->scratch, pl_symmetry, 1);
+    s->axis = axis;
+    s->at = at;
+    s->nv = m->nv;
+    s->before = PL_NEW(&c->scratch, v3, m->nv + 1);
+    s->twin = PL_NEW(&c->scratch, int, m->nv + 1);
+    memcpy(s->before, m->co, sizeof(v3) * (size_t)m->nv);
+    pl_mirror_twins(c, axis, at, s->twin);
+    return s;
+}
+
+/* Each vertex the operation moved hands its new position, mirrored, to its twin when the operation
+ * left the twin alone; vertices on the plane stay on it (spec/operations.md 6.2, `symmetry`). */
+void pl_symmetry_end(pl_ctx *c, pl_symmetry *s) {
+    mesh *m = &c->m;
+    int n = s->nv < m->nv ? s->nv : m->nv, i;
+    uint8_t *moved = PL_NEW(&c->scratch, uint8_t, n + 1), *set = PL_NEW(&c->scratch, uint8_t, n + 1);
+    ivec alone;
+    memset(&alone, 0, sizeof alone);
+    for (i = 0; i < n; i++) {
+        v3 p = m->co[i], q = s->before[i];
+        moved[i] = p.x != q.x || p.y != q.y || p.z != q.z;
+    }
+    for (i = 0; i < n; i++) {
+        int t = s->twin[i];
+        v3 p;
+        if (!moved[i]) continue;
+        if (t < 0) {
+            iv_push(&c->scratch, &alone, i);
+            continue;
+        }
+        if (t == i) { /* on the plane: stays on it */
+            v3_setcomp(&m->co[i], s->axis, v3_comp(s->before[i], s->axis));
+            continue;
+        }
+        if (moved[t] || set[t]) continue;
+        p = m->co[i];
+        v3_setcomp(&p, s->axis, s->at + (s->at - v3_comp(p, s->axis)));
+        m->co[t] = p;
+        set[t] = 1;
+    }
+    if (alone.n) {
+        plob_diag *d = pl_diag(c, PLOB_WARNING, "asymmetric",
+                               "%d moved vert%s no mirror image across %c = %g, so %s moved alone: the mesh isn't symmetric there",
+                               alone.n, alone.n == 1 ? "ex has" : "ices have", "xyz"[s->axis], s->at, alone.n == 1 ? "it" : "they");
+        pl_diag_elems(c, d, K_VERT, alone.a, alone.n);
+    }
+}
+
 /* Proportional editing: weight of every vertex (1 for selected; curve(1 - d / radius) for
  * unselected vertices within `radius` of the nearest selected vertex; 0 otherwise). Returns NULL
  * when no falloff is given. */
@@ -169,6 +321,8 @@ static void affine(pl_ctx *c, const char *what, int is_scale, v3 s, m3 r) {
 void op_scale(pl_ctx *c, const value *a, const uint8_t *g) {
     v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1));
     m3 r = m3_identity();
+    if (c->sym_axis >= 0 && s.x * s.y * s.z < 0)
+        pl_fail(c, "arguments", "scale: a mirroring factor (negative product) can't be used while symmetry is on");
     affine(c, "scale", 1, s, r);
 }
 

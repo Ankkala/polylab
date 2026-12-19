@@ -8,8 +8,8 @@ around them.
 **Objects** are numbered in order of creation. At the start there is one object, `main`, and
 it is current. `object 'name'` makes another object current, creating it (empty or as a copy)
 if needed (operations.md). Every operation works on the current object's mesh, selection and
-groups. Each object keeps its own mesh and selection. The tables below, the cursor and the
-seed are shared. An object has an *export* flag (true unless created with `export: false`)
+groups. Each object keeps its own mesh and selection. The tables below, the cursor, the seed
+and mirror editing are shared. An object has an *export* flag (true unless created with `export: false`)
 that tells consumers whether it belongs in the exported model or is a helper such as a
 high-poly bake source. Objects that end the run without vertices aren't part of the result.
 
@@ -50,7 +50,9 @@ and sampling parameters ([bake.md](bake.md)).
 **Selection**: a kind (*face*, *edge* or *vert*) and a set of elements of that kind. Selected
 edges are kept as vertex pairs. At the start the kind is *face* and the set is empty.
 
-**Cursor**: a point, initially the origin. **Seed**: an integer, initially 0. **Expectations**:
+**Cursor**: a point, initially the origin. **Seed**: an integer, initially 0. **Mirror editing**:
+off, or on across a plane `axis = at` (`symmetry`); initially off. It isn't part of the result.
+**Expectations**:
 `closed` (false) and `maxTris` (none). **Allowed codes**: warnings downgraded to info.
 **Markers**: named points with an optional direction.
 
@@ -116,8 +118,8 @@ Loading parses the file, evaluates every `let` and argument, and checks the type
 statements are the **steps**, numbered from 1 in file order. Step *k* runs as follows:
 
 1. **Groups**: unless the operation is a `select.*` operation, `material`, `tag`, `untag`,
-   `smooth` or `flat`, the groups are cleared. So `select.last` can read the groups of the last
-   modeling operation even after a selection or attribute step.
+   `smooth`, `flat` or `symmetry`, the groups are cleared. So `select.last` can read the groups
+   of the last modeling operation even after a selection or attribute step.
 2. **The operation** runs ([operations.md](operations.md)). If it fails, the run stops with its
    error and the geometry is left as it was at the failure. Tools show the state after step
    *k − 1*.

@@ -114,6 +114,12 @@ void op_seed(pl_ctx *c, const value *a, const uint8_t *g) {
     c->seed = (uint64_t)(int64_t)opt_int(c, "value", 0);
 }
 
+void op_symmetry(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *axis = opt_str(c, "axis", "none");
+    c->sym_axis = !strcmp(axis, "none") ? -1 : axis[0] - 'x';
+    c->sym_at = c->sym_axis >= 0 ? opt_num(c, "at", 0) : 0;
+}
+
 void op_marker(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *at = opt(c, "at");
     const value *dir = opt(c, "dir");

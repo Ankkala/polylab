@@ -115,6 +115,8 @@ typedef struct snapshot {
     int nghost_edge; float *ghost_edge;
     int has_ghost_bounds;
     float gmin[3], gmax[3];
+    int sym_axis;               /* mirror editing (`symmetry`) on: the plane axis = sym_at; -1 off */
+    float sym_at;
     int nsel_tv;                /* selected faces only, for the x-ray pass */
     float *sel_tpos, *sel_tnrm;
     int nedge;  float *edge;    /* polygon edges */

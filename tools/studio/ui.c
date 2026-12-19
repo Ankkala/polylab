@@ -921,8 +921,13 @@ void ui_overlays(app *a, const vframe *f) {
         hud_text(FONT_UI, buf, rx - w, ty, (Color){255, 255, 255, 175});
         ty += 22;
         {
-            const char *chips[5];
+            const char *chips[6];
+            char mirror[48];
             int nc = 0, i;
+            if (s && s->sym_axis >= 0) {
+                snprintf(mirror, sizeof mirror, "Mirror %c = %g", "xyz"[s->sym_axis], s->sym_at);
+                chips[nc++] = mirror;
+            }
             if (a->opt.xray) chips[nc++] = "X-ray";
             if (a->opt.wire) chips[nc++] = "Wireframe";
             if (!a->opt.edges) chips[nc++] = "Edges off";

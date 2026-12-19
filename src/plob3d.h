@@ -107,6 +107,9 @@ PLOB_API int plob_result_object_count(const plob_result *r);
 PLOB_API plob_object plob_result_object(const plob_result *r, int i);
 PLOB_API int plob_result_current_object(const plob_result *r); /* index, or -1 if it is empty */
 PLOB_API const char *plob_result_current_object_name(const plob_result *r); /* even when empty */
+/* Mirror editing (`symmetry`) as the run left it: 1 when on, with the plane: axis (0 x, 1 y, 2 z)
+ * = at; 0 when off (axis -1). An editing mode for tools to show, not part of the model. */
+PLOB_API int plob_result_symmetry(const plob_result *r, int *axis, double *at);
 
 /* The polygon mesh as modeled. */
 typedef struct plob_mesh {

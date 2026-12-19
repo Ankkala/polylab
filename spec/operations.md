@@ -325,6 +325,23 @@ the edge `c0–c1` has exactly one face, true when that face runs `c0 → c1` (t
 opposite to it); otherwise, with N the Newell vector of the loop's positions in chain order, true
 when N's component on its dominant axis (1.2) is negative.
 
+### 2.22 Mirror twins
+
+The **mirror twin** of a vertex v across the plane `a = c`: the **candidates** are the vertices
+within 1e-6 (each coordinate) of the point `P(v)` with coordinate a replaced by
+`c + (c - P(v).a)`. The twin is the lowest-index candidate in v's island (model.md), else the
+lowest-index candidate, else v has none. (Parts modeled separately often touch, leaving coincident
+vertices of different parts; looking in v's own part first keeps each part's twins in that part.)
+A vertex that is its own twin lies on the plane.
+
+### 2.23 Mirror face
+
+The **mirror face** of face f (with mirror twins across a plane, 2.22): none if a corner's vertex
+has no twin; otherwise the first face, ascending, among the faces using the twin of f's first
+corner, that has f's corner count and uses the twin of every corner of f; none if there is no
+such face. It is f itself when f is symmetric across the plane (every corner's twin is a corner
+of f), as a face lying in the plane or spanning it.
+
 ## 3. Settings and meta
 
 These operations don't touch the mesh or the selection.
@@ -375,7 +392,7 @@ exist: `unknown-object`; and then `name` must be new: `redefined`). The copy inc
 attributes and the source's selection. `export` sets whether the object is part of exported
 geometry; for an existing object it must not differ from its current setting (`redefined`).
 The previous object keeps its mesh and selection; the groups are cleared (as by every step that
-isn't a selection or attribute step).
+isn't a selection or attribute step or `symmetry`).
 
 ### texture
 
@@ -404,6 +421,20 @@ projections; a number means the same for both; both must be greater than 0 (`arg
 
 Sets the seed to value as a 64-bit two's-complement integer (so -1 is `2^64 - 1`). Only
 `randomize` reads it.
+
+### symmetry
+
+`symmetry axis, at:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| axis | one of `'x' \| 'y' \| 'z' \| 'none'` | | pos, req |
+| at | number | 0 | |
+
+Turns **mirror editing** on across the plane `axis = at`, or off with `'none'` (model.md,
+State). While it is on, the transforms that follow are mirrored (6.2). It changes nothing by
+itself, isn't part of the result, and doesn't clear the groups. Tools show the plane while it is
+on.
 
 ### marker
 
@@ -873,7 +904,8 @@ face in SelFaces, edge kind. An empty result is not an error.
 ## 6. Transforms
 
 Transforms move vertices. They leave the selection as it is and expose no groups. Each works on
-V = need verts (fails with `selection` when empty).
+V = need verts (fails with `selection` when empty). While mirror editing is on, they are
+mirrored (6.2).
 
 ### 6.1 Falloff
 
@@ -890,6 +922,38 @@ smallest `dist(P(u), P(v))` over v in V (in order, replaced only by a strictly s
 `d >= falloff` the weight is 0, else with `t = 1 - d / falloff` the weight is `t` (linear),
 `t * t` (sharp), `sqrt(t)` (root), `sqrt(2 * t - t * t)` (sphere), 1 (constant), or
 `t * t * (3 - 2 * t)` (smooth). The moved vertices are all vertices with weight > 0, ascending.
+
+### 6.2 Mirror editing
+
+While mirror editing is on (`symmetry a, at: c`, section 3), an edit of one side of a mesh that
+is symmetric across the plane `a = c` is made on both sides, the way a modeler's mirror editing
+works. This covers the operations that only move vertices (`move`, `scale`, `rotate`, `align`,
+`moveTo`, `push`, `randomize`, `circularize`, `twist`, `taper`, `bend`):
+
+1. Before the operation, every vertex v gets its **twin**: its mirror twin across `a = c` (2.22),
+   or none.
+2. The operation runs as usual. A vertex is **moved** when its position differs from before.
+3. For each moved vertex v, ascending, with twin t:
+   - t is v (on the plane): coordinate a of `P(v)` is set back to its value before the
+     operation, so v stays on the plane;
+   - t is another vertex, not moved, and not set by an earlier v: `P(t)` becomes `P(v)` with
+     coordinate a replaced by `c + (c - P(v).a)`;
+   - otherwise nothing (no twin, or the operation moved both).
+4. If moved vertices have no twin, the warning `asymmetric` lists them: they moved alone.
+
+While mirror editing is on, `scale` fails with `arguments` if its factor mirrors (product below 0,
+as below).
+
+It also covers the UV operations (section 10) except `uv.mirror`. After one has run on L:
+
+1. Every vertex gets its mirror twin across `a = c` (2.22).
+2. For each face f of L, ascending, that has UVs, with mirror face g (2.23):
+   - no mirror face: f is listed in the warning `asymmetric`;
+   - g is f (symmetric itself), g is in L, or g was set by an earlier face: nothing;
+   - otherwise each corner of g gets the UV of f's corner at its twin, and g gets *has-UV*.
+
+So mapping one side maps the other side's faces with the same texels, mirrored, as `uv.mirror`
+would.
 
 ### move
 
@@ -1491,7 +1555,7 @@ of L and all new faces. No groups.
 
 ### circularize
 
-`circularize radius:`
+`circularize radius:` (mirrored while mirror editing is on, 6.2)
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -1667,7 +1731,7 @@ model order; F an affected face, E an edge of an affected face, v a vertex of an
 ### twist, taper, bend
 
 `twist degrees, axis:, from:, to:, pivot:`, `taper factor, axis:, from:, to:, pivot:`,
-`bend degrees, toward:, axis:, from:, to:, pivot:`
+`bend degrees, toward:, axis:, from:, to:, pivot:` (mirrored while mirror editing is on, 6.2)
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -1785,7 +1849,8 @@ UV coordinates are **normalized texture coordinates**: u to the right, v **down*
 image's top-left corner, so pixel x = u · width and y = v · height. Outside 0..1 the texture
 repeats. L = need faces in all of these operations. Projections set every corner's UV of the
 faces of L and set *has-UV*. The others require UVs: they fail with `uv-missing` if a face of L
-lacks *has-UV*. These operations don't change the selection.
+lacks *has-UV*. These operations don't change the selection. While mirror editing is on, the
+mirror faces of L get mirrored UVs too (6.2).
 
 **Tile.** World-space projections measure the surface in meters and divide by the tile of the
 face's texture: `(tu, tv)` is the `tile` of the texture of the face's material (when its
@@ -2011,15 +2076,12 @@ Packs the **islands** of L into the region at one texel density.
 Each face of L takes the UVs of its **mirror image**, so both halves of a symmetric model use
 the same region of the texture (and a bake only needs to render one half).
 
-1. Each vertex's mirror is `p` with the axis coordinate replaced by `at + (at - p[axis])`. Its
-   twin is the vertex within 1e-6 of that point in every coordinate, the lowest index if
-   several.
+1. Each vertex's twin is its mirror twin across `axis = at` (2.22).
 2. For each face f of L in order: if some corner's vertex has no twin, f is *missing*. If every
-   corner's twin is the vertex itself, f is its own mirror image and keeps its UVs. Otherwise
-   its mirror image is the first face (ascending) of the faces using the twin of f's first
-   corner that has the same corner count and uses every twin; if there is none or it is f, f
-   is missing. The mirror image must have UVs (`uv-missing`, naming that face). Each corner of
-   f gets the UV of the mirror image's corner at its twin, and f gets *has-UV*.
+   corner's twin is the vertex itself, f lies in the plane and keeps its UVs. Otherwise its
+   mirror image is its mirror face (2.23); if there is none or it is f, f is missing. The mirror
+   image must have UVs (`uv-missing`, naming that face). Each corner of f gets the UV of the
+   mirror image's corner at its twin, and f gets *has-UV*.
 3. If any face is missing, the step fails with `topology`, listing them.
 
 ## 11. Baking

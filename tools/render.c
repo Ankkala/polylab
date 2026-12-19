@@ -1814,7 +1814,7 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
     }
     for (t = 0; t < sc->nlines; t++) {
         const rn_line *ln = &sc->lines[t];
-        if (ln->flags & (RN_SELECTED | RN_ERROR)) continue;
+        if (ln->flags & (RN_SELECTED | RN_ERROR | RN_OVERLAY)) continue;
         if (ln->flags & RN_WARNING) draw_line3(V, ln->a, ln->b, 6.0, C_WARN, &mline);
         else draw_line3(V, ln->a, ln->b, 4.0, ln->color, &mline);
     }
@@ -1843,6 +1843,10 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
 
     /* selected / error lines and points on top: dark outline where visible, then the core (solid
      * where visible, translucent where hidden) */
+    for (t = 0; t < sc->nlines; t++) { /* overlays (a mirror plane) first: the selection stays on top */
+        const rn_line *ln = &sc->lines[t];
+        if ((ln->flags & RN_OVERLAY) && !(ln->flags & (RN_SELECTED | RN_ERROR))) draw_line3(V, ln->a, ln->b, 4.0, ln->color, &mtop);
+    }
     for (t = 0; t < sc->nlines; t++) {
         const rn_line *ln = &sc->lines[t];
         if (ln->flags & (RN_SELECTED | RN_ERROR)) draw_line3(V, ln->a, ln->b, 6.0 + 4.0, C_OUTLINE, &mline);

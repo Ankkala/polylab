@@ -14,6 +14,7 @@ dbc3da66a3ce6359  tests/conformance/select.plob
 154d8106c60678c1  tests/conformance/shading.plob
 a2bb521270c303b2  tests/conformance/spin.plob
 fbd84425300627f9  tests/conformance/subdivide.plob
+43fba8724186a179  tests/conformance/symmetry.plob
 1c062761ed8de666  tests/conformance/texturing.plob
 10975e5441feb4f2  tests/conformance/transform.plob
 8ab30d5219a43471  tests/conformance/uv.plob

@@ -724,6 +724,55 @@ static void draw_markers(const vframe *f, const vcam *c, const snapshot *s, cons
     rlEnableDepthTest();
 }
 
+/* Mirror editing (`symmetry`): its plane, a faint sheet over the model's extent with a frame and a
+ * cross on top, so it's obvious that edits of one side move the other. */
+static void draw_symmetry(const vframe *f, const vcam *c, const snapshot *s, const vopts *o) {
+    const Color line = {0, 188, 212, 230}, sheet = {0, 188, 212, 26};
+    float lo[3], hi[3], pad;
+    Vector3 q[4];
+    int ax, u, v, k;
+    if (!s || s->sym_axis < 0) return;
+    ax = s->sym_axis;
+    u = (ax + 1) % 3;
+    v = (ax + 2) % 3;
+    for (k = 0; k < 3; k++) {
+        lo[k] = s->has_bounds ? s->bmin[k] : s->gmin[k];
+        hi[k] = s->has_bounds ? s->bmax[k] : s->gmax[k];
+    }
+    if (!s->has_bounds && !s->has_ghost_bounds) lo[u] = lo[v] = -1, hi[u] = hi[v] = 1;
+    pad = 0.08f * fmaxf(hi[u] - lo[u], hi[v] - lo[v]) + 0.05f;
+    for (k = 0; k < 4; k++) {
+        float p[3];
+        p[ax] = s->sym_at;
+        p[u] = (k == 1 || k == 2) ? hi[u] + pad : lo[u] - pad;
+        p[v] = k >= 2 ? hi[v] + pad : lo[v] - pad;
+        q[k] = (Vector3){p[0], p[1], p[2]};
+    }
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask(); /* the sheet: behind what's in front of it, hiding nothing */
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(sheet.r, sheet.g, sheet.b, sheet.a);
+    rlVertex3f(q[0].x, q[0].y, q[0].z); rlVertex3f(q[1].x, q[1].y, q[1].z); rlVertex3f(q[2].x, q[2].y, q[2].z);
+    rlVertex3f(q[0].x, q[0].y, q[0].z); rlVertex3f(q[2].x, q[2].y, q[2].z); rlVertex3f(q[3].x, q[3].y, q[3].z);
+    rlEnd();
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+    rlDisableDepthTest(); /* the frame and cross: on top */
+    BeginShaderMode(V.line.shader);
+    set_float(V.line.shader, V.l_width, 1.5f * o->dpi);
+    set_float(V.line.shader, V.l_bias, 0);
+    set_float(V.line.shader, V.l_caps, 1);
+    rlBegin(RL_TRIANGLES);
+    for (k = 0; k < 4; k++) imm_segment(q[k], q[(k + 1) % 4], line);
+    imm_segment(Vector3Lerp(q[0], q[1], 0.5f), Vector3Lerp(q[3], q[2], 0.5f), line);
+    imm_segment(Vector3Lerp(q[0], q[3], 0.5f), Vector3Lerp(q[1], q[2], 0.5f), line);
+    rlEnd();
+    EndShaderMode();
+    rlEnableDepthTest();
+    (void)f;
+    (void)c;
+}
+
 void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapshot *s, const vopts *o) {
     float dpi = o->dpi;
     Vector2 vp = {f->rect.width * dpi, f->rect.height * dpi};
@@ -831,6 +880,7 @@ void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapsho
         if (g->has[G_SEL_VERT]) draw_points(g->sel_vert, TH.sel_vert, 10.0f * dpi, 1.5f * dpi, b_pt);
         rlEnableDepthTest();
     }
+    draw_symmetry(f, c, s, o);
     draw_markers(f, c, s, o);
 
     rlDrawRenderBatchActive();

@@ -544,6 +544,12 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
     s->ntris = t.ntris;
     s->sel_kind = m.selection_kind;
     s->nobjects = plob_result_object_count(r);
+    {
+        int ax;
+        double at;
+        s->sym_axis = plob_result_symmetry(r, &ax, &at) ? ax : -1;
+        s->sym_at = (float)at;
+    }
     s->cur_object = plob_result_current_object(r);
     if (s->cur_object >= 0) {
         plob_object ob = plob_result_object(r, s->cur_object);

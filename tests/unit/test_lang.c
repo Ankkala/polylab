@@ -456,6 +456,130 @@ int main(void) {
                  "material 'plain'\nadd.cube at: [3, 0, 0]\nmaterial 'i'\nuv.box\nobject 'main'\nbake 't', from: 'high'\n", head);
         expect_no_warning("bake source with its own materials", src, "bake-untextured");
     }
+    {
+        /* symmetry: an edit of one side is mirrored onto the other; the plane's vertices stay on it */
+        const char *src = "plob3d 0.1\nadd.cube size: [2, 2, 1], divisions: [2, 1, 1]\nsymmetry 'x'\n"
+                          "select.verts where: v => v.x > 0.5 and v.z > 0, expect: 2\nalign x: 0.6\n"
+                          "select.verts where: v => abs(v.x) < 0.01 and v.z > 0, expect: 2\nmove [0.3, 0, 0.4]\n"
+                          "select.verts where: v => v.x > 0.5 and v.z < 0, expect: 2\nrotate 'y', 30\n";
+        plob_program *p;
+        plob_result *r = run(src, &p);
+        plob_mesh m;
+        int i, j, ok = plob_result_ok(r), pairs = 0;
+        plob_result_mesh(r, &m);
+        for (i = 0; ok && i < m.nverts; i++) {
+            const double *a = m.positions + 3 * i;
+            if (a[0] == 0) {
+                if (a[2] > 0 && a[2] != 0.9) ok = 0; /* moved up, kept on the plane */
+                continue;
+            }
+            for (j = 0; j < m.nverts; j++) {
+                const double *b = m.positions + 3 * j;
+                if (b[0] == -a[0] && b[1] == a[1] && b[2] == a[2]) break;
+            }
+            if (j == m.nverts) ok = 0;
+            else pairs++;
+        }
+        if (!ok || pairs != 8) {
+            printf("FAIL symmetry: the result isn't mirror-symmetric (%d mirrored vertices)\n", pairs);
+            failures++;
+        }
+        {
+            int axis = -2;
+            double at = 1;
+            if (!plob_result_symmetry(r, &axis, &at) || axis != 0 || at != 0) {
+                printf("FAIL symmetry: plob_result_symmetry gives %d (axis %d, at %g)\n", plob_result_symmetry(r, NULL, NULL), axis, at);
+                failures++;
+            }
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    {
+        /* off again: an edit of one side stays on that side */
+        const char *src = "plob3d 0.1\nadd.cube\nsymmetry 'x'\nsymmetry 'none'\nselect.verts where: v => v.x > 0\n"
+                          "move [0.5, 0, 0]\n";
+        plob_program *p;
+        plob_result *r = run(src, &p);
+        plob_mesh m;
+        int i, left_moved = 0;
+        plob_result_mesh(r, &m);
+        for (i = 0; i < m.nverts; i++)
+            if (m.positions[3 * i] < 0 && m.positions[3 * i] != -0.5) left_moved = 1;
+        if (left_moved || plob_result_symmetry(r, NULL, NULL)) {
+            printf("FAIL symmetry 'none' still mirrors\n");
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    {
+        /* mirror twins stay in their own part: box b sits on box a (coincident vertices at z 0.5,
+         * a's lower-numbered); moving b's right side must move b's left side, not a's */
+        const char *src = "plob3d 0.1\nadd.cube size: [2, 1, 1], tag: 'a'\nadd.cube size: [2, 1, 1], at: [0, 0, 1], tag: 'b'\n"
+                          "symmetry 'x'\nselect.verts where: v => v.has('b') and v.x > 0 and v.z < 0.6, expect: 2\n"
+                          "move [0.2, 0, 0]\n";
+        plob_program *p;
+        plob_result *r = run(src, &p);
+        plob_mesh m;
+        int i, a_left = 0, b_left = 0;
+        plob_result_mesh(r, &m);
+        for (i = 0; i < m.nverts; i++) {
+            const double *q = m.positions + 3 * i;
+            if (q[2] == 0.5 && q[0] == -1) a_left++;
+            if (q[2] == 0.5 && q[0] == -1.2) b_left++;
+        }
+        if (!plob_result_ok(r) || a_left != 2 || b_left != 2) {
+            printf("FAIL mirror twins across touching parts: %d of a's and %d of b's left vertices where expected\n", a_left, b_left);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    {
+        /* mirror editing maps UVs too: fitting the +x face maps the -x face, mirrored */
+        const char *src = "plob3d 0.1\nadd.cube size: [2, 3, 1]\nsymmetry 'x'\nselect.faces normal: '+x', expect: 1\n"
+                          "uv.fit rect: [0.1, 0.2, 0.4, 0.6]\n";
+        plob_program *p;
+        plob_result *r = run(src, &p);
+        plob_mesh m;
+        int f, k, j, checked = 0, ok = 1;
+        plob_result_mesh(r, &m);
+        if (!m.corner_uvs) ok = 0;
+        for (f = 0; ok && f < m.nfaces; f++) { /* every corner of the -x face has the UV of its twin on the +x face */
+            const double *a0 = m.positions + 3 * m.face_verts[m.face_start[f]];
+            if (a0[0] != -1 || !(m.face_flags[f] & PLOB_FACE_HAS_UV)) continue;
+            for (k = 0; k < m.face_size[f]; k++) {
+                int v = m.face_verts[m.face_start[f] + k], g, found = 0;
+                const double *pv = m.positions + 3 * v;
+                for (g = 0; g < m.nfaces && !found; g++)
+                    for (j = 0; j < m.face_size[g]; j++) {
+                        const double *q = m.positions + 3 * m.face_verts[m.face_start[g] + j];
+                        if (q[0] == 1 && q[1] == pv[1] && q[2] == pv[2] && (m.face_flags[g] & PLOB_FACE_HAS_UV) &&
+                            m.corner_uvs[2 * (m.face_start[g] + j)] == m.corner_uvs[2 * (m.face_start[f] + k)] &&
+                            m.corner_uvs[2 * (m.face_start[g] + j) + 1] == m.corner_uvs[2 * (m.face_start[f] + k) + 1])
+                            found = 1;
+                    }
+                if (!found) ok = 0;
+                checked++;
+            }
+        }
+        if (!plob_result_ok(r) || !ok || checked != 4) {
+            printf("FAIL symmetry maps UVs: %d corners of the -x face checked, ok %d\n", checked, ok);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    expect_warning("symmetric UV mapping on an asymmetric mesh",
+                   "plob3d 0.1\nadd.cube at: [0.3, 0, 0]\nsymmetry 'x'\nselect.faces normal: '+x'\nuv.planar\n", "asymmetric");
+    expect_warning("symmetry on an asymmetric mesh",
+                   "plob3d 0.1\nadd.cube at: [0.3, 0, 0]\nsymmetry 'x'\nselect.verts where: v => v.x > 0.5\nmove [0.1, 0, 0]\n",
+                   "asymmetric");
+    expect_no_warning("symmetry on a symmetric mesh",
+                      "plob3d 0.1\nadd.cube\nsymmetry 'x'\nselect.verts where: v => v.x > 0\nmove [0.1, 0, 0]\n", "asymmetric");
+    expect_error("mirroring scale with symmetry",
+                 "plob3d 0.1\nadd.cube\nsymmetry 'x'\nselect.verts where: v => v.x > 0\nscale [-1, 1, 1]\n", "arguments", 5);
     expect_error("uv.mirror without a twin", "plob3d 0.1\nadd.cube at: [1, 0, 0]\nuv.box\nuv.mirror 'x'\n", "topology", 4);
     {
         const char *src = "plob3d 0.1\nadd.cube\nobject 'b'\nadd.cylinder at: [3, 0, 0]\nobject 'empty'\nobject 'c', from: 'b', export: false\n";

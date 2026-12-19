@@ -19,6 +19,8 @@ static const opdef OPS[] = {
     {"expect", op_expect, 0, "checks on the finished model", {{"closed", T_BOOL, 0, 0}, {"maxTris", T_INT, 0, 0}, {"apart", T_PAIRS, 0, 0}}},
     {"allow", op_allow, 0, "downgrade warning codes to info", {{"codes", T_STRS, PR, 0}}},
     {"seed", op_seed, 0, "seed for the random operations that follow", {{"value", T_INT, PR, 0}}},
+    {"symmetry", op_symmetry, 0, "mirror editing on or off: transforms also move the mirror-image vertices",
+        {{"axis", T_ENUM, PR, "x|y|z|none"}, {"at", T_NUM, 0, 0}}},
     {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0}}},
     {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0}}},
     {"texture", op_texture, 0, "declare a texture: an image file, or a bake target", {{"name", T_STR, PR, 0}, {"file", T_STR, 0, 0},

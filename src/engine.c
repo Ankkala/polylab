@@ -327,9 +327,23 @@ static void canonicalize(pl_ctx *c) {
     }
 }
 
+/* The operations that only move vertices: mirror editing (`symmetry`) applies to them. */
+static int moves_vertices(const char *op) {
+    static const char *const names[] = {"move", "scale", "rotate", "align", "moveTo", "push", "randomize",
+                                        "circularize", "twist", "taper", "bend"};
+    size_t i;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (!strcmp(op, names[i])) return 1;
+    return 0;
+}
+
+/* The UV operations that map the selected faces: mirror editing maps their mirror faces too. */
+static int maps_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0; }
+
 static int run_step(pl_ctx *c, const stmt *s) {
     int n;
     const opdef *d = &ops_table(&n)[s->op];
+    pl_symmetry *sym = NULL;
     c->cur = s;
     c->step = s->step;
     if (setjmp(c->jb) != 0) {
@@ -339,9 +353,12 @@ static int run_step(pl_ctx *c, const stmt *s) {
     /* groups from the previous step stay readable by select.last; anything else clears them */
     if (strcmp(d->name, "select.last") != 0 && strncmp(d->name, "select.", 7) != 0 && strcmp(d->name, "material") != 0 &&
         strcmp(d->name, "tag") != 0 && strcmp(d->name, "untag") != 0 && strcmp(d->name, "smooth") != 0 &&
-        strcmp(d->name, "flat") != 0)
+        strcmp(d->name, "flat") != 0 && strcmp(d->name, "symmetry") != 0)
         pl_clear_groups(c);
+    if (c->sym_axis >= 0 && moves_vertices(d->name)) sym = pl_symmetry_begin(c, c->sym_axis, c->sym_at);
     d->run(c, s->bound, s->given);
+    if (sym) pl_symmetry_end(c, sym);
+    else if (c->sym_axis >= 0 && maps_uvs(d->name)) pl_symmetry_uvs(c, c->sym_axis, c->sym_at);
     canonicalize(c);
     validate_mesh(c, 0);
     pl_arena_free(&c->scratch);
@@ -374,6 +391,7 @@ static void ctx_init(pl_ctx *c, const program *p) {
     c->curobj = 0;
     pl_material(c, "default");
     c->max_tris = -1;
+    c->sym_axis = -1;
 }
 
 /* The result's object list (non-empty objects) and per-object caches. */
@@ -565,6 +583,12 @@ plob_object plob_result_object(const plob_result *r, int i) {
 }
 
 const char *plob_result_current_object_name(const plob_result *r) { return r->c.objs[r->c.curobj].name; }
+
+int plob_result_symmetry(const plob_result *r, int *axis, double *at) {
+    if (axis) *axis = r->c.sym_axis;
+    if (at) *at = r->c.sym_at;
+    return r->c.sym_axis >= 0;
+}
 
 int plob_result_material_count(const plob_result *r) { return r->c.nmats; }
 
