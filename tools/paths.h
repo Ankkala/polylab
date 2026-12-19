@@ -25,5 +25,6 @@ int tools_resolve(const char *from, const char *path, char *id, size_t idlen, ch
 plob_host tools_host(void);
 /* plob_run_with the tools' host: the files a model uses (material files) resolve like textures */
 plob_result *tools_run(const plob_program *p, int last);
+const char *base_name(const char *path);
 
 #endif

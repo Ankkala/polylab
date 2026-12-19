@@ -342,7 +342,8 @@ a deterministic CPU reference; TypeScript in the browser gives way to the C libr
    filtering and the new maps.
 5. **Imports and instances** of models, object transforms, markers per object
    ([references.md](references.md)).
-6. **Studio**: material view and sliders; later a node editor.
+6. **Studio** (built): a material view (the contact sheet, any node, sliders that edit the
+   parameters' text); later a node editor.
 
 ## Decided after review
 

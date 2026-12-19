@@ -6,6 +6,7 @@
  *   view.c    the 3D viewport: camera, shaders, GPU meshes, grid, gizmo, markers
  *   ui.c      fonts and the 2D interface: step list, info panel, status bar, overlays
  *   studio.c  main: arguments, window, input, the frame loop, screenshot mode
+ *   material.c the material view: a .plobmat file's parameters, nodes and contact sheet
  */
 #ifndef PLOB_STUDIO_H
 #define PLOB_STUDIO_H
@@ -253,6 +254,10 @@ float ui_text_fit(int font, const char *s, float x, float y, float maxw, Color c
 int ui_wrap(int font, const char *s, float maxw, int *starts, int *lens, int max_lines);
 float ui_snap(float v);        /* round to the physical pixel grid */
 void ui_panel(Rectangle r, Color fill, Color border);
+
+/* ------------------------------------------------------------------ material.c */
+
+int material_main(const char *path, const char *screenshot, int step, int w, int h, double wait);
 
 /* ------------------------------------------------------------------ the application (studio.c) */
 

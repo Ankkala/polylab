@@ -25,19 +25,6 @@
 #include <unistd.h>
 #endif
 
-double mat_seconds(void) {
-#if defined(_WIN32)
-    LARGE_INTEGER f, c;
-    QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&c);
-    return (double)c.QuadPart / (double)f.QuadPart;
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-#endif
-}
-
 plob_mat *mat_load_file(const char *path, int print_diags) {
     size_t len;
     char *src = read_file(path, &len);
@@ -56,75 +43,6 @@ plob_mat *mat_load_file(const char *path, int print_diags) {
                     d->severity == PLOB_ERROR ? "error" : d->severity == PLOB_WARNING ? "warning" : "info", d->code, d->message);
         }
     return m;
-}
-
-/* ------------------------------------------------------------------ threads */
-
-typedef struct mjob {
-    plob_mat_eval *e;
-    int stage, h, chunk, next;
-#if !defined(_WIN32)
-    pthread_mutex_t lock;
-#endif
-} mjob;
-
-static void *mworker(void *arg) {
-    mjob *j = (mjob *)arg;
-    for (;;) {
-        int y0;
-#if !defined(_WIN32)
-        pthread_mutex_lock(&j->lock);
-#endif
-        y0 = j->next;
-        j->next += j->chunk;
-#if !defined(_WIN32)
-        pthread_mutex_unlock(&j->lock);
-#endif
-        if (y0 >= j->h) return NULL;
-        plob_mat_rows(j->e, j->stage, y0, y0 + j->chunk);
-    }
-}
-
-int mat_cpus(void) {
-#if defined(_WIN32)
-    return 1;
-#else
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
-    return n > 0 ? (int)n : 1;
-#endif
-}
-
-/* All stages, rows over nthreads. */
-void mat_eval_threads(plob_mat_eval *e, int h, int nthreads) {
-    int s;
-    for (s = 0; s < plob_mat_stage_count(e); s++) {
-        mjob j;
-        plob_mat_stage_begin(e, s);
-        memset(&j, 0, sizeof j);
-        j.e = e;
-        j.stage = s;
-        j.h = h;
-        j.chunk = h / (nthreads * 4);
-        if (j.chunk < 1) j.chunk = 1;
-#if defined(_WIN32)
-        (void)nthreads;
-        mworker(&j);
-#else
-        if (!plob_mat_stage_parallel(e, s) || nthreads <= 1) {
-            j.chunk = h;
-            mworker(&j);
-        } else {
-            pthread_t th[256];
-            int i, started = 0;
-            pthread_mutex_init(&j.lock, NULL);
-            for (i = 1; i < nthreads && i < 256; i++)
-                if (pthread_create(&th[started], NULL, mworker, &j) == 0) started++;
-            mworker(&j);
-            for (i = 0; i < started; i++) pthread_join(th[i], NULL);
-            pthread_mutex_destroy(&j.lock);
-        }
-#endif
-    }
 }
 
 /* ------------------------------------------------------------------ commands */
@@ -324,6 +242,121 @@ static int mat_export(int argc, char **argv) {
         } else printf("  wrote %s\n", path);
     }
     plob_mat_end(e);
+    plob_mat_free(m);
+    return rc;
+}
+
+int mat_parse_param(const char *arg, char *name, size_t nn, double *v, int *n) {
+    const char *eq = strchr(arg, '=');
+    const char *s;
+    char *end;
+    if (!eq || eq == arg || (size_t)(eq - arg) >= nn) return 0;
+    memcpy(name, arg, (size_t)(eq - arg));
+    name[eq - arg] = 0;
+    s = eq + 1;
+    if (!strcmp(s, "true")) {
+        v[0] = 1;
+        *n = 1;
+        return 1;
+    }
+    if (!strcmp(s, "false")) {
+        v[0] = 0;
+        *n = 1;
+        return 1;
+    }
+    *n = 0;
+    if (*s == '[') s++;
+    for (;;) {
+        while (*s == ' ') s++;
+        v[*n] = strtod(s, &end);
+        if (end == s) return 0;
+        (*n)++;
+        s = end;
+        while (*s == ' ') s++;
+        if (*s == ',' && *n < 3) {
+            s++;
+            continue;
+        }
+        if (*s == ']') s++;
+        return *s == 0;
+    }
+}
+
+int mat_render(int argc, char **argv) {
+    const char *file = NULL, *outp = NULL, *node = NULL, *pargs[MAT_MAX_PARAMS];
+    int npargs = 0, cw = 480, chh = 400, cap = 0, nthreads = 0, i, k, rc = 0;
+    plob_mat *m;
+    rn_image im;
+    double tm[4];
+    char err[400], out[1200], stem[256];
+    for (i = 0; i < argc; i++) {
+        if (!strcmp(argv[i], "-o") && i + 1 < argc) outp = argv[++i];
+        else if (!strcmp(argv[i], "--node") && i + 1 < argc) node = argv[++i];
+        else if (!strcmp(argv[i], "--param") && i + 1 < argc) {
+            if (npargs < MAT_MAX_PARAMS) pargs[npargs++] = argv[i + 1];
+            i++;
+        } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%dx%d", &cw, &chh) != 2 || cw < 160 || chh < 140 || cw > 4000 || chh > 4000) {
+                fprintf(stderr, "plob: --size wants a cell size WxH, from 160x140 to 4000x4000\n");
+                return 2;
+            }
+        } else if (!strcmp(argv[i], "-r") && i + 1 < argc) cap = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--threads") && i + 1 < argc) nthreads = atoi(argv[++i]);
+        else if (argv[i][0] == '-') {
+            fprintf(stderr, "plob: unknown option %s\n", argv[i]);
+            return 2;
+        } else file = argv[i];
+    }
+    if (!file) {
+        fprintf(stderr, "usage: plob mat render FILE [-o OUT.png] [--node NAME] [--param NAME=VALUE]... [--size WxH] [-r N] [--threads N]\n");
+        return 2;
+    }
+    if (nthreads <= 0) nthreads = mat_cpus();
+    m = mat_load_file(file, 1);
+    if (!m || !plob_mat_ok(m)) {
+        fprintf(stderr, "plob: %s has errors\n", file);
+        plob_mat_free(m);
+        return 1;
+    }
+    for (i = 0; i < npargs; i++) {
+        char name[128];
+        double v[3];
+        int n;
+        if (!mat_parse_param(pargs[i], name, sizeof name, v, &n)) {
+            fprintf(stderr, "plob: --param wants NAME=VALUE (a number, true, false, or r,g,b), not '%s'\n", pargs[i]);
+            plob_mat_free(m);
+            return 2;
+        }
+        if (plob_mat_set_param(m, name, v, n, err, sizeof err) != 0) {
+            fprintf(stderr, "plob: %s: %s\n", file, err);
+            plob_mat_free(m);
+            return 1;
+        }
+    }
+    if (mat_sheet(m, file, node, cw, chh, cap, nthreads, &im, tm, err, sizeof err) != 0) {
+        fprintf(stderr, "plob: %s\n", err);
+        if (node) {
+            fprintf(stderr, "nodes:");
+            for (k = 0; k < plob_mat_node_count(m); k++) fprintf(stderr, " %s", plob_mat_node_name(m, k));
+            fprintf(stderr, "\n");
+        }
+        plob_mat_free(m);
+        return 1;
+    }
+    if (outp) snprintf(out, sizeof out, "%s", outp);
+    else {
+        model_stem(file, stem, sizeof stem);
+        if (strlen(stem) > 8 && !strcmp(stem + strlen(stem) - 8, ".plobmat")) stem[strlen(stem) - 8] = 0;
+        if (node) snprintf(out, sizeof out, "out/mat/%s.node.%s.png", stem, node);
+        else snprintf(out, sizeof out, "out/mat/%s.png", stem);
+    }
+    if (make_parent_dirs(out) != 0 || rn_png_write(out, &im) != 0) {
+        fprintf(stderr, "plob: can't write %s\n", out);
+        rc = 1;
+    } else
+        printf("wrote %s (%d x %d): evaluated %d x %d in %.2f s, drew in %.2f s, %d thread%s\n", out, im.w, im.h, (int)tm[2], (int)tm[3], tm[0], tm[1],
+               nthreads, nthreads == 1 ? "" : "s");
+    free(im.rgb);
     plob_mat_free(m);
     return rc;
 }

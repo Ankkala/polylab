@@ -41,6 +41,8 @@ every platform.
   keep instances as nodes sharing meshes, ready for an engine's scene instances.
 - **Polylab Studio** (`plob-studio`) is a desktop viewer. It lists the steps on the left, shows
   the model after any step with that step's selection, and reloads whenever the file changes.
+  Opened on a `.plobmat` file it shows the material's contact sheet, any node by itself, and its
+  parameters as sliders that edit the file.
 
 ## Build
 

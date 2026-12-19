@@ -59,7 +59,7 @@ library:
   files, textures.c to load texture files, paths.c for where they are and the host resolver),
   the software
   renderer (render.c, png.c, png_read.c, render_font.c), and `tools/studio/`, the raylib desktop
-  viewer.
+  viewer (material.c is its material view, on matview.c's contact sheet).
 - `models/`: example models, sources only; `models/materials/` example materials (`.plobmat`). Everything the tools make (renders, UV sheets, baked
   textures in `out/bake/`) goes to `out/`, which isn't in git.
 - `tests/unit/`: test_lang (language and diagnostics), test_conformance (models, bakes and

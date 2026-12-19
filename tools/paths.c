@@ -249,6 +249,16 @@ plob_host tools_host(void) {
     return h;
 }
 
+/* the file name of a path, after its last separator */
+const char *base_name(const char *path) {
+    const char *s = strrchr(path, '/');
+#if defined(_WIN32)
+    const char *b = strrchr(path, '\\');
+    if (b && (!s || b > s)) s = b;
+#endif
+    return s ? s + 1 : path;
+}
+
 plob_result *tools_run(const plob_program *p, int last) {
     plob_host h = tools_host();
     return plob_run_with(p, last, &h);

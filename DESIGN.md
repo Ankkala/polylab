@@ -182,12 +182,15 @@ library evaluates it on the CPU, so every consumer gets the same maps.
 
 ## Planned
 
-Designs that are agreed in direction but not built yet live in `docs/design/`, as proposals:
+Designs live in `docs/design/` until they are built; their status lines say what is built and
+what isn't yet:
 
 - [references.md](docs/design/references.md): files that use other files (built: imports,
-  instances, material files, images through the host's resolver).
-- [materials.md](docs/design/materials.md): the material language (its core is built, above),
-  then models that use materials, materials inside materials, and the Studio material view.
+  instances, params, material files, images through the host's resolver; not yet: a structured
+  reference chain on diagnostics, object-mode transforms of meshes).
+- [materials.md](docs/design/materials.md): the material language, models using materials, and the
+  Studio material view are built; not yet: materials inside materials (`material()`,
+  `blend.materials`), more nodes (Flemish bond, flood fill, slope blur...), a node editor.
 
 The scope behind them: in principle, anything that can be modeled in Blender (modeling, not
 animation or rendering) should eventually be expressible, with workflows built as they are

@@ -360,15 +360,6 @@ static void free_scene(scene_buf *sb) {
     free(sb->tex_used);
 }
 
-const char *base_name(const char *path) {
-    const char *s = strrchr(path, '/');
-#if defined(_WIN32)
-    const char *b = strrchr(path, '\\');
-    if (b && (!s || b > s)) s = b;
-#endif
-    return s ? s + 1 : path;
-}
-
 static int render_file(const char *path, const render_opts *o) {
     plob_program *p = load_program(path);
     plob_result *r;

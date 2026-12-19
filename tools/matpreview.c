@@ -1,12 +1,26 @@
-/* A material file's preview for drawing models that use it (plob render, plob uv, Studio): the
+/* Evaluating material files for the tools: on threads (mat_eval_threads), and as a preview for
+ * drawing the models that use them.
+ *
+ * A material file's preview for drawing models that use it (plob render, plob uv, Studio): the
  * base color times the ambient occlusion, sRGB, with the opacity as alpha, evaluated at most `cap`
  * texels on the long side. It tiles like a texture. */
+#if !defined(_WIN32)
+#define _DEFAULT_SOURCE 1
+#define _DARWIN_C_SOURCE 1
+#endif
 #include "plob_tools.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <pthread.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 
 static uint8_t srgb8(double x) {
     x = x < 0 ? 0 : x > 1 ? 1 : x;
@@ -49,3 +63,89 @@ int mat_preview(const plob_mat *m, int cap, rn_rgba *out, char *err, size_t errl
     plob_mat_end(ev);
     return 0;
 }
+
+/* ------------------------------------------------------------------ evaluation on threads */
+
+double mat_seconds(void) {
+#if defined(_WIN32)
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)f.QuadPart;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
+}
+
+
+/* ------------------------------------------------------------------ threads */
+
+typedef struct mjob {
+    plob_mat_eval *e;
+    int stage, h, chunk, next;
+#if !defined(_WIN32)
+    pthread_mutex_t lock;
+#endif
+} mjob;
+
+static void *mworker(void *arg) {
+    mjob *j = (mjob *)arg;
+    for (;;) {
+        int y0;
+#if !defined(_WIN32)
+        pthread_mutex_lock(&j->lock);
+#endif
+        y0 = j->next;
+        j->next += j->chunk;
+#if !defined(_WIN32)
+        pthread_mutex_unlock(&j->lock);
+#endif
+        if (y0 >= j->h) return NULL;
+        plob_mat_rows(j->e, j->stage, y0, y0 + j->chunk);
+    }
+}
+
+int mat_cpus(void) {
+#if defined(_WIN32)
+    return 1;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? (int)n : 1;
+#endif
+}
+
+/* All stages, rows over nthreads. */
+void mat_eval_threads(plob_mat_eval *e, int h, int nthreads) {
+    int s;
+    for (s = 0; s < plob_mat_stage_count(e); s++) {
+        mjob j;
+        plob_mat_stage_begin(e, s);
+        memset(&j, 0, sizeof j);
+        j.e = e;
+        j.stage = s;
+        j.h = h;
+        j.chunk = h / (nthreads * 4);
+        if (j.chunk < 1) j.chunk = 1;
+#if defined(_WIN32)
+        (void)nthreads;
+        mworker(&j);
+#else
+        if (!plob_mat_stage_parallel(e, s) || nthreads <= 1) {
+            j.chunk = h;
+            mworker(&j);
+        } else {
+            pthread_t th[256];
+            int i, started = 0;
+            pthread_mutex_init(&j.lock, NULL);
+            for (i = 1; i < nthreads && i < 256; i++)
+                if (pthread_create(&th[started], NULL, mworker, &j) == 0) started++;
+            mworker(&j);
+            for (i = 0; i < started; i++) pthread_join(th[i], NULL);
+            pthread_mutex_destroy(&j.lock);
+        }
+#endif
+    }
+}
+

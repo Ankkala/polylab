@@ -27,7 +27,13 @@ void mat_eval_threads(plob_mat_eval *e, int h, int nthreads);
 plob_mat *mat_load_file(const char *path, int print_diags); /* NULL if unreadable; diagnostics to stderr */
 int mat_cpus(void);                                         /* processors online (1 on Windows) */
 double mat_seconds(void);                                   /* a monotonic clock */
-int mat_render(int argc, char **argv);                      /* plob mat render (matview.c) */
+int mat_render(int argc, char **argv);                      /* plob mat render (matcmd.c) */
+#define MAT_MAX_PARAMS 64
+int mat_parse_param(const char *arg, char *name, size_t nn, double *v, int *n); /* NAME=VALUE (matcmd.c) */
+/* The contact sheet of a loaded material (matview.c): into *out (rgb malloc'd); times gets eval and
+ * draw seconds and the grid size. node: one let instead (NULL: the material). 0, or 1 with err. */
+int mat_sheet(const plob_mat *m, const char *file, const char *node, int cw, int chh, int cap, int nthreads, rn_image *out, double *times,
+              char *err, size_t errlen);
 
 /* textures.c: a model's textures and their pixels, from the files paths.h names (file textures
  * relative to the model, baked ones in out/bake/ or bake_dir). */

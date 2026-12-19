@@ -1108,99 +1108,25 @@ static void setup_panels(sheet *S, int cw, int chh) {
 
 /* ------------------------------------------------------------------ the command */
 
-static int parse_param(const char *arg, char *name, size_t nn, double *v, int *n) {
-    const char *eq = strchr(arg, '=');
-    const char *s;
-    char *end;
-    if (!eq || eq == arg || (size_t)(eq - arg) >= nn) return 0;
-    memcpy(name, arg, (size_t)(eq - arg));
-    name[eq - arg] = 0;
-    s = eq + 1;
-    if (!strcmp(s, "true")) {
-        v[0] = 1;
-        *n = 1;
-        return 1;
-    }
-    if (!strcmp(s, "false")) {
-        v[0] = 0;
-        *n = 1;
-        return 1;
-    }
-    *n = 0;
-    if (*s == '[') s++;
-    for (;;) {
-        while (*s == ' ') s++;
-        v[*n] = strtod(s, &end);
-        if (end == s) return 0;
-        (*n)++;
-        s = end;
-        while (*s == ' ') s++;
-        if (*s == ',' && *n < 3) {
-            s++;
-            continue;
-        }
-        if (*s == ']') s++;
-        return *s == 0;
-    }
-}
 
-int mat_render(int argc, char **argv) {
-    const char *file = NULL, *outp = NULL, *node = NULL, *pargs[MAX_PARAMS];
-    int npargs = 0, cw = 480, chh = 400, cap = GRID_CAP, nthreads = 0, i, k, w, h, rc = 0, cols = 3, rows = 2, W, H, head_h, foot_h;
-    plob_mat *m;
+/* The contact sheet of a loaded material (its params already set) into *out (rgb, malloc'd). times
+ * (if given) gets the evaluation and drawing seconds and the evaluated grid's size. 0, or 1 with a
+ * message in err. */
+int mat_sheet(const plob_mat *m, const char *file, const char *node, int cw, int chh, int cap, int nthreads, rn_image *out, double *times,
+              char *err, size_t errlen) {
+    int i, k, w, h, cols = 3, rows = 2, W, H, head_h, foot_h;
     plob_mat_info info;
     plob_mat_eval *e;
     plob_host host = tools_host();
     sheet S;
-    char err[400], out[1200], stem[256], hbuf[4096], fbuf[4096], stats[600] = "";
+    char hbuf[4096], fbuf[4096], stats[600] = "";
     char *head = NULL, *foot = NULL;
     size_t hl = 0;
     double t0, t1, t2;
-    for (i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "-o") && i + 1 < argc) outp = argv[++i];
-        else if (!strcmp(argv[i], "--node") && i + 1 < argc) node = argv[++i];
-        else if (!strcmp(argv[i], "--param") && i + 1 < argc) {
-            if (npargs < MAX_PARAMS) pargs[npargs++] = argv[i + 1];
-            i++;
-        } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
-            if (sscanf(argv[++i], "%dx%d", &cw, &chh) != 2 || cw < 160 || chh < 140 || cw > 4000 || chh > 4000) {
-                fprintf(stderr, "plob: --size wants a cell size WxH, from 160x140 to 4000x4000\n");
-                return 2;
-            }
-        } else if (!strcmp(argv[i], "-r") && i + 1 < argc) cap = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--threads") && i + 1 < argc) nthreads = atoi(argv[++i]);
-        else if (argv[i][0] == '-') {
-            fprintf(stderr, "plob: unknown option %s\n", argv[i]);
-            return 2;
-        } else file = argv[i];
-    }
-    if (!file) {
-        fprintf(stderr, "usage: plob mat render FILE [-o OUT.png] [--node NAME] [--param NAME=VALUE]... [--size WxH] [-r N] [--threads N]\n");
-        return 2;
-    }
+    memset(out, 0, sizeof *out);
+    hbuf[0] = fbuf[0] = 0;
     if (cap < 1) cap = GRID_CAP;
     if (nthreads <= 0) nthreads = mat_cpus();
-    m = mat_load_file(file, 1);
-    if (!m || !plob_mat_ok(m)) {
-        fprintf(stderr, "plob: %s has errors\n", file);
-        plob_mat_free(m);
-        return 1;
-    }
-    for (i = 0; i < npargs; i++) {
-        char name[128];
-        double v[3];
-        int n;
-        if (!parse_param(pargs[i], name, sizeof name, v, &n)) {
-            fprintf(stderr, "plob: --param wants NAME=VALUE (a number, true, false, or r,g,b), not '%s'\n", pargs[i]);
-            plob_mat_free(m);
-            return 2;
-        }
-        if (plob_mat_set_param(m, name, v, n, err, sizeof err) != 0) {
-            fprintf(stderr, "plob: %s: %s\n", file, err);
-            plob_mat_free(m);
-            return 1;
-        }
-    }
     info = plob_mat_get_info(m);
     w = info.ref_width;
     h = info.ref_height;
@@ -1213,16 +1139,7 @@ int mat_render(int argc, char **argv) {
     }
     t0 = mat_seconds();
     e = node ? plob_mat_begin_node(m, node, w, h, &host, err, sizeof err) : plob_mat_begin(m, w, h, (1u << PLOB_CH_COUNT) - 1, &host, err, sizeof err);
-    if (!e) {
-        fprintf(stderr, "plob: %s\n", err);
-        if (node) {
-            fprintf(stderr, "nodes:");
-            for (k = 0; k < plob_mat_node_count(m); k++) fprintf(stderr, " %s", plob_mat_node_name(m, k));
-            fprintf(stderr, "\n");
-        }
-        plob_mat_free(m);
-        return 1;
-    }
+    if (!e) return 1;
     mat_eval_threads(e, h, nthreads);
     t1 = mat_seconds();
 
@@ -1389,29 +1306,25 @@ int mat_render(int argc, char **argv) {
     draw_lines(&S.im, 8, 6, head, C_TEXT, 2);
     draw_lines(&S.im, 8, head_h + rows * chh + 8, foot, C_TEXT, 2);
 
-    if (outp) snprintf(out, sizeof out, "%s", outp);
-    else {
-        model_stem(file, stem, sizeof stem);
-        if (strlen(stem) > 8 && !strcmp(stem + strlen(stem) - 8, ".plobmat")) stem[strlen(stem) - 8] = 0;
-        if (node) snprintf(out, sizeof out, "out/mat/%s.node.%s.png", stem, node);
-        else snprintf(out, sizeof out, "out/mat/%s.png", stem);
+    *out = S.im;
+    S.im.rgb = NULL;
+    if (times) {
+        times[0] = t1 - t0;
+        times[1] = t2 - t1;
+        times[2] = w;
+        times[3] = h;
     }
-    if (make_parent_dirs(out) != 0 || rn_png_write(out, &S.im) != 0) {
-        fprintf(stderr, "plob: can't write %s\n", out);
-        rc = 1;
-    } else
-        printf("wrote %s (%d x %d): evaluated %d x %d in %.2f s, drew in %.2f s, %d thread%s\n", out, W, H, w, h, t1 - t0, t2 - t1, nthreads,
-               nthreads == 1 ? "" : "s");
-    goto done;
+    free(head);
+    free(foot);
+    free_mips(&S.tex);
+    plob_mat_end(e);
+    return 0;
 oom:
-    fprintf(stderr, "plob: out of memory\n");
-    rc = 1;
-done:
+    snprintf(err, errlen, "out of memory");
     free(head);
     free(foot);
     free(S.im.rgb);
     free_mips(&S.tex);
     plob_mat_end(e);
-    plob_mat_free(m);
-    return rc;
+    return 1;
 }

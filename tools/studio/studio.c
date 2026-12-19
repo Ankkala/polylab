@@ -3,6 +3,9 @@
  *
  *     plob-studio FILE.plob
  *
+ * A material file (.plobmat) opens the material view (material.c): its parameters as sliders that edit
+ * the file, its nodes, and its contact sheet; --step N shows node N.
+ *
  * Hidden options for testing: --screenshot OUT.png [--step N] [--size WxH] [--keys KEYS]
  * [--wait SECONDS] render one state, write it as a PNG and exit. KEYS are applied as if typed
  * (h help, x x-ray, w wireframe, e edges, t textures, o other objects, f frame, 1/3/7 views,
@@ -315,8 +318,12 @@ int main(int argc, char **argv) {
     double t_start, t_ready = 0;
 
     if (!parse_args(argc, argv, &opt)) {
-        fprintf(stderr, "usage: plob-studio FILE.plob\n");
+        fprintf(stderr, "usage: plob-studio FILE.plob | FILE.plobmat\n");
         return 2;
+    }
+    {   /* a material file: the material view (material.c) */
+        size_t n = strlen(opt.file);
+        if (n > 8 && !strcmp(opt.file + n - 8, ".plobmat")) return material_main(opt.file, opt.screenshot, opt.step, opt.w, opt.h, opt.wait);
     }
     if (!FileExists(opt.file)) fprintf(stderr, "plob-studio: %s does not exist (yet); waiting for it\n", opt.file);
 

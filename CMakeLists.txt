@@ -64,7 +64,8 @@ if(PLOB_BUILD_STUDIO)
   if(TARGET raylib)
     file(GLOB PLOB_STUDIO_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/studio/*.c)
     add_executable(plob-studio ${PLOB_STUDIO_SOURCES} ${CMAKE_SOURCE_DIR}/tools/png_read.c ${CMAKE_SOURCE_DIR}/tools/paths.c
-                   ${CMAKE_SOURCE_DIR}/tools/matpreview.c)
+                   ${CMAKE_SOURCE_DIR}/tools/matpreview.c ${CMAKE_SOURCE_DIR}/tools/matview.c ${CMAKE_SOURCE_DIR}/tools/render.c
+                   ${CMAKE_SOURCE_DIR}/tools/render_font.c)
     target_include_directories(plob-studio PRIVATE ${CMAKE_SOURCE_DIR}/tools)
     target_link_libraries(plob-studio PRIVATE plob3d raylib Threads::Threads)
     if(APPLE)
