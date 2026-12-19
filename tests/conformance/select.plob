@@ -1,0 +1,29 @@
+plob3d 0.1
+# Selection queries and combinations.
+add.cube divisions: 2, tag: 'body'
+add.cube size: 0.5, at: [2, 0, 0], tag: 'other'
+material 'red'
+select.faces '+z', expect: 5
+select.faces normal: '-z', add: true, expect: 10
+select.faces where: f => f.x > 0, and: true, expect: 6
+select.faces tag: 'body', sub: true, expect: 2
+select.tagged 'other'
+select.faces material: 'red', sides: 4, expect: 6
+select.faces near: [[0.25, -0.6, 0.25], [-0.25, -0.6, -0.25]], expect: 2
+select.grow
+select.grow 2
+select.shrink
+select.linked
+select.invert
+select.mode 'edge'
+select.edges axis: 'z', boundary: false, tag: 'body'
+select.edges near: [0.5, 0.5, 0.25], expect: 1
+select.loop near: [0.5, 0.25, 0.5]
+select.ring near: [0.5, 0.25, 0.5]
+select.verts tag: 'other', expect: 8
+select.verts near: [1, 1, 1], expect: 1
+select.all 'vert'
+select.all
+select.boundary
+select.mode 'face'
+select.none

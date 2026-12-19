@@ -1,0 +1,57 @@
+plob3d 0.1
+# Classic four-panel interior door in a frame, with fielded (raised) panels, knobs and hinges.
+
+let W = 0.86, T = 0.045, H = 2.0
+let GAP = 0.003
+let COLS = [-0.31, -0.035, 0.035, 0.31]      # stile / mullion edges
+let ROWS = [0.2, 0.9, 1.05, 1.85]            # rail edges
+let KX = 0.36, KZ = 0.975                    # knob position
+
+let inPanel = f => abs(f.x) > COLS[2] and abs(f.x) < COLS[3] and (f.z > ROWS[0] and f.z < ROWS[1] or f.z > ROWS[2] and f.z < ROWS[3])
+
+expect closed: true, maxTris: 800
+
+# Door leaf, divided into stiles, rails and four panels
+add.cube size: [W, T, H], at: [0, 0, H / 2], tag: 'leaf'
+loopCut x: COLS
+loopCut z: ROWS
+select.faces tag: 'leaf', where: f => abs(f.normal.y) > 0.9 and inPanel(f), expect: 8
+extrude -0.012                               # recess the panels (front and back)
+inset 0.035, depth: 0.006                    # raise the field with a sloped border
+select.tagged 'leaf'
+material 'paint'
+
+# Knob: rose, neck and ball; mirrored to the back of the door
+add.cylinder axis: 'y', segments: 8, cap: 'grid', radius: 0.028, depth: 0.006, at: [KX, -T / 2 - 0.003, KZ], tag: 'knob'
+add.cylinder axis: 'y', segments: 8, cap: 'grid', radius: 0.01, depth: 0.04, at: [KX, -T / 2 - 0.026, KZ], tag: 'knob'
+add.quadSphere radius: 0.027, divisions: 2, at: [KX, -T / 2 - 0.06, KZ], tag: 'knob'
+select.tagged 'knob'
+mirror 'y', selected: true
+material 'brass'
+smooth angle: 50
+
+# Hinge barrels on the left edge: one, then a copy further up
+add.cylinder segments: 8, cap: 'grid', radius: 0.008, depth: 0.1, at: [-W / 2 - 0.002, T / 2 - 0.004, 0.25], tag: 'hinge'
+duplicate
+move [0, 0, 1.5]
+select.tagged 'hinge'
+material 'brass'
+smooth angle: 50
+
+# Frame (jambs + head) around the opening, carved from one block: delete the opening's faces, then
+# bridge the two U-shaped borders. (For a game the frame would be its own model, shared by the doors.)
+let FW = 0.07, FD = 0.14                     # frame width and depth
+let OW = W / 2 + GAP, OH = H + GAP           # opening half width and height
+add.cube size: [2 * (OW + FW), FD, OH + FW], at: [0, 0, (OH + FW) / 2], tag: 'frame'
+loopCut x: [-OW, OW], near: [0, -FD / 2, OH + FW]
+loopCut z: OH, near: [-OW - FW, -FD / 2, OH / 2]
+select.faces tag: 'frame', where: f => abs(f.x) < OW and f.z < OH and (abs(f.y) > FD / 2 - 1e-6 or f.z < 1e-6), expect: 3
+delete
+select.edges boundary: true, where: e => abs(e.dir.y) < 0.5
+bridge
+select.tagged 'frame'
+material 'wood'
+
+select.all
+uv.box along: 'long'
+select.none

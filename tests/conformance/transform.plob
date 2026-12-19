@@ -1,0 +1,28 @@
+plob3d 0.1
+# Transforms, pivots, falloff, the cursor, markers.
+add.grid size: 2, divisions: 8
+select.verts where: v => abs(v.x) < 0.01 and abs(v.y) < 0.01
+move [0, 0, 0.5], falloff: 0.8
+move [0, 0, -0.2], falloff: 0.6, curve: 'linear'
+add.cube size: 0.4, at: [3, 0, 0]
+scale [1, 2, 0.5]
+scale 1.5, pivot: 'bounds'
+rotate 'z', 90
+rotate [1, 1, 0], 30, pivot: [3, 0, 0]
+add.cube size: 0.2, divisions: [3, 1, 1], at: [0, 3, 0]
+select.faces '+z'
+scale [0.5, 0.5, 1], pivot: 'individual'
+select.all
+scale [-1, 1, 1], pivot: 'origin'
+select.faces where: f => f.y > 2.5 and f.normal.z > 0.9
+align z: 0.25
+cursorTo [1, 1, 1]
+moveTo 'cursor'
+cursorToSelected pivot: 'bounds'
+marker 'turret', at: 'cursor', dir: '+z'
+marker 'muzzle', at: [0, -2, 1], dir: [0, -1, 0]
+add.uvSphere at: [0, -3, 0]
+push 0.05
+seed 7
+randomize 0.01
+randomize 0.02, seed: 3, normal: true

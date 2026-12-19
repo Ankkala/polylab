@@ -1,0 +1,43 @@
+plob3d 0.1
+# Bar stool built from parts: a round cushioned seat, one splayed leg arrayed four times
+# (feet snapped flat to the floor), and a torus footrest.
+
+let R = 0.19, SEAT_Z = 0.72, SEAT_T = 0.05
+let LEG_R = 0.019, LEG_AT = 0.125, SPLAY = 9    # degrees
+let FOOT_Z = 0.26
+let top = SEAT_Z - SEAT_T                       # underside of the seat
+
+expect closed: true, maxTris: 500
+
+# Seat with a slightly raised cushion
+add.cylinder segments: 12, radius: R, depth: SEAT_T, cap: 'grid', at: [0, 0, SEAT_Z - SEAT_T / 2], tag: 'seat'
+material 'wood'
+select.faces tag: 'seat', normal: '+z', expect: 9
+inset 0.025
+extrude 0.018
+material 'cushion'
+select.tagged 'seat'
+smooth angle: 40                                # round rim, crisp top and bottom edges
+
+# One leg: tilt it outward about its top, then flatten both ends horizontally
+add.cylinder segments: 6, radius: LEG_R, depth: top, cap: 'quads', at: [LEG_AT, 0, top / 2], tag: 'leg'
+rotate 'y', -SPLAY, pivot: [LEG_AT, 0, top]
+select.faces tag: 'leg', where: f => f.normal.z < -0.9, expect: 2
+align z: 0
+select.faces tag: 'leg', where: f => f.normal.z > 0.9, expect: 2
+align z: top
+select.tagged 'leg'
+smooth angle: 70                                # six-sided legs read round
+array count: 4, rotate: { axis: 'z', degrees: 90, pivot: [0, 0, 0] }
+material 'darkwood'
+
+# Footrest ring through the legs
+add.torus radius: LEG_AT + (top - FOOT_Z) * tand(SPLAY), minorRadius: 0.011, segments: 16, minorSegments: 6, at: [0, 0, FOOT_Z], tag: 'footrest'
+material 'metal'
+smooth
+uv.box  # v1: uv.follow
+
+select.all
+select.faces tag: 'footrest', sub: true
+uv.box along: 'long'
+select.none

@@ -1,0 +1,760 @@
+plob3d 0.1
+# PETAFAB 03: a work mech with a circular saw for a right hand. Built from separate rigid parts
+# (one island per part, tagged by what it will follow when rigged). Chamfered hard-surface blocks
+# shaded with face-weighted normals, painted with materialab's mech paint set.
+# Z is up, the mech faces -Y, +X is its left.
+
+let FX = 0.31                       # leg centre line
+let AZ = 0.28, KZ = 0.8, HZ = 1.16  # ankle, knee, hip pivots
+let AX = 0.49                       # arm centre line
+let EZ = 1.5                        # elbow
+let BX = -0.74, BZ = 0.7, BY = -0.03 # saw blade centre
+let BR = 0.4                        # blade radius
+
+expect closed: true
+# the hanging arms and the saw must clear the legs and hips, the shoulders the ears
+expect apart: [['forearm', 'thigh'], ['hand', 'thigh'], ['saw', 'thigh'], ['saw', 'shin'], ['saw', 'foot'],
+  ['forearm', 'pelvis'], ['hand', 'pelvis'], ['hand', 'shin'], ['ear', 'trap']]
+material.define 'white', color: [0.7, 0.7, 0.7]
+material.define 'blue', color: [0.7, 0.7, 0.7]
+material.define 'dark', color: [0.7, 0.7, 0.7]
+material.define 'hazard', color: [0.7, 0.7, 0.7]
+material.define 'rod', color: [0.7, 0.7, 0.7]
+material.define 'steel', color: [0.7, 0.7, 0.7]
+material.define 'visor', color: [0.22, 0.01, 0.005]
+let INK = [0.07, 0.11, 0.17], CREAM = [0.92, 0.9, 0.85]
+material.define 'chestlogo', color: [0.7, 0.7, 0.7]
+material.define 'blue03', color: [0.7, 0.7, 0.7]
+
+# ================================================================ left leg (mirrored later)
+# Sole: a dark plate under the whole foot
+add.cube size: [0.38, 0.62, 0.06], at: [FX, -0.08, 0.03], tag: 'sole'
+material 'dark'
+bevel 0.014, angle: 30
+# Instep: a blue block sloping down towards the toes
+add.cube size: [0.32, 0.34, 0.16], at: [FX, 0.0, 0.14], tag: 'instep'
+material 'blue'
+select.verts where: v => v.has('instep') and v.z > 0.21 and v.y < -0.1
+move [0, 0.045, -0.025]
+select.linked
+bevel 0.018, angle: 30
+# Two toes, splayed a little, each sloping to a blunt tip
+add.cube size: [0.16, 0.22, 0.14], at: [FX + 0.085, -0.27, 0.125], tag: 'toe'
+material 'blue'
+select.verts where: v => v.has('toe') and v.z > 0.19 and v.y < -0.37
+move [0, 0.07, -0.06]
+select.linked
+rotate 'z', 6, pivot: [FX + 0.085, -0.16, 0.1]
+bevel 0.017, angle: 30
+add.cube size: [0.16, 0.22, 0.14], at: [FX - 0.085, -0.27, 0.125], tag: 'toe2'
+material 'blue'
+select.verts where: v => v.has('toe2') and v.z > 0.19 and v.y < -0.37
+move [0, 0.07, -0.06]
+select.linked
+rotate 'z', -6, pivot: [FX - 0.085, -0.16, 0.1]
+bevel 0.017, angle: 30
+# Dark claw tips under the toes
+add.cube size: [0.13, 0.07, 0.06], at: [FX + 0.092, -0.395, 0.06], tag: 'claw'
+material 'dark'
+select.verts where: v => v.has('claw') and v.y < -0.42 and v.z > 0.08
+move [0, 0.025, -0.025]
+select.linked
+rotate 'z', 6, pivot: [FX + 0.085, -0.16, 0.1]
+bevel 0.009, angle: 30
+select.linked
+mirror 'x', at: FX, selected: true
+# Heel block
+add.cube size: [0.26, 0.13, 0.13], at: [FX, 0.19, 0.12], tag: 'heel'
+material 'dark'
+bevel 0.014, angle: 30
+# Ankle housing: two cheeks either side of the ankle drum, narrowing to the top
+add.cube size: [0.06, 0.3, 0.28], at: [FX + 0.15, 0.01, 0.3], tag: 'cheek'
+material 'blue'
+select.verts where: v => v.has('cheek') and v.z > 0.43
+scale [1, 0.55, 1]
+move [0, 0.02, 0]
+select.linked
+bevel 0.015, angle: 30
+select.linked
+mirror 'x', at: FX, selected: true
+# A bridge across the front of the housing, a steel plate on top
+add.cube size: [0.26, 0.08, 0.1], at: [FX, -0.12, 0.26], tag: 'bridge'
+material 'blue'
+rotate 'x', -25
+bevel 0.014, angle: 30
+add.cube size: [0.22, 0.07, 0.014], at: [FX, -0.105, 0.315], tag: 'bridge'
+material 'steel'
+rotate 'x', -25
+bevel 0.005, angle: 30
+# Ankle drum through the cheeks, hub caps on both ends
+add.cylinder axis: 'x', segments: 16, radius: 0.095, depth: 0.4, cap: 'fan', at: [FX, 0.01, AZ], tag: 'ankle'
+material 'dark'
+bevel 0.012, angle: 30
+select.faces tag: 'ankle', where: f => abs(f.normal.x) > 0.99
+inset 0.028
+extrude -0.014
+inset 0.016
+extrude 0.024
+select.tagged 'sole'
+select.tagged 'instep', add: true
+select.tagged 'toe', add: true
+select.tagged 'toe2', add: true
+select.tagged 'claw', add: true
+select.tagged 'heel', add: true
+select.tagged 'cheek', add: true
+select.tagged 'bridge', add: true
+select.tagged 'ankle', add: true
+tag 'foot'
+
+# ================================================================ left shin
+# Frame: a dark spine from the ankle to the knee
+add.cube size: [0.16, 0.16, 0.44], at: [FX, 0.02, 0.58], tag: 'frame'
+material 'dark'
+bevel 0.014, angle: 30
+# Front plate: white, a ridge down the middle, narrower at the ankle, sloping back over the knee
+add.cube size: [0.28, 0.1, 0.34], at: [FX, -0.115, 0.69], tag: 'shinplate'
+material 'white'
+loopCut x: FX, selected: true
+select.verts where: v => v.has('shinplate') and abs(v.x - FX) < 0.001 and v.y < -0.16
+move [0, -0.035, 0]
+select.verts where: v => v.has('shinplate') and v.z < 0.53
+scale [0.62, 0.8, 1]
+move [0, 0.02, 0]
+select.verts where: v => v.has('shinplate') and v.z > 0.85
+scale [0.8, 1, 1]
+move [0, 0.035, 0]
+select.linked
+bevel 0.015, angle: 12
+# A dark guard over the lower shin
+add.cube size: [0.18, 0.06, 0.16], at: [FX, -0.085, 0.45], tag: 'shinguard'
+material 'dark'
+select.verts where: v => v.has('shinguard') and v.z < 0.38
+scale [0.75, 1, 1]
+select.linked
+bevel 0.012, angle: 30
+# Pistons either side of the frame: gold rods rising out of ribbed dark sleeves
+add.cylinder segments: 12, radius: 0.024, depth: 0.42, cap: 'quads', at: [FX + 0.125, 0.01, 0.58], tag: 'piston'
+material 'rod'
+add.cylinder segments: 12, radius: 0.038, depth: 0.15, cap: 'quads', at: [FX + 0.125, 0.01, 0.43], tag: 'sleeve'
+material 'dark'
+loopCut z: [0.39, 0.405, 0.435, 0.45, 0.48, 0.495], selected: true
+select.faces tag: 'sleeve', where: f => abs(f.normal.z) < 0.5 and ((f.z > 0.39 and f.z < 0.405) or (f.z > 0.435 and f.z < 0.45) or (f.z > 0.48 and f.z < 0.495))
+extrude 0.007, mode: 'normals'
+select.tagged 'sleeve'
+bevel 0.003, angle: 50
+select.tagged 'piston'
+select.tagged 'sleeve', add: true
+mirror 'x', at: FX, selected: true
+# Knee drum with hexagonal blue guards on both sides
+add.cylinder axis: 'x', segments: 16, radius: 0.11, depth: 0.3, cap: 'fan', at: [FX, 0.0, KZ], tag: 'knee'
+material 'dark'
+bevel 0.012, angle: 30
+select.faces tag: 'knee', where: f => abs(f.normal.x) > 0.99
+inset 0.025
+extrude -0.012
+add.cylinder axis: 'x', segments: 6, radius: 0.16, depth: 0.045, cap: 'fan', spin: 30, at: [FX + 0.17, 0.0, KZ - 0.02], tag: 'kneecap'
+scale [1, 0.72, 1]
+material 'blue'
+select.faces tag: 'kneecap', normal: '+x'
+inset 0.03
+extrude 0.026
+select.tagged 'kneecap'
+bevel 0.01, angle: 12
+select.tagged 'kneecap'
+mirror 'x', at: FX, selected: true
+select.tagged 'frame'
+select.tagged 'shinplate', add: true
+select.tagged 'shinguard', add: true
+select.tagged 'piston', add: true
+select.tagged 'sleeve', add: true
+select.tagged 'knee', add: true
+select.tagged 'kneecap', add: true
+tag 'shin'
+
+# ================================================================ left thigh
+# Dark core from the hip to the knee
+add.cube size: [0.22, 0.24, 0.36], at: [FX, 0.02, 1.0], tag: 'core'
+material 'dark'
+bevel 0.014, angle: 30
+# Hip armour: a white block over the top of the thigh, lower on the inside
+add.cube size: [0.27, 0.36, 0.16], at: [FX - 0.025, 0.0, 1.26], tag: 'hiparmour'
+material 'white'
+select.verts where: v => v.has('hiparmour') and v.z > 1.33 and v.x < FX - 0.05
+move [0, 0, -0.03]
+select.linked
+bevel 0.018, angle: 20
+# White shield plate on the front: corners cut away towards the knee
+add.cube size: [0.2, 0.07, 0.46], at: [FX, -0.19, 1.04], tag: 'shield'
+material 'white'
+loopCut z: 0.92, selected: true
+select.verts where: v => v.has('shield') and v.z > 1.26
+move [0, 0.03, 0]
+select.verts where: v => v.has('shield') and v.z < 0.82
+scale [0.45, 1, 1]
+select.linked
+bevel 0.015, angle: 12
+# Blue shields on both sides: the top slopes down towards the back, the bottom comes to a
+# point under the front half, a crease across the middle
+add.cube size: [0.06, 0.44, 0.48], at: [FX + 0.155, -0.02, 1.04], tag: 'thighside'
+material 'blue'
+loopCut z: [0.93, 1.08], selected: true
+select.verts where: v => v.has('thighside') and v.z > 1.27 and v.y > 0
+move [0, 0, -0.09]
+select.verts where: v => v.has('thighside') and v.z < 0.81
+scale [1, 0.28, 1]
+move [0, -0.07, 0]
+select.verts where: v => v.has('thighside') and abs(v.z - 1.08) < 0.001 and v.x > FX + 0.16
+move [0.014, 0, 0]
+select.linked
+rotate 'z', -16
+bevel 0.015, angle: 12
+select.linked
+mirror 'x', at: FX, selected: true
+# Hip drum
+add.cylinder axis: 'x', segments: 16, radius: 0.09, depth: 0.14, cap: 'fan', at: [0.17, 0.0, HZ], tag: 'hip'
+material 'dark'
+bevel 0.012, angle: 30
+select.tagged 'core'
+select.tagged 'hiparmour', add: true
+select.tagged 'shield', add: true
+select.tagged 'thighside', add: true
+select.tagged 'hip', add: true
+tag 'thigh'
+
+# the right leg is a mirror image of the left; both turn out a little at the hip
+select.tagged 'foot'
+select.tagged 'shin', add: true
+select.tagged 'thigh', add: true
+mirror 'x', selected: true
+select.faces tag: 'foot', where: f => f.x > 0
+select.faces tag: 'shin', where: f => f.x > 0, add: true
+select.faces tag: 'thigh', where: f => f.x > 0, add: true
+rotate 'z', 18, pivot: [FX, 0, 0]
+select.faces tag: 'foot', where: f => f.x < 0
+select.faces tag: 'shin', where: f => f.x < 0, add: true
+select.faces tag: 'thigh', where: f => f.x < 0, add: true
+rotate 'z', -18, pivot: [-FX, 0, 0]
+
+# ================================================================ pelvis and waist
+add.cube size: [0.38, 0.26, 0.16], at: [0, 0.02, 1.19], tag: 'hips'
+material 'dark'
+bevel 0.015, angle: 30
+# Crotch plate: a white wedge with a ridge, narrowing downwards
+add.cube size: [0.16, 0.13, 0.28], at: [0, -0.11, 1.1], tag: 'crotch'
+material 'white'
+loopCut x: 0, selected: true
+select.verts where: v => v.has('crotch') and abs(v.x) < 0.001 and v.y < -0.17
+move [0, -0.02, 0]
+select.verts where: v => v.has('crotch') and v.z < 0.97
+scale [0.55, 0.7, 1]
+move [0, 0.02, 0]
+select.linked
+bevel 0.013, angle: 12
+# Waist: a dark drum with two grooves, showing between the chest and the crotch plate
+add.cylinder segments: 16, radius: 0.15, depth: 0.16, cap: 'grid', at: [0, 0.03, 1.3], tag: 'waist'
+material 'dark'
+loopCut z: [1.26, 1.28, 1.32, 1.34], selected: true
+select.faces tag: 'waist', where: f => abs(f.normal.z) < 0.5 and (abs(f.z - 1.27) < 0.005 or abs(f.z - 1.33) < 0.005)
+extrude -0.012, mode: 'normals'
+select.tagged 'waist'
+bevel 0.005, angle: 50
+# Hoses from under the chest to the hips, one each side
+add.cylinder segments: 8, radius: 0.024, depth: 0.26, rings: 6, cap: 'quads', at: [0.22, -0.08, 1.29], tag: 'hose'
+material 'dark'
+bend axis: 'z', toward: '-x', degrees: 45, from: 1.16, to: 1.42, pivot: [0.22, -0.08, 1.16]
+select.linked
+mirror 'x', selected: true
+select.tagged 'hips'
+select.tagged 'crotch', add: true
+select.tagged 'waist', add: true
+select.tagged 'hose', add: true
+tag 'pelvis'
+
+# ================================================================ torso
+# Chest: a white block tapering hard to the waist, a horizontal ridge across the chest, the central
+# plate standing proud, the top sloping back to the collar
+add.cube size: [0.56, 0.42, 0.6], at: [0, -0.01, 1.66], tag: 'chestblock'
+material 'white'
+loopCut z: 1.58, selected: true
+loopCut x: [-0.13, 0.13], selected: true
+select.verts where: v => v.has('chestblock') and v.z < 1.37
+scale [0.64, 0.8, 1]
+select.verts where: v => v.has('chestblock') and v.y < -0.21 and abs(v.z - 1.58) < 0.001
+move [0, -0.04, 0]
+select.verts where: v => v.has('chestblock') and v.y < -0.2 and abs(v.x) < 0.14 and v.z > 1.37
+move [0, -0.035, 0]
+select.verts where: v => v.has('chestblock') and v.y < -0.2 and v.z > 1.95
+move [0, 0.04, 0]
+select.linked
+bevel 0.015, angle: 12
+# Collar with a V notch for the neck
+add.cube size: [0.34, 0.1, 0.1], at: [0, -0.13, 1.95], tag: 'collar'
+material 'white'
+loopCut x: 0, selected: true
+select.verts where: v => v.has('collar') and abs(v.x) < 0.001 and v.z > 1.99
+move [0, 0, -0.05]
+select.linked
+bevel 0.012, angle: 20
+# Blue side panels under the arms
+add.cube size: [0.1, 0.32, 0.42], at: [0.275, 0.02, 1.62], tag: 'ribs'
+material 'blue'
+bevel 0.015, angle: 30
+select.linked
+mirror 'x', selected: true
+# Back and the two blue towers behind the shoulders
+add.cube size: [0.46, 0.14, 0.54], at: [0, 0.25, 1.66], tag: 'back'
+material 'dark'
+bevel 0.015, angle: 30
+add.cube size: [0.16, 0.22, 0.52], at: [0.19, 0.28, 2.07], tag: 'tower'
+material 'blue'
+select.verts where: v => v.has('tower') and v.z > 2.32 and v.y < 0.2
+move [0, 0, -0.07]
+select.linked
+bevel 0.022, angle: 20
+select.linked
+mirror 'x', selected: true
+# Backpack between the towers: a recessed back panel with vent slats; dark caps on the towers
+add.cube size: [0.3, 0.12, 0.36], at: [0, 0.37, 1.72], tag: 'pack'
+material 'dark'
+bevel 0.02, angle: 30
+select.faces tag: 'pack', normal: '+y'
+inset 0.03
+extrude -0.02
+add.cube size: [0.22, 0.03, 0.025], at: [0, 0.42, 1.62], tag: 'slat'
+material 'dark'
+bevel 0.006, angle: 30
+select.linked
+array count: 5, offset: [0, 0, 0.05]
+add.cube size: [0.14, 0.16, 0.05], at: [0.19, 0.3, 2.34], tag: 'towercap'
+material 'dark'
+bevel 0.012, angle: 30
+select.linked
+mirror 'x', selected: true
+# Trapezius plates flanking the head: tall, a ridge down the front, the top cut on a slant down
+# towards the shoulder, leaning in; the top (TT) stays under the ears
+let TT = 2.08
+add.cube size: [0.1, 0.24, TT - 1.76], at: [0.29, -0.02, (TT + 1.76) / 2], tag: 'trap'
+material 'white'
+loopCut x: 0.29, selected: true
+select.verts where: v => v.has('trap') and abs(v.x - 0.29) < 0.001 and v.y < -0.1
+move [0, -0.018, 0]
+select.verts where: v => v.has('trap') and v.z > TT - 0.01 and v.x > 0.3
+move [0, 0, -0.09]
+select.verts where: v => v.has('trap') and v.z > TT - 0.15
+scale [1, 0.7, 1]
+select.linked
+rotate 'y', -8
+bevel 0.018, angle: 45
+select.linked
+mirror 'x', selected: true
+select.tagged 'chestblock'
+select.tagged 'collar', add: true
+select.tagged 'ribs', add: true
+select.tagged 'back', add: true
+select.tagged 'tower', add: true
+select.tagged 'trap', add: true
+select.tagged 'pack', add: true
+select.tagged 'slat', add: true
+select.tagged 'towercap', add: true
+tag 'chest'
+
+# ================================================================ head
+# Helmet: jaw tapered in, loops at the visor edges and down the face
+add.cube size: [0.4, 0.38, 0.34], at: [0, -0.02, 2.1], tag: 'helmet'
+material 'white'
+loopCut z: [2.05, 2.15], selected: true
+loopCut x: [-0.14, 0, 0.14], selected: true
+# the outer columns pulled in front and back: the corners become facets, not a box
+select.verts where: v => v.has('helmet') and abs(v.x) > 0.19
+scale [1, 0.78, 1]
+select.verts where: v => v.has('helmet') and v.z < 1.94
+scale [0.72, 0.84, 1]
+select.verts where: v => v.has('helmet') and v.z < 1.94 and v.y < -0.1
+move [0, 0.03, 0]
+select.verts where: v => v.has('helmet') and v.z > 2.26
+scale [0.84, 0.84, 1]
+select.tagged 'helmet'
+bevel 0.022, segments: 2, angle: 40
+# Visor: recess the band between the loops (dark walls), bend it into a V, frame the two eyes
+select.faces tag: 'helmet', normal: '-y', where: f => f.z > 2.05 and f.z < 2.15 and abs(f.x) < 0.14
+extrude -0.03
+material 'visor'
+select.last 'sides'
+material 'dark'
+select.verts where: v => v.has('helmet') and abs(v.x) < 0.001 and v.y < -0.1 and v.z > 1.99 and v.z < 2.21
+move [0, 0, -0.035]
+select.faces tag: 'helmet', material: 'visor', expect: 2
+inset 0.009
+select.last 'ring'
+material 'dark'
+# a dark divider between the eyes
+add.cube size: [0.016, 0.02, 0.1], at: [0, -0.19, 2.065], tag: 'helmet'
+material 'dark'
+bevel 0.004, angle: 30
+# Blue crest over the crown, narrowing to the brow
+add.cube size: [0.26, 0.36, 0.05], at: [0, -0.01, 2.285], tag: 'crest'
+material 'blue'
+select.verts where: v => v.has('crest') and v.y < -0.18
+scale [0.62, 1, 1]
+move [0, -0.01, -0.04]
+select.linked
+bevel 0.013, angle: 20
+# Mouth guard under the visor
+add.cube size: [0.24, 0.07, 0.09], at: [0, -0.2, 1.97], tag: 'mouth'
+material 'white'
+loopCut x: 0, selected: true
+select.verts where: v => v.has('mouth') and abs(v.x) < 0.001 and v.y < -0.23
+move [0, -0.02, 0]
+select.verts where: v => v.has('mouth') and v.z < 1.93
+scale [0.7, 1, 1]
+select.linked
+bevel 0.011, angle: 20
+# Ears: dark drums in blue rings
+add.cylinder axis: 'x', segments: 16, radius: 0.105, depth: 0.035, cap: 'fan', at: [0.205, 0.01, 2.1], tag: 'ear'
+material 'blue'
+bevel 0.009, angle: 30
+add.cylinder axis: 'x', segments: 16, radius: 0.085, depth: 0.08, cap: 'fan', at: [0.235, 0.01, 2.1], tag: 'ear'
+material 'dark'
+bevel 0.009, angle: 30
+select.faces tag: 'ear', where: f => f.normal.x > 0.99 and f.x > 0.27
+inset 0.014
+extrude -0.022
+inset 0.028
+extrude 0.014
+select.tagged 'ear'
+mirror 'x', selected: true
+select.tagged 'helmet'
+select.tagged 'crest', add: true
+select.tagged 'mouth', add: true
+select.tagged 'ear', add: true
+tag 'head'
+scale 1.08, pivot: [0, 0, 1.92]
+move [0, 0, 0.09]
+# Neck: a grooved dark column rising out of the collar, a piston either side
+add.cylinder segments: 16, radius: 0.09, depth: 0.24, cap: 'fan', at: [0, 0.0, 1.98], tag: 'neck'
+material 'dark'
+loopCut z: [1.97, 1.99, 2.03, 2.05], selected: true
+select.faces tag: 'neck', where: f => abs(f.normal.z) < 0.5 and (abs(f.z - 1.98) < 0.005 or abs(f.z - 2.04) < 0.005)
+extrude -0.012, mode: 'normals'
+select.tagged 'neck'
+bevel 0.005, angle: 50
+add.cylinder segments: 10, radius: 0.018, depth: 0.2, cap: 'quads', at: [0.1, 0.02, 1.99], tag: 'neck'
+material 'rod'
+rotate 'y', -12
+select.linked
+mirror 'x', selected: true
+select.tagged 'neck'
+tag 'head'
+
+# ================================================================ left arm (mirrored for the right)
+# Pauldron: a blue shell over the shoulder, bulging at a crease across the middle, domed on top
+# and tucked in underneath
+add.cube size: [0.38, 0.44, 0.46], at: [AX + 0.02, 0.0, 1.98], tag: 'pauldron'
+material 'blue'
+loopCut z: 1.95, selected: true
+select.verts where: v => v.has('pauldron') and v.z > 2.2
+scale [0.76, 0.8, 1]
+select.verts where: v => v.has('pauldron') and v.z < 1.76
+scale [0.8, 0.84, 1]
+select.verts where: v => v.has('pauldron') and abs(v.z - 1.95) < 0.001
+scale [1.07, 1.06, 1]
+select.linked
+bevel 0.075, segments: 2, angle: 30
+# a blue boss on the outside that the shoulder disc sits in
+add.cylinder axis: 'x', segments: 20, radius: 0.18, depth: 0.05, cap: 'fan', at: [AX + 0.2, 0.0, 1.94], tag: 'sboss'
+material 'blue'
+bevel 0.018, segments: 2, angle: 30
+# Shoulder disc on the outside: a dark drum with a stepped hub
+add.cylinder axis: 'x', segments: 20, radius: 0.15, depth: 0.07, cap: 'fan', at: [AX + 0.235, 0.0, 1.94], tag: 'sdisc'
+material 'dark'
+bevel 0.012, angle: 30
+select.faces tag: 'sdisc', where: f => f.normal.x > 0.99
+inset 0.024
+extrude -0.015
+inset 0.037
+extrude 0.022
+inset 0.015
+extrude -0.012
+# Upper arm with a piston in front and behind
+add.cube size: [0.17, 0.18, 0.26], at: [AX, 0.0, 1.66], tag: 'uarm'
+material 'dark'
+bevel 0.014, angle: 30
+add.cylinder segments: 12, radius: 0.024, depth: 0.26, cap: 'quads', at: [AX, -0.115, 1.66], tag: 'upiston'
+material 'rod'
+add.cylinder segments: 12, radius: 0.034, depth: 0.05, cap: 'quads', at: [AX, -0.115, 1.77], tag: 'upiston'
+material 'dark'
+bevel 0.005, angle: 30
+select.tagged 'upiston'
+mirror 'y', selected: true
+# Elbow drum
+add.cylinder axis: 'x', segments: 16, radius: 0.09, depth: 0.22, cap: 'fan', at: [AX + 0.01, 0.0, EZ], tag: 'elbow'
+material 'dark'
+bevel 0.01, angle: 30
+select.faces tag: 'elbow', where: f => abs(f.normal.x) > 0.99
+inset 0.021
+extrude -0.01
+# Forearm: a chunky dark block narrowing to the wrist, a big rounded white plate in front and a
+# smaller one outside, a dark plate with a dial inside, a white wrist guard
+add.cube size: [0.26, 0.3, 0.38], at: [AX + 0.01, -0.01, 1.27], tag: 'farm'
+material 'dark'
+select.verts where: v => v.has('farm') and v.z < 1.09
+scale [0.85, 0.85, 1]
+select.linked
+bevel 0.015, angle: 30
+add.cube size: [0.22, 0.08, 0.27], at: [AX + 0.03, -0.18, 1.3], tag: 'fplate'
+material 'white'
+bevel 0.022, segments: 2, angle: 30
+add.cube size: [0.07, 0.26, 0.22], at: [AX + 0.155, -0.01, 1.32], tag: 'fside'
+material 'white'
+bevel 0.02, segments: 2, angle: 30
+add.cube size: [0.04, 0.22, 0.2], at: [AX - 0.13, -0.01, 1.3], tag: 'finner'
+material 'dark'
+bevel 0.012, angle: 30
+add.cylinder axis: 'x', segments: 12, radius: 0.045, depth: 0.025, cap: 'fan', at: [AX - 0.155, -0.02, 1.32], tag: 'dial'
+material 'dark'
+bevel 0.006, angle: 30
+select.faces tag: 'dial', where: f => f.normal.x < -0.99
+inset 0.008
+extrude -0.006
+add.cube size: [0.24, 0.27, 0.1], at: [AX + 0.01, -0.01, 1.11], tag: 'cuff'
+material 'dark'
+bevel 0.015, angle: 30
+select.tagged 'pauldron'
+select.tagged 'sboss', add: true
+select.tagged 'sdisc', add: true
+select.tagged 'uarm', add: true
+select.tagged 'upiston', add: true
+tag 'upperarm'
+select.tagged 'elbow'
+select.tagged 'farm', add: true
+select.tagged 'fplate', add: true
+select.tagged 'fside', add: true
+select.tagged 'finner', add: true
+select.tagged 'dial', add: true
+select.tagged 'cuff', add: true
+tag 'forearm'
+select.tagged 'upperarm'
+select.tagged 'forearm', add: true
+mirror 'x', selected: true
+
+# ================================================================ left hand
+add.cylinder segments: 12, radius: 0.05, depth: 0.06, cap: 'fan', at: [AX + 0.01, -0.01, 1.03], tag: 'wrist'
+material 'dark'
+add.cube size: [0.11, 0.18, 0.15], at: [AX + 0.01, -0.015, 0.95], tag: 'palm'
+material 'dark'
+bevel 0.014, angle: 30
+# White armour on the back of the hand
+add.cube size: [0.05, 0.19, 0.15], at: [AX + 0.075, -0.015, 0.965], tag: 'handplate'
+material 'white'
+bevel 0.018, segments: 2, angle: 30
+# Knuckle joint across the roots of the fingers
+add.cylinder axis: 'y', segments: 12, radius: 0.032, depth: 0.18, cap: 'fan', at: [AX + 0.025, -0.015, 0.882], tag: 'knuckle'
+material 'dark'
+bevel 0.006, angle: 30
+# One finger built upright at the origin, curled, then turned to hang from the palm and arrayed
+add.cube size: [0.052, 0.05, 0.17], divisions: [1, 1, 4], at: [0, 0, 0.085], tag: 'finger'
+material 'dark'
+bend axis: 'z', toward: '+x', degrees: 110, from: 0.04, to: 0.17, pivot: [0, 0, 0]
+select.linked
+bevel 0.012, segments: 2, angle: 40
+select.tagged 'finger'
+rotate 'y', 180, pivot: [0, 0, 0]
+move [AX + 0.035, -0.072, 0.885]
+array count: 3, offset: [0, 0.056, 0]
+# Thumb: a shorter finger at the front, reaching down and in
+add.cube size: [0.05, 0.05, 0.11], divisions: [1, 1, 3], at: [0, 0, 0.055], tag: 'thumb'
+material 'dark'
+bend axis: 'z', toward: '+x', degrees: 70, from: 0.02, to: 0.1, pivot: [0, 0, 0]
+select.linked
+bevel 0.012, segments: 2, angle: 40
+select.tagged 'thumb'
+rotate 'y', 180, pivot: [0, 0, 0]
+rotate 'x', -25, pivot: [0, 0, 0]
+move [AX - 0.02, -0.12, 0.96]
+select.tagged 'wrist'
+select.tagged 'palm', add: true
+select.tagged 'handplate', add: true
+select.tagged 'knuckle', add: true
+select.tagged 'finger', add: true
+select.tagged 'thumb', add: true
+tag 'hand'
+
+# ================================================================ the saw (right forearm)
+# Two struts from the forearm down to the hub housing
+add.cube size: [0.055, 0.055, 0.44], at: [-(AX + 0.04), BY - 0.08, 0.88], tag: 'strut'
+material 'dark'
+rotate 'y', 12
+bevel 0.01, angle: 30
+select.linked
+mirror 'y', at: BY, selected: true
+add.cylinder axis: 'x', segments: 20, radius: 0.15, depth: 0.2, cap: 'fan', at: [BX + 0.13, BY, BZ], tag: 'housing'
+material 'dark'
+bevel 0.014, angle: 30
+# Blade: a thick steel disc with grooves turned into its faces
+add.cylinder axis: 'x', segments: 48, radius: BR, depth: 0.055, cap: 'fan', at: [BX, BY, BZ], tag: 'blade'
+material 'steel'
+select.faces tag: 'blade', where: f => abs(f.normal.x) > 0.99
+inset 0.06
+extrude -0.004
+inset 0.08
+extrude 0.003
+inset 0.05
+extrude -0.004
+# soften only the outer rim; the grooves are shallower than a bevel
+select.edges tag: 'blade', where: e => e.angle > 50 and hypot(e.y - BY, e.z - BZ) > BR - 0.005
+bevel 0.005
+# Guard: a hazard-striped sheet-metal hood over the upper front of the blade. A long block bent
+# 100° around the blade's centre (its outer face 10 cm beyond the rim, clear of the teeth, its side
+# plates GD deep so they cover the teeth and just the edge of the blade), turned so it ends just
+# above level at the front and reaches a little past the top.
+let GR = BR + 0.1, GA = 100, GD = 0.13
+add.cube size: [0.1, GD, GR * ((GA) * PI / 180)], divisions: [1, 1, 24], at: [BX, BY - GR + GD / 2, BZ + GR * ((GA) * PI / 180) / 2], tag: 'guard'
+material 'hazard'
+bend axis: 'z', toward: '+y', degrees: GA, from: BZ, to: BZ + GR * ((GA) * PI / 180), pivot: [BX, BY - GR, BZ]
+select.linked
+rotate 'x', -10, pivot: [BX, BY, BZ]
+# hollow it out: keep the outer band and the two side plates, open underneath and at both ends
+# so the blade runs through it, then give the sheet a thickness
+let radial = f => (f.normal.y * (f.y - BY) + f.normal.z * (f.z - BZ)) / hypot(f.y - BY, f.z - BZ)
+select.faces tag: 'guard', where: f => abs(f.normal.x) < 0.7 and radial(f) < 0.3
+delete
+select.tagged 'guard'
+solidify 0.012
+select.last 'inner'
+material 'dark'
+select.tagged 'guard'
+bevel 0.004, angle: 30
+# stripes: projected flat onto the outer side plate so they run straight across the hood (square
+# to it in the middle, slanting towards both ends; SA turns them), then carried on over the
+# bevelled rim so they wrap around its edge. The inner plate gets a flat projection of its own.
+let SA = 75
+select.faces tag: 'guard', material: 'hazard', where: f => f.normal.x < -0.9 and f.x < BX
+uv.planar normal: '-x', along: [0, cosd(SA), sind(SA)]
+select.faces tag: 'guard', material: 'hazard', where: f => abs(f.normal.x) < 0.9 and radial(f) > 0.3
+# (v1 only) uv.extend
+select.faces tag: 'guard', material: 'hazard', where: f => f.normal.x > 0.9
+uv.planar normal: 'x', along: [0, sind(SA), -cosd(SA)]
+select.faces tag: 'guard', material: 'hazard', where: f => abs(f.normal.x) < 0.9 and radial(f) <= 0.3
+uv.box
+let underside = f => abs(f.normal.x) <= 0.7 and radial(f) < -0.3
+select.faces tag: 'guard', material: 'dark', where: f => not underside(f)
+uv.box
+select.faces tag: 'guard', material: 'dark', where: underside
+uv.cylinder axis: 'x', center: [BX, BY, BZ]
+uv.scale [-1, 1]
+# A dark crescent around the underside of the hub
+let CR = 0.19
+add.cube size: [0.035, 0.04, CR * ((190) * PI / 180)], divisions: [1, 1, 20], at: [BX - 0.045, BY - CR + 0.02, BZ + CR * ((190) * PI / 180) / 2], tag: 'crescent'
+material 'dark'
+bend axis: 'z', toward: '+y', degrees: 190, from: BZ, to: BZ + CR * ((190) * PI / 180), pivot: [BX - 0.045, BY - CR, BZ]
+select.linked
+rotate 'x', 175, pivot: [BX, BY, BZ]
+bevel 0.008, angle: 30
+# Hub on the outer face
+add.cylinder axis: 'x', segments: 20, radius: 0.13, depth: 0.05, cap: 'fan', at: [BX - 0.045, BY, BZ], tag: 'bhub'
+material 'dark'
+bevel 0.011, angle: 30
+select.faces tag: 'bhub', where: f => f.normal.x < -0.99
+inset 0.024
+extrude 0.013
+inset 0.035
+extrude -0.016
+# Teeth: one hooked tooth on top of the rim, arrayed around the blade
+add.cube size: [0.034, 0.075, 0.095], at: [BX, BY, BZ + BR + 0.035], tag: 'tooth'
+material 'steel'
+select.verts where: v => v.has('tooth') and v.z > BZ + BR + 0.07
+scale [0.5, 0.25, 1]
+move [0, -0.05, 0]
+select.linked
+bevel 0.004, angle: 30
+select.linked
+array count: 30, rotate: { axis: 'x', degrees: 12, pivot: [BX, BY, BZ] }
+select.tagged 'strut'
+select.tagged 'housing', add: true
+select.tagged 'blade', add: true
+select.tagged 'guard', add: true
+select.tagged 'crescent', add: true
+select.tagged 'bhub', add: true
+select.tagged 'tooth', add: true
+tag 'saw'
+
+# ================================================================ pose: arms out from the body
+# The forearms swing out and forward at the elbows, then each whole arm is raised a little
+# sideways at the shoulder (ABD degrees) so the hands and the saw clear the thighs.
+let ABD = 12, SHZ = 1.94
+select.faces tag: 'forearm', where: f => f.x > 0
+select.tagged 'hand', add: true
+rotate 'y', -7, pivot: [AX, 0, EZ]
+rotate 'x', -8, pivot: [AX, 0, EZ]
+select.faces tag: 'forearm', where: f => f.x < 0
+select.tagged 'saw', add: true
+rotate 'y', 6, pivot: [-AX, 0, EZ]
+rotate 'x', -6, pivot: [-AX, 0, EZ]
+select.faces tag: 'upperarm', where: f => f.x > 0
+select.faces tag: 'forearm', where: f => f.x > 0, add: true
+select.tagged 'hand', add: true
+rotate 'y', -ABD, pivot: [AX - 0.08, 0, SHZ]
+select.faces tag: 'upperarm', where: f => f.x < 0
+select.faces tag: 'forearm', where: f => f.x < 0, add: true
+select.tagged 'saw', add: true
+rotate 'y', ABD, pivot: [-(AX - 0.08), 0, SHZ]
+
+# ================================================================ rig tags
+# Every part is tagged with what it will follow (foot, shin, thigh, pelvis, chest, head, upperarm,
+# forearm, hand, saw); the limbs also get their side
+select.faces tag: 'foot', where: f => f.x > 0
+select.faces tag: 'shin', where: f => f.x > 0, add: true
+select.faces tag: 'thigh', where: f => f.x > 0, add: true
+select.faces tag: 'upperarm', where: f => f.x > 0, add: true
+select.faces tag: 'forearm', where: f => f.x > 0, add: true
+select.tagged 'hand', add: true
+tag 'L'
+select.faces tag: 'foot', where: f => f.x < 0
+select.faces tag: 'shin', where: f => f.x < 0, add: true
+select.faces tag: 'thigh', where: f => f.x < 0, add: true
+select.faces tag: 'upperarm', where: f => f.x < 0, add: true
+select.faces tag: 'forearm', where: f => f.x < 0, add: true
+select.tagged 'saw', add: true
+tag 'R'
+
+# ================================================================ UVs, shading, markings
+select.all
+select.faces tag: 'guard', sub: true
+uv.box
+select.all
+smooth angle: 50, weighted: true
+select.faces tag: 'chest', where: f => f.normal.y < -0.9 and abs(f.x) < 0.1 and f.z > 1.6 and f.z < 1.9 and f.y < -0.2, expect: 1
+material 'chestlogo'
+select.faces tag: 'thighside', where: f => f.x > 0.1 and f.x < FX and f.normal.x < -0.7 and f.z > 0.93 and f.z < 1.08 and f.area > 0.03, expect: 1
+material 'blue03'
+uv.planar center: [0, 0]
+select.none
+
+# ================================================================ proportions: longer legs
+# Everything above the legs rises 10 cm. The knees rise 5 cm, and the shins and thighs stretch to
+# follow: their frames, pistons and plates grow, the joints stay round, the 03 panel keeps its shape.
+select.all
+select.tagged 'foot', sub: true
+select.tagged 'shin', sub: true
+select.tagged 'thigh', sub: true
+move [0, 0, 0.1]
+select.tagged 'knee'
+select.tagged 'kneecap', add: true
+select.tagged 'shinplate', add: true
+move [0, 0, 0.05]
+select.verts where: v => (v.has('frame') or v.has('piston')) and v.z > 0.6
+move [0, 0, 0.05]
+select.tagged 'thigh'
+move [0, 0, 0.05]
+select.tagged 'hiparmour'
+select.tagged 'hip', add: true
+move [0, 0, 0.05]
+select.verts where: v => (v.has('core') or v.has('shield')) and v.z > 1.15
+move [0, 0, 0.05]
+select.none
+
+# (v1 only) shot 'ref', eye: [-2.9, -5.2, 2.1], target: [0, 0, 1.2]
+# (v1 only) shot 'legs', eye: [-0.9, -1.8, 0.8], target: [0.1, 0, 0.55]
+# (v1 only) shot 'head', eye: [-0.65, -1.25, 2.4], target: [0, 0, 2.15]
+# (v1 only) shot 'saw', eye: [-2.1, -1.5, 1.2], target: [-0.7, 0, 0.8]
+# (v1 only) shot 'hand', eye: [1.2, -1.0, 1.3], target: [0.55, 0, 1.05]

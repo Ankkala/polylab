@@ -1,0 +1,17 @@
+plob3d 0.1
+# Extrude regions, individual faces, along normals, by vectors; boundary and loose edges.
+add.cube divisions: [3, 1, 1]
+select.faces '+z'
+extrude 0.3
+select.last 'sides'
+select.faces '+z'
+extrude 0.2, mode: 'individual'
+select.faces '-y'
+extrude 0.1, mode: 'normals'
+select.faces '+x'
+extrude [0.3, 0, 0.2]
+add.plane at: [0, 3, 0]
+select.edges boundary: true, where: e => e.y > 3
+extrude [0, 0.5, 0.3]
+add.circle segments: 12, at: [3, 3, 0]
+extrude [0, 0, 0.5]

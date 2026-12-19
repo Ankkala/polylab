@@ -1,0 +1,13 @@
+plob3d 0.1
+add.cube
+bevel 0.1
+add.cube at: [1.5, 0, 0]
+bevel 0.15, segments: 2
+add.cube at: [3, 0, 0]
+select.edges where: e => e.z > 0.4 and e.x > 2.9
+bevel 0.2, segments: 3
+add.cylinder segments: 12, radius: 0.4, at: [4.5, 0, 0]
+bevel 0.05, angle: 30
+add.cube divisions: [2, 1, 1], at: [6, 0, 0], tag: 'b'
+select.edges tag: 'b', where: e => e.axis == 'y' and e.z > 0.4
+bevel 0.1

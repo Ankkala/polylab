@@ -1,0 +1,18 @@
+plob3d 0.1
+# Constants, arithmetic, vectors, builtins, helpers and predicates.
+let W = 0.44, D = 0.42
+let half = [W, D, 0.04] / 2
+let P = [1, 2, 3] + [0.5, 0.5, 0.5] * 2 - half
+let r = hypot(3, 4) + sqrt(16) + abs(-2) + min(4, 2, 9) + max([1, 7, 3]) + floor(2.7) + ceil(2.2) + round(2.5)
+let t = sind(30) + cosd(60) + tand(45) + asind(1) / 90 + acosd(0) / 90 + atan2d(1, 1) / 45 + atand(1) / 45
+let e = pow(2, 10) / 1024 + exp(0) + log(1) + sign(-3) + clamp(5, 0, 1) + lerp(0, 10, 0.25) + trunc(-2.5)
+let v = cross([1, 0, 0], [0, 1, 0]) + normalize([0, 0, 2]) * length([3, 4]) + [dot([1, 2], [3, 4]), dist([0, 0, 0], [1, 2, 2]), len([1, 2])]
+let R = { a: 1, b: [2, 3] }
+let up = f => f.normal.z > 0.9
+let near0 = (x, tol) => abs(x) < tol
+add.cube size: [W, D, r / 20], at: P + v / 100 + [R.a, R.b[1], t + e]
+select.faces where: f => up(f) and not near0(f.x, -1) or f.sides == 5, expect: 1
+extrude 0.1 * PI
+select.faces where: f => f.facing('-z') or f.facing([1, 0, 0], 1), expect: 3
+select.verts where: v => v.z > 1 and v.valence == 3 and not v.boundary
+select.edges where: e => e.axis == 'z' and e.length > 0.1 and e.faces == 2 and e.angle > 80

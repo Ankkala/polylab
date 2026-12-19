@@ -1,0 +1,57 @@
+plob3d 0.1
+# Galley-style swing door: a round window made the topology-friendly way
+# (2x2 block -> circularize -> inset), a brass bezel, push plate and kick plate.
+
+let W = 0.8, T = 0.045, H = 2.0, GAP = 0.003
+let PZ = 1.45, PR = 0.17                     # porthole centre height, block half-size
+
+expect closed: true, maxTris: 700
+
+add.cube size: [W, T, H], at: [0, 0, H / 2], tag: 'leaf'
+# a 2x2 block of quads around the porthole centre (8 border verts -> round enough)
+loopCut x: [-PR, 0, PR]
+loopCut z: [PZ - PR, PZ, PZ + PR]
+select.faces tag: 'leaf', where: f => abs(f.normal.y) > 0.9 and abs(f.x) < PR and abs(f.z - PZ) < PR, expect: 8
+circularize radius: PR * 0.92                # round the block border; the leaf quads around it absorb the corners
+inset 0.03
+select.last 'ring'
+tag 'bezel'
+select.last 'inner'
+extrude -0.014                               # recessed glass, both sides
+material 'glass'
+select.tagged 'bezel'
+extrude 0.006, mode: 'normals'               # raised bezel ring
+material 'brass'
+select.last 'sides'
+material 'brass'
+select.tagged 'bezel'
+smooth angle: 50                             # round the octagonal bezel, keep its rim crisp
+select.tagged 'leaf'
+select.faces tag: 'bezel', sub: true
+select.faces material: 'glass', sub: true
+material 'paint'
+
+# Push plate (front) and kick plate (both sides): thin separate plates resting on the leaf
+add.cube size: [0.09, 0.004, 0.3], at: [0.24, -T / 2 - 0.002, 1.1], tag: 'plates'
+add.cube size: [W - 0.06, 0.004, 0.22], at: [0, -T / 2 - 0.002, 0.14], tag: 'plates'
+mirror 'y', selected: true                   # the kick plate, to the back
+select.tagged 'plates'
+material 'brass'
+
+# Frame (jambs + head) around the opening, carved from one block: delete the opening's faces, then
+# bridge the two U-shaped borders. (For a game the frame would be its own model, shared by the doors.)
+let FW = 0.07, FD = 0.14                     # frame width and depth
+let OW = W / 2 + GAP, OH = H + GAP           # opening half width and height
+add.cube size: [2 * (OW + FW), FD, OH + FW], at: [0, 0, (OH + FW) / 2], tag: 'frame'
+loopCut x: [-OW, OW], near: [0, -FD / 2, OH + FW]
+loopCut z: OH, near: [-OW - FW, -FD / 2, OH / 2]
+select.faces tag: 'frame', where: f => abs(f.x) < OW and f.z < OH and (abs(f.y) > FD / 2 - 1e-6 or f.z < 1e-6), expect: 3
+delete
+select.edges boundary: true, where: e => abs(e.dir.y) < 0.5
+bridge
+select.tagged 'frame'
+material 'wood'
+
+select.all
+uv.box along: 'long'
+select.none

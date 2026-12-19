@@ -1,0 +1,29 @@
+# PLOB3D 0.1 conformance: canonical result hashes (spec/output.md). Regenerate only for an
+# intended change of the format: plob hash tests/conformance/*.plob models/*.plob
+6270db0b31a2d30f  tests/conformance/bevel.plob
+89f04bc46370ca97  tests/conformance/bisect.plob
+6239616d35556e97  tests/conformance/bridge.plob
+82479e8aeb47f714  tests/conformance/edit.plob
+2272e1e22662b8ab  tests/conformance/extrude.plob
+16fd1fc421a1082b  tests/conformance/inset.plob
+712fbdac43cc3ffd  tests/conformance/language.plob
+6129111ad07d7fbf  tests/conformance/loopcut.plob
+6be27879e9352343  tests/conformance/modifiers.plob
+f8968f99f01ab779  tests/conformance/primitives.plob
+559f3ef3622381ac  tests/conformance/select.plob
+7d8f0359df59f75d  tests/conformance/shading.plob
+16fe72280f628ba5  tests/conformance/spin.plob
+a2b2712a3a59f342  tests/conformance/subdivide.plob
+38504e9b2897a359  tests/conformance/transform.plob
+d73c70c143282ca0  tests/conformance/uv.plob
+15a5c087807f5784  models/chair.plob
+253be5d3b6e5a6cb  models/chest.plob
+09a218a89d4f4d11  models/chest_jak.plob
+9d613f8f7fd93051  models/door_panel.plob
+8f6a22a376738ce9  models/door_plank.plob
+fc5d76bd96b99d92  models/door_porthole.plob
+47e72e08e0b76986  models/mech.plob
+5b7de96693409df1  models/palm.plob
+b0c62cf7c9b23154  models/stool.plob
+8d91b616e6843899  models/table.plob
+15610cd83e7207c8  models/tank.plob

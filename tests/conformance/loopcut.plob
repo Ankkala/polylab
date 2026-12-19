@@ -1,0 +1,10 @@
+plob3d 0.1
+# Planes cut every crossing ring exactly on the plane; near picks a ring; cuts spaces them.
+add.cube size: [2, 1, 1]
+loopCut x: [-0.5, 0.25, 0.6]
+loopCut near: [0, 0.5, 0.45], cuts: 3
+add.cube at: [3, 0, 0]
+add.cube at: [3, 3, 0]
+select.faces where: f => f.y > 2
+loopCut z: [0.1, 0.2], selected: true
+loopCut x: 3.25, near: [3.25, 0, 0.5]

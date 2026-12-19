@@ -1,0 +1,58 @@
+plob3d 0.1
+# Rustic ledged-and-braced plank door: chamfered planks (arrayed), back battens with a Z brace,
+# strap hinges with tapered tips, and a ring pull.
+
+let N = 5, PW = 0.17, T = 0.04, H = 1.95
+let HALF = N * PW / 2
+let Z1 = 0.32, Z2 = 1.63                     # batten (and hinge) heights
+
+expect closed: true, maxTris: 700
+
+# Planks: one chamfered plank, arrayed across
+add.cube size: [PW - 0.004, T, H], at: [-HALF + PW / 2, 0, H / 2], tag: 'planks'
+select.faces tag: 'planks', normal: '-y', expect: 1
+select.boundary
+bevel 0.007
+select.tagged 'planks'
+array count: N, offset: [PW, 0, 0]
+material 'wood'
+
+# Battens on the back, and a diagonal brace between them
+add.cube size: [2 * HALF - 0.05, 0.03, 0.14], at: [0, T / 2 + 0.015, Z1], tag: 'battens'
+duplicate
+move [0, 0, Z2 - Z1]
+let bx = HALF - 0.12
+add.cube size: [0.11, 0.028, hypot(2 * bx, Z2 - Z1)], rotate: [0, atan2d(2 * bx, Z2 - Z1), 0], at: [0, T / 2 + 0.014, (Z1 + Z2) / 2], tag: 'brace'
+# square the brace ends off horizontally so they tuck into the battens
+select.faces tag: 'brace', where: f => f.z > (Z1 + Z2) / 2 and f.normal.z > 0.5, expect: 1
+align z: Z2
+select.faces tag: 'brace', where: f => f.z < (Z1 + Z2) / 2 and f.normal.z < -0.5, expect: 1
+align z: Z1
+select.tagged 'battens'
+select.tagged 'brace', add: true
+material 'darkwood'
+
+# A strap hinge on the front with a tapered spear tip, and its knuckle on the edge ...
+add.cube size: [0.5, 0.006, 0.045], at: [-HALF + 0.25, -T / 2 - 0.003, Z1], tag: 'iron'
+select.faces tag: 'iron', normal: '+x', expect: 1
+extrude 0.07
+scale [1, 1, 0.2]
+add.cylinder segments: 8, cap: 'grid', radius: 0.012, depth: 0.08, at: [-HALF - 0.004, -T / 2, Z1], tag: 'iron'
+# ... and a copy of it at the upper batten
+select.tagged 'iron'
+duplicate
+move [0, 0, Z2 - Z1]
+
+# Ring pull with a round backplate
+add.cylinder axis: 'y', segments: 8, cap: 'grid', radius: 0.028, depth: 0.006, at: [0.26, -T / 2 - 0.003, 1.0], tag: 'iron'
+add.torus axis: 'y', radius: 0.045, minorRadius: 0.007, segments: 12, minorSegments: 6, at: [0.26, -T / 2 - 0.013, 0.96], tag: 'iron'
+smooth                                       # the ring
+select.faces tag: 'iron', where: f => f.x < -HALF + 0.01
+smooth angle: 50                             # hinge knuckles
+select.tagged 'iron'
+material 'iron'
+
+material.define 'wood', color: [0.55, 0.38, 0.22]
+select.all
+uv.box along: 'long'
+select.none

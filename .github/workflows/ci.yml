@@ -1,0 +1,38 @@
+# Build and test on every platform: the conformance hashes must match everywhere.
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, cc: gcc }
+          - { os: ubuntu-latest, cc: clang }
+          - { os: ubuntu-24.04-arm, cc: gcc }
+          - { os: macos-latest, cc: clang }   # arm64
+          - { os: macos-13, cc: clang }       # x86-64
+          - { os: windows-latest, cc: cl }    # MSVC (not yet verified)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: configure
+        shell: bash
+        run: |
+          if [ "${{ matrix.cc }}" = cl ]; then cmake -S . -B build -DPLOB_BUILD_STUDIO=OFF
+          else CC=${{ matrix.cc }} cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPLOB_BUILD_STUDIO=OFF; fi
+      - name: build
+        run: cmake --build build --config Release
+      - name: test
+        run: ctest --test-dir build -C Release --output-on-failure
+  single-header:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: amalgamate and compile as C and C++
+        run: |
+          python3 scripts/amalgamate.py
+          git diff --exit-code dist/plob3d.h || (echo "dist/plob3d.h is stale: run scripts/amalgamate.py" && exit 1)
+          printf '#define PLOB3D_IMPLEMENTATION\n#include "plob3d.h"\nint main(void){return 0;}\n' > t.c
+          gcc -std=c99 -Wall -Wextra -Idist t.c -o t_c -lm
+          cp t.c t.cpp && g++ -std=c++17 -Wall -Wextra -Idist t.cpp -o t_cpp

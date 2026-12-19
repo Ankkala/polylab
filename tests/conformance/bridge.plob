@@ -1,0 +1,10 @@
+plob3d 0.1
+add.cube size: [0.4, 0.4, 0.4], at: [-1, 0, 0]
+add.cube size: [0.4, 0.4, 0.4], at: [1, 0, 0]
+select.faces where: f => abs(f.x) < 0.9 and f.normal.x * f.x < 0, expect: 2
+bridge
+add.circle segments: 8, at: [0, 3, 0]
+add.circle segments: 8, at: [0, 3, 1], spin: 10
+select.all 'edge'
+select.edges where: e => e.y > 2
+bridge

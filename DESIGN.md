@@ -1,0 +1,107 @@
+# Polylab 2: design decisions
+
+This file records the decisions behind the project and why they were made. The normative
+definition of the format is `spec/`. This file explains how we arrived at it.
+
+## What carries over from polylab v1, and what changes
+
+v1 (`../polylab`, TypeScript) showed that the idea works. A model is a script of modeling steps,
+like box modeling in Blender. Each step is validated, and a multi-view render with the selection
+highlighted lets an agent check its work before it writes the next line. The language stays much
+the same: `let` constants, one-expression lambdas used as selection predicates, operation lines
+with positional and named arguments, `expect:` counts on selections, tags, and no loops,
+conditionals or procedures.
+
+Changes:
+
+| v1 | v2 | why |
+| --- | --- | --- |
+| no version | first line `plob3d 0.1` | an engine interprets a file by exactly one version of the spec |
+| TypeScript | C11 library + CLI | portable, embeddable in the game (C++), single-header distribution |
+| `Math.sin` etc. | own elementary functions (`src/dmath.c`) | libm differs between platforms; see Determinism |
+| `sin(radians(x))` | `sind(x)` etc., degrees only | operations speak degrees; degree reduction is exact (`sind(90)` is exactly 1). There are no radian trig functions, so `sin(radians(x))` can't be written by habit and silently mean something else |
+| any number literal | at most 15 significant digits, exponent within ±22 | makes the decimal-to-binary conversion one exact IEEE operation (Clinger's fast path), so it is trivially identical everywhere |
+| implicit element order | every operation specifies the order of the elements it creates | output arrays are part of the result, so they have to be bit-identical too |
+| materialab textures, baking, decals, show film | out of scope for 0.1 | game assets first. These can come back as separate layers later |
+| — | `marker` points | the game needs attachment points (turret pivot, muzzles, exhausts) |
+
+## Determinism
+
+Requirement: the same file gives bit-identical geometry (positions, topology, element order,
+normals, UVs) on every OS, compiler and CPU.
+
+IEEE 754 already defines `+ - * /` and `sqrt` on binary64 exactly: each result is the correctly
+rounded value of the true result. Every CPU we care about (x86-64 SSE2, ARM64 NEON/VFP, WASM)
+implements this in hardware, so software floating point isn't needed for the arithmetic itself.
+Cross-platform differences come from four other places, and we deal with each one:
+
+1. **The compiler rewrites arithmetic.** Contraction of `a*b+c` into a fused multiply-add
+   happens by default in clang on ARM64, and in GCC whenever it isn't in strict ISO mode. Other
+   sources are x87 excess precision on 32-bit x86 and `-ffast-math` reassociation. We verified the
+   first one on this machine: `0.1*3.0 - 0.3` gives `0x1p-55` on arm64 and `0x1p-54` on x86-64.
+   Countermeasures:
+   - `#pragma STDC FP_CONTRACT OFF` in every source file, and
+     `#pragma GCC optimize("fp-contract=off")` for GCC, which ignores the standard pragma.
+   - A compile-time `#error` under `__FAST_MATH__` or when `FLT_EVAL_METHOD != 0`.
+   - The build flags `-ffp-contract=off` and `/fp:precise /fp:contract-`.
+   - A run-time probe (`dm_check_environment`) that refuses to run when contraction, a
+     non-default rounding mode, flush-to-zero or excess precision is detected. The probe sits in
+     the same translation unit as the engine, so it sees the same flags.
+2. **The math library differs** (`sin`, `pow`, `exp` aren't correctly rounded and vary between
+   libms). We use our own functions, built only from the five exact operations, with their
+   algorithms and constants written into the spec (`spec/numerics.md`). This is also what lets a
+   JavaScript or Rust implementation match bit for bit.
+3. **The floating-point environment** (rounding mode, FTZ/DAZ set by a host game for
+   performance). This is probed at run time.
+4. **Our own code.** No iteration over hash tables in hash order, no `qsort` (it isn't stable,
+   and libcs differ), no pointer comparisons, no uninitialized reads, no parallel reductions.
+   Every loop runs in a specified order.
+
+Then we verify. The conformance suite (`tests/conformance/`) pins a hash of the canonical
+serialization of each model's result. The same hashes come out of Apple clang on arm64 and
+x86-64, at -O0 through -O3, and of GCC 14 on aarch64 and x86-64 Linux, both with default flags.
+A build with `-ffp-contract=fast` is refused at run time.
+
+Software floating point (SoftFloat-style) was considered and rejected for the reference
+implementation. It would be 20–50× slower, which hurts the edit-render loop, and it gives
+nothing that IEEE hardware plus the measures above doesn't. Because the spec is written in terms
+of IEEE binary64 operations, a soft-float build stays possible for a platform that can't
+guarantee strict IEEE behaviour.
+
+Fixed-point arithmetic was also considered. It is immune to compiler flags, but it makes normals,
+rotations, subdivision and anything solver-like (UV unwrapping) awkward and lossy, and other
+languages would have to reimplement the exact fixed-point formats. binary64 is the format every
+language already has.
+
+## Versioning
+
+The first line of a file is `plob3d MAJOR.MINOR`. An engine lists the exact versions it
+implements, and implementing a version means producing the exact geometry the spec and
+conformance suite define for it. Engines don't have to support old versions. While the major
+version is 0 nothing is frozen. `1.0` will be the first stable version.
+
+## Architecture
+
+```
+src/        the library: front end (lex, parse, eval), mesh, operations, validator, output, API
+tools/      plob CLI (check / render / export / hash / steps) and the software renderer
+spec/       the format specification (normative)
+tests/      unit tests and the conformance suite
+models/     example models
+dist/       generated single-header library (scripts/amalgamate.py)
+```
+
+- The library is C11 that also compiles as C++. It has no dependencies beyond libc, and
+  allocation can be hooked. It is distributed as one header in the stb style (`dist/plob3d.h`,
+  `#define PLOB3D_IMPLEMENTATION` in one file).
+- Mesh: face-vertex lists (each face is a loop of vertex indices, counter-clockwise seen from
+  outside) plus loose edges. Edges and adjacency are derived on demand. Element order is the
+  array order: operations append new elements in a specified order, and deletion keeps the
+  relative order of the survivors.
+- Values in a file don't depend on geometry. `let` constants and operation arguments are
+  evaluated, and type-checked, before anything is modeled, so a mistyped option fails at load
+  time. The only code that reads geometry is predicates (`where: f => ...`), which see read-only
+  element views.
+- Errors in operations stop the run at that step. The CLI shows the state before the failing
+  step, which it gets by re-running to step N-1. The engine is deterministic and fast, so it
+  doesn't need to keep per-step snapshots.

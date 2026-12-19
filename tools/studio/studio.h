@@ -1,0 +1,231 @@
+/* Polylab Studio: a desktop viewer that shows a PLOB3D model step by step.
+ *
+ *   model.c   documents (file text, steps, diagnostics), snapshots (render-ready state after a
+ *             step), the background worker that runs the engine, the snapshot cache, file watching
+ *   view.c    the 3D viewport: camera, shaders, GPU meshes, grid, gizmo, markers
+ *   ui.c      fonts and the 2D interface: step list, info panel, status bar, overlays
+ *   studio.c  main: arguments, window, input, the frame loop, screenshot mode
+ */
+#ifndef PLOB_STUDIO_H
+#define PLOB_STUDIO_H
+
+#include "plob3d.h"
+#include "raylib.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* ------------------------------------------------------------------ model.c */
+
+typedef struct sdiag {
+    plob_severity severity;
+    char *code;
+    char *message;
+    int line, col;
+    int step;          /* 0 = loading or final checks */
+    int transient;     /* warning resolved by a later step */
+    int has_at;
+    float at[3];       /* a representative position */
+} sdiag;
+
+typedef struct srow {
+    int line, end_line; /* source lines of the step */
+    char *op;
+    char *args;         /* rest of the first line, trimmed, without a trailing comment */
+    char *note;         /* trailing comment of the first line, or NULL */
+    int severity;       /* worst diagnostic of the full run: -1 none, else plob_severity */
+    int transient;      /* its warnings were all resolved by later steps */
+    int comment_first;  /* the '#' block above that describes it (1-based lines), 0 if none */
+    int comment_last;
+} srow;
+
+typedef struct sdoc {
+    int gen;            /* unique per successful load */
+    char *path;
+    char *text;
+    size_t len;
+    int nlines;
+    int *line_start;    /* nlines + 1 byte offsets */
+    plob_program *prog; /* read by the worker only */
+    int nsteps;
+    srow *rows;         /* nsteps */
+    int ndiags;
+    sdiag *diags;       /* diagnostics of the full run, load-time warnings included */
+    int last_ok;        /* steps completed by the full run */
+    int fail_step;      /* step that stopped the run, 0 if none */
+    int ok;             /* full run without errors, final checks included */
+    double run_seconds; /* time of the full run */
+    int users, doomed;  /* workers running it; free it when they are done (model.c, under its lock) */
+} sdoc;
+
+const char *doc_line(const sdoc *d, int line, int *len); /* 1-based; NULL if out of range */
+int doc_default_step(const sdoc *d);                     /* last successful step (or 1) */
+int doc_effective_step(const sdoc *d, int step);         /* the state shown for a step */
+
+typedef struct smarker {
+    char name[64];
+    float at[3], dir[3];
+} smarker;
+
+/* Everything needed to draw the state after one step, built off the main thread. Floats are
+ * world coordinates (meters, Z up). Segments are 6 floats (two points). */
+typedef struct snapshot {
+    int gen, step;              /* doc generation and the (effective) step it shows */
+    int refs;                   /* main thread only */
+    unsigned long long used;    /* LRU tick, main thread only */
+    size_t bytes;
+    int nverts, nfaces, ntris;
+    plob_kind sel_kind;
+    int sel_count;
+    int has_bounds, has_sel_bounds;
+    float bmin[3], bmax[3], smin[3], smax[3];
+    int ntv;                    /* triangle soup: 3 * ntris vertices */
+    float *tpos, *tnrm, *tsel;  /* tsel: 2 per vertex, x = 1 on selected faces */
+    unsigned char *tcol;        /* RGBA */
+    int nsel_tv;                /* selected faces only, for the x-ray pass */
+    float *sel_tpos, *sel_tnrm;
+    int nedge;  float *edge;    /* polygon edges */
+    int nwire;  float *wire;    /* triangle diagonals (not polygon edges) */
+    int nloose; float *loose;
+    int nsel_edge; float *sel_edge;     /* selected edges */
+    int nsel_fedge; float *sel_fedge;   /* edges of selected faces */
+    int nsel_vert; float *sel_vert;     /* selected vertices, 3 floats each */
+    int ndiag_edge; float *diag_edge;   /* elements flagged by this step's warnings */
+    int ndiag_vert; float *diag_vert;
+    int ndiag_face_tv; float *diag_tpos;
+    int nmarkers; smarker *markers;
+} snapshot;
+
+void snapshot_retain(snapshot *s);
+void snapshot_release(snapshot *s);
+
+typedef struct model model;
+
+enum { MODEL_EV_LOADED = 1, MODEL_EV_LOAD_FAILED = 2, MODEL_EV_SNAPSHOT = 4 };
+
+model *model_open(const char *path);
+void model_close(model *m);
+int model_poll(model *m, double now);          /* watch the file, collect worker results: MODEL_EV_* */
+const sdoc *model_doc(const model *m);         /* last good document, or NULL */
+const sdoc *model_prev_doc(const model *m);    /* the one it replaced at the last MODEL_EV_LOADED */
+int model_load_failed(const model *m);         /* the latest load attempt failed */
+int model_load_error_count(const model *m);
+const sdiag *model_load_error(const model *m, int i);
+int model_ever_loaded(const model *m);
+snapshot *model_get(model *m, int step);       /* cached state for a step (effective), or NULL */
+void model_want(model *m, int step, int ahead); /* ask for a step, prefetch around it */
+const char *model_path(const model *m);
+const char *model_name(const model *m);        /* file name without directories */
+
+/* ------------------------------------------------------------------ view.c */
+
+typedef struct vcam {
+    Vector3 target;
+    float yaw, pitch;    /* degrees; yaw 0 looks along -X, pitch 90 looks straight down */
+    float dist;
+    int ortho;
+    int auto_ortho;      /* switched to ortho by an axis view; orbiting switches back */
+    const char *name;    /* "Front", "Top"... or NULL for a free view */
+} vcam;
+
+typedef struct vopts {
+    int edges, wire, xray;
+    float dpi;
+} vopts;
+
+typedef struct gpu_scene {
+    int valid;
+    int gen, step;
+    Mesh surf, sel_surf, diag_surf;
+    Mesh edge, wire, loose, sel_edge, sel_fedge, diag_edge;
+    Mesh sel_vert, diag_vert;
+    int has[12];
+} gpu_scene;
+
+typedef struct vframe {        /* the camera as resolved for one frame */
+    Rectangle rect;
+    Matrix view, proj;
+    Vector3 eye, fwd, right, up;
+    float half_h;              /* half view height at the target distance (world units) */
+    float aspect;
+    float znear, zfar;
+} vframe;
+
+void view_init(void);
+void view_shutdown(void);
+void cam_reset(vcam *c);
+void cam_frame(vcam *c, const float bmin[3], const float bmax[3], float aspect, float min_r);
+void cam_axis_view(vcam *c, int which); /* 1 front, 3 right, 7 top; negative: the opposite side */
+void cam_orbit(vcam *c, float dx, float dy);
+void cam_pan(vcam *c, const vframe *f, float dx, float dy);
+void cam_zoom(vcam *c, const vframe *f, float steps, Vector2 mouse);
+vframe cam_resolve(const vcam *c, Rectangle rect, const snapshot *s);
+Vector2 vframe_project(const vframe *f, Vector3 p, int *visible);
+
+void gpu_scene_upload(gpu_scene *g, const snapshot *s);
+void gpu_scene_free(gpu_scene *g);
+void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapshot *s, const vopts *o);
+void view_draw_labels(const vframe *f, const snapshot *s, const vopts *o);
+void view_draw_gizmo(const vframe *f, const vopts *o);
+
+/* ------------------------------------------------------------------ ui.c */
+
+enum { FONT_UI, FONT_SMALL, FONT_TITLE, FONT_MONO, FONT_MONO_SMALL, FONT_COUNT };
+
+typedef struct theme {
+    Color bg, panel, panel_alt, border, text, dim, faint, accent, accent_bg, hover;
+    Color error, error_bg, warning, warning_bg, comment, ok;
+    Color op_add, op_select, op_attr, op_other;
+    Color view_top, view_bottom;
+    Color sel_face, sel_edge, sel_vert;
+} theme;
+
+extern theme TH;
+
+void ui_init(float dpi);
+void ui_shutdown(void);
+float ui_size(int font);
+float ui_text(int font, const char *s, float x, float y, Color c);              /* returns width */
+float ui_text_n(int font, const char *s, int n, float x, float y, Color c);
+float ui_measure(int font, const char *s);
+float ui_measure_n(int font, const char *s, int n);
+float ui_text_fit(int font, const char *s, float x, float y, float maxw, Color c); /* ellipsized */
+int ui_wrap(int font, const char *s, float maxw, int *starts, int *lens, int max_lines);
+float ui_snap(float v);        /* round to the physical pixel grid */
+void ui_panel(Rectangle r, Color fill, Color border);
+
+/* ------------------------------------------------------------------ the application (studio.c) */
+
+typedef struct app {
+    model *m;
+    int cur;                /* current step, 1..nsteps (0 when there are none) */
+    snapshot *shown;        /* the snapshot on screen; a reference is held */
+    gpu_scene gpu;
+    vcam cam;
+    vopts opt;
+    int framed;             /* the camera was framed on the first model */
+    int playing;
+    double play_last;
+    int help;
+    double toast_time;
+    char toast[160];
+    float pane_w;
+    float scroll;           /* step list scroll offset, pixels */
+    int follow;             /* scroll the current step into view */
+    int drag;               /* DRAG_* */
+    float drag_y0, drag_scroll0;
+    Rectangle r_pane, r_header, r_list, r_info, r_view, r_status;
+    double now;
+    double last_input;      /* for the idle frame rate */
+} app;
+
+enum { DRAG_NONE, DRAG_ORBIT, DRAG_PAN, DRAG_DIVIDER, DRAG_SCROLL, DRAG_LIST };
+
+void ui_layout(app *a);
+int ui_steps(app *a);                         /* header and step list; returns a clicked step or 0 */
+void ui_info(app *a);                         /* details of the current step */
+void ui_status(app *a);
+void ui_overlays(app *a, const vframe *f);    /* HUD, banners, load errors, toast, busy */
+void ui_help(app *a);
+
+#endif

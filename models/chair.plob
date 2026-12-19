@@ -1,0 +1,54 @@
+plob3d 0.1
+# Wooden dining chair, box-modeled from a single seat slab.
+# Legs and back posts are extruded out of the seat; rails and stretchers are bridged between them.
+
+let W = 0.44, D = 0.42                    # seat footprint
+let SEAT_TOP = 0.45, SEAT_T = 0.04
+let LEG = 0.04                            # leg thickness
+let BACK_TOP = 0.92
+let lx = W / 2 - LEG, ly = D / 2 - LEG    # inner leg faces
+
+expect closed: true, maxTris: 600
+
+# Seat slab, cut so the four corner squares match the leg footprint.
+add.cube size: [W, D, SEAT_T], at: [0, 0, SEAT_TOP - SEAT_T / 2]
+loopCut x: [-lx, lx]
+loopCut y: [-ly, ly]
+
+# Legs: extrude the four bottom corner squares to the floor.
+select.faces normal: '-z', where: f => abs(f.x) > lx and abs(f.y) > ly, expect: 4
+extrude SEAT_TOP - SEAT_T
+scale [0.8, 0.8, 1], pivot: 'individual'      # slight taper toward the floor
+
+# Back posts: extrude the two rear top corners upward.
+select.faces normal: '+z', where: f => abs(f.x) > lx and f.y > ly, expect: 2
+extrude BACK_TOP - SEAT_TOP
+move [0, 0.03, 0]                             # lean the posts back a little
+
+# Two back rails: cut bands into the posts, bridge the inner faces of each band.
+loopCut z: [0.62, 0.68, 0.8, 0.88]
+let innerPost = f => abs(f.normal.x) > 0.9 and abs(f.x) < lx + 0.01
+select.faces where: f => innerPost(f) and f.z > 0.62 and f.z < 0.68, expect: 2
+bridge
+select.faces where: f => innerPost(f) and f.z > 0.8 and f.z < 0.88, expect: 2
+bridge
+
+# Side stretchers between front and back legs.
+loopCut z: [0.12, 0.15]
+let innerLeg = f => abs(f.normal.y) > 0.9 and abs(f.y) < ly + 0.01 and f.z > 0.12 and f.z < 0.15
+select.faces where: f => innerLeg(f) and f.x < 0, expect: 2
+bridge
+select.faces where: f => innerLeg(f) and f.x > 0, expect: 2
+bridge
+
+select.all
+material 'wood'
+select.faces normal: '+z', where: f => abs(f.z - SEAT_TOP) < 0.001
+material 'darkwood'
+
+# UVs: grain runs along every stick; the seat's grain runs side to side.
+select.all
+uv.box along: 'long'
+select.faces where: f => f.z > SEAT_TOP - SEAT_T - 0.001 and f.z < SEAT_TOP + 0.001 and (abs(f.normal.z) > 0.9 or abs(f.y) < ly)
+uv.box along: 'x'
+select.none

@@ -1,0 +1,31 @@
+plob3d 0.1
+# Delete, dissolve, merge, collapse, weld, duplicate, flip, triangulate, poke, fill, gridFill.
+add.cube divisions: 3
+select.faces '+z'
+delete
+select.edges boundary: true
+gridFill
+select.faces '-z'
+dissolve
+select.faces '+x', expect: 9
+triangulate
+select.faces '-x'
+poke 0.1
+add.grid divisions: 4, at: [3, 0, 0]
+select.verts where: v => v.x > 3.2 and v.y > 0.2
+merge 'center'
+select.faces where: f => f.x > 3 and f.y < -0.2
+duplicate
+move [0, 0, 0.5]
+flip
+add.grid divisions: 3, at: [6, 0, 0]
+select.verts where: v => v.x > 6.1 and v.x < 6.4 and abs(v.y) < 0.2
+collapse
+add.cube at: [9, 0, 0]
+select.faces '+z'
+delete 'faces'
+select.edges boundary: true
+fill
+add.grid divisions: 2, at: [0, 3, 0]
+add.grid divisions: 2, at: [0, 3, 0.00001]
+weld 0.001

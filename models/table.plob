@@ -1,0 +1,44 @@
+plob3d 0.1
+# Dining table: a chamfered top slab resting on a base (apron + tapered legs), two parts like real furniture.
+
+let L = 1.4, W = 0.8, H = 0.75, T = 0.04        # top
+let AX = 0.62, AY = 0.32, APRON = 0.1           # base footprint (half extents) and apron height
+let LEG = 0.06
+let B = 0.025                                   # apron board thickness
+let baseZ = H - T - APRON / 2
+
+expect closed: true, maxTris: 400
+
+# Top slab with a chamfered upper rim
+add.cube size: [L, W, T], at: [0, 0, H - T / 2], tag: 'top'
+select.faces normal: '+z', where: f => f.z > H - 0.001, expect: 1
+select.boundary
+bevel 0.012
+select.linked
+material 'wood'
+
+# Base: apron block whose corners grow into legs
+add.cube size: [2 * AX, 2 * AY, APRON], at: [0, 0, baseZ]
+# cut only the base ring (the top slab spans these planes too)
+loopCut x: [-(AX - LEG), AX - LEG], near: [0, -AY, baseZ]
+loopCut y: [-(AY - LEG), AY - LEG], near: [-AX, 0, baseZ]
+select.faces normal: '-z', where: f => f.z < baseZ and abs(f.x) > AX - LEG and abs(f.y) > AY - LEG, expect: 4
+extrude H - T - APRON
+scale [0.7, 0.7, 1], pivot: 'individual'
+
+# Hollow the apron from below so it reads as boards, not a solid block.
+# Extra loops keep the pocket corners away from the leg corners (5-poles instead of 6-poles).
+loopCut x: [-(AX - LEG - B), AX - LEG - B], near: [0, -AY, baseZ]
+loopCut y: [-(AY - LEG - B), AY - LEG - B], near: [-AX, 0, baseZ]
+select.faces normal: '-z', where: f => f.z < baseZ and abs(f.x) < AX - LEG - B and abs(f.y) < AY - LEG - B, expect: 1
+extrude -(APRON - 0.02)
+
+select.linked
+material 'darkwood'
+
+# UVs: top grain along the length, legs/apron grain along each member
+select.all
+uv.box along: 'long'
+select.tagged 'top', expect: 10
+uv.box along: 'x'
+select.none

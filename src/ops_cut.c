@@ -1,0 +1,711 @@
+/* Cutting operations: loop cut, subdivide, bisect, Catmull-Clark subsurf. */
+#include "ops.h"
+#include "topo.h"
+
+/* ------------------------------------------------------------------ quad rings */
+
+typedef struct qring {
+    int closed;
+    ivec ea, eb;  /* ring edges, oriented: ea[i+1] is joined to ea[i] by a side edge */
+    ivec faces;   /* faces[i] lies between edge i and edge i + 1 (mod n when closed) */
+} qring;
+
+/* In quad f containing edge {A, B}: the opposite edge, oriented to match (A', B'). */
+static int quad_opposite(mesh *m, int f, int A, int B, int *A2, int *B2) {
+    int k;
+    if (m->fn[f] != 4) return 0;
+    for (k = 0; k < 4; k++) {
+        int p = mesh_fv(m, f, k), q = mesh_fv(m, f, (k + 1) % 4);
+        if (p == A && q == B) {
+            *A2 = mesh_fv(m, f, (k + 3) % 4);
+            *B2 = mesh_fv(m, f, (k + 2) % 4);
+            return 1;
+        }
+        if (p == B && q == A) {
+            *A2 = mesh_fv(m, f, (k + 2) % 4);
+            *B2 = mesh_fv(m, f, (k + 3) % 4);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int other_face(mesh *m, int e, int f) {
+    if (mesh_edge_nfaces(m, e) != 2) return -1;
+    return m->ef[m->ef_off[e]] == f ? m->ef[m->ef_off[e] + 1] : m->ef[m->ef_off[e]];
+}
+
+/* Walk one direction from edge (A, B) through face f; appends edges and faces. Returns 1 when the
+ * walk came back to the start edge (closed ring). */
+static int ring_walk(mesh *m, pl_arena *A_, int A, int B, int f, int e0, ivec *ea, ivec *eb, ivec *faces) {
+    while (f >= 0) {
+        int A2, B2, e;
+        if (!quad_opposite(m, f, A, B, &A2, &B2)) break;
+        e = mesh_edge(m, A2, B2);
+        iv_push(A_, faces, f);
+        if (e == e0) return 1;
+        iv_push(A_, ea, A2);
+        iv_push(A_, eb, B2);
+        f = other_face(m, e, f);
+        A = A2;
+        B = B2;
+        if (ea->n > m->ne + 1) break; /* safety */
+    }
+    return 0;
+}
+
+static qring ring_at(mesh *m, pl_arena *A, int e0) {
+    qring r;
+    ivec ea2, eb2, f2;
+    int a0 = m->ev[2 * e0], b0 = m->ev[2 * e0 + 1], i;
+    int f0 = mesh_edge_nfaces(m, e0) > 0 ? m->ef[m->ef_off[e0]] : -1;
+    int f1 = mesh_edge_nfaces(m, e0) == 2 ? m->ef[m->ef_off[e0] + 1] : -1;
+    memset(&r, 0, sizeof r);
+    memset(&ea2, 0, sizeof ea2);
+    memset(&eb2, 0, sizeof eb2);
+    memset(&f2, 0, sizeof f2);
+    iv_push(A, &r.ea, a0);
+    iv_push(A, &r.eb, b0);
+    r.closed = ring_walk(m, A, a0, b0, f0, e0, &r.ea, &r.eb, &r.faces);
+    if (r.closed || f1 < 0) return r;
+    /* the other direction, then prepend it reversed */
+    ring_walk(m, A, a0, b0, f1, e0, &ea2, &eb2, &f2);
+    if (ea2.n == 0 && f2.n == 0) return r;
+    {
+        qring o;
+        memset(&o, 0, sizeof o);
+        for (i = ea2.n - 1; i >= 0; i--) {
+            iv_push(A, &o.ea, ea2.a[i]);
+            iv_push(A, &o.eb, eb2.a[i]);
+        }
+        /* faces: f2 has one face per step; the last one (if the walk ended in a non-quad) isn't
+         * between two ring edges */
+        for (i = ea2.n - 1; i >= 0; i--) iv_push(A, &o.faces, f2.a[i]);
+        for (i = 0; i < r.ea.n; i++) {
+            iv_push(A, &o.ea, r.ea.a[i]);
+            iv_push(A, &o.eb, r.eb.a[i]);
+        }
+        for (i = 0; i < r.faces.n; i++) iv_push(A, &o.faces, r.faces.a[i]);
+        return o;
+    }
+}
+
+/* Cut a ring: params[i*ncut + j] is the j-th cut's position along ring edge i (A -> B), already
+ * ascending in j. `axis` >= 0 snaps the new vertices' coordinate on that axis to `val`. New loop
+ * edges are appended to `newedges` (pairs). */
+static void cut_ring(pl_ctx *c, const qring *r, const double *params, int ncut, int axis, double val, ivec *newedges) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int ne = r->ea.n, i, j;
+    int *pts = PL_NEW(A, int, ne * ncut + 1);
+    int nfaces = r->closed ? ne : ne - 1;
+    for (i = 0; i < ne; i++) {
+        v3 pa = m->co[r->ea.a[i]], pb = m->co[r->eb.a[i]];
+        for (j = 0; j < ncut; j++) {
+            v3 p = v3_lerp(pa, pb, params[i * ncut + j]);
+            if (axis >= 0) v3_setcomp(&p, axis, val);
+            pts[i * ncut + j] = mesh_add_vert(m, p);
+        }
+    }
+    for (i = 0; i < ne; i++) mesh_insert_edge_verts(m, A, r->ea.a[i], r->eb.a[i], pts + i * ncut, ncut);
+    for (i = 0; i < nfaces && i < r->faces.n; i++) {
+        int f = r->faces.a[i];
+        ivec fam;
+        memset(&fam, 0, sizeof fam);
+        iv_push(A, &fam, f);
+        for (j = 0; j < ncut; j++) {
+            int u = pts[i * ncut + j], w = pts[((i + 1) % ne) * ncut + j], t, done = 0;
+            for (t = 0; t < fam.n && !done; t++) {
+                int g = fam.a[t], ku = mesh_face_corner(m, g, u), kw = mesh_face_corner(m, g, w);
+                if (ku >= 0 && kw >= 0) {
+                    iv_push(A, &fam, mesh_split_face(m, A, g, ku, kw));
+                    done = 1;
+                }
+            }
+            if (!done) pl_fail(c, "topology", "loopCut: internal error (no face to split)");
+            iv_push(A, newedges, u);
+            iv_push(A, newedges, w);
+        }
+    }
+}
+
+/* Vertices of the parts (islands) containing the given vertices. */
+static uint8_t *loop_scope(pl_ctx *c, const ivec *vs) {
+    mesh *m = &c->m;
+    int *isl, n = vert_islands(c, &isl), i;
+    uint8_t *on = PL_NEW(&c->scratch, uint8_t, n + 1), *scope = PL_NEW(&c->scratch, uint8_t, m->nv + 1);
+    for (i = 0; i < vs->n; i++) on[isl[vs->a[i]]] = 1;
+    for (i = 0; i < m->nv; i++) scope[i] = on[isl[i]];
+    return scope;
+}
+
+void op_loop_cut(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    const value *planes[3], *near = opt(c, "near");
+    int axis = -1, k, i, only_sel = opt_bool(c, "selected", 0);
+    ivec newedges;
+    uint8_t *scope = NULL;
+    memset(&newedges, 0, sizeof newedges);
+    planes[0] = opt(c, "x");
+    planes[1] = opt(c, "y");
+    planes[2] = opt(c, "z");
+    for (k = 0; k < 3; k++)
+        if (planes[k]) {
+            if (axis >= 0) pl_fail(c, "arguments", "loopCut takes plane positions for one axis per step");
+            axis = k;
+        }
+    ivec selvs;
+    memset(&selvs, 0, sizeof selvs);
+    if (only_sel) {
+        selvs = need_verts(c, "loopCut selected: true");
+        scope = loop_scope(c, &selvs);
+    }
+    mesh_adj(m);
+    if (axis < 0) {
+        int cuts = opt_int(c, "cuts", 1), e, best = -1;
+        double bd = 0, *params;
+        v3 p;
+        qring r;
+        if (!near) pl_fail(c, "arguments", "loopCut needs plane positions (x:, y: or z:) or `near` to pick a ring");
+        if (cuts < 1 || cuts > 100) pl_fail(c, "arguments", "cuts must be 1..100");
+        p = av_vec3(near);
+        for (e = 0; e < m->ne; e++) {
+            double d;
+            v3 pa = m->co[m->ev[2 * e]], pb = m->co[m->ev[2 * e + 1]], ab = v3_sub(pb, pa);
+            double l2 = v3_len2(ab), t = l2 > 0 ? v3_dot(v3_sub(p, pa), ab) / l2 : 0;
+            if (mesh_edge_nfaces(m, e) == 0) continue;
+            if (scope && !(scope[m->ev[2 * e]] && scope[m->ev[2 * e + 1]])) continue;
+            if (t < 0) t = 0;
+            if (t > 1) t = 1;
+            d = v3_len2(v3_sub(p, v3_lerp(pa, pb, t)));
+            if (best < 0 || d < bd) {
+                bd = d;
+                best = e;
+            }
+        }
+        if (best < 0) pl_fail(c, "topology", "loopCut: no edge to cut");
+        r = ring_at(m, A, best);
+        params = PL_NEW(A, double, r.ea.n * cuts + 1);
+        for (i = 0; i < r.ea.n; i++)
+            for (k = 0; k < cuts; k++) params[i * cuts + k] = (double)(k + 1) / (cuts + 1);
+        cut_ring(c, &r, params, cuts, -1, 0, &newedges);
+    } else {
+        const value *vals = planes[axis];
+        double *vs = PL_NEW(A, double, vals->u.l->n + 1);
+        int nvals = vals->u.l->n, vi;
+        /* ascending */
+        for (i = 0; i < nvals; i++) vs[i] = vals->u.l->items[i].u.n;
+        for (i = 1; i < nvals; i++) {
+            double x = vs[i];
+            k = i - 1;
+            while (k >= 0 && vs[k] > x) {
+                vs[k + 1] = vs[k];
+                k--;
+            }
+            vs[k + 1] = x;
+        }
+        for (vi = 0; vi < nvals; vi++) {
+            double val = vs[vi];
+            uint8_t *cand, *visited;
+            int e, nr = 0, nc = 0;
+            qring *rings;
+            mesh_adj(m);
+            if (only_sel) scope = loop_scope(c, &selvs); /* earlier cuts added vertices */
+            cand = PL_NEW(A, uint8_t, m->ne + 1);
+            visited = PL_NEW(A, uint8_t, m->ne + 1);
+            for (e = 0; e < m->ne; e++) {
+                double ca = v3_comp(m->co[m->ev[2 * e]], axis), cb = v3_comp(m->co[m->ev[2 * e + 1]], axis);
+                if (mesh_edge_nfaces(m, e) == 0) continue;
+                if (scope && !(scope[m->ev[2 * e]] && scope[m->ev[2 * e + 1]])) continue;
+                if ((ca < val && cb > val) || (ca > val && cb < val)) {
+                    cand[e] = 1;
+                    nc++;
+                }
+            }
+            if (near && nc) {
+                v3 p = av_vec3(near);
+                int best = -1;
+                double bd = 0;
+                for (e = 0; e < m->ne; e++) {
+                    double d;
+                    if (!cand[e]) continue;
+                    {
+                        v3 pa = m->co[m->ev[2 * e]], pb = m->co[m->ev[2 * e + 1]], ab = v3_sub(pb, pa);
+                        double l2 = v3_len2(ab), t = l2 > 0 ? v3_dot(v3_sub(p, pa), ab) / l2 : 0;
+                        if (t < 0) t = 0;
+                        if (t > 1) t = 1;
+                        d = v3_len2(v3_sub(p, v3_lerp(pa, pb, t)));
+                    }
+                    if (best < 0 || d < bd) {
+                        bd = d;
+                        best = e;
+                    }
+                }
+                for (e = 0; e < m->ne; e++) cand[e] = 0;
+                {
+                    qring r = ring_at(m, A, best);
+                    for (i = 0; i < r.ea.n; i++) cand[mesh_edge(m, r.ea.a[i], r.eb.a[i])] = 1;
+                }
+            }
+            if (!nc) {
+                char buf[32];
+                dm_format(val, buf);
+                pl_fail(c, "topology", "loopCut: no edges cross %c = %s", "xyz"[axis], buf);
+            }
+            rings = PL_NEW(A, qring, nc + 1);
+            for (e = 0; e < m->ne; e++) {
+                qring r;
+                if (!cand[e] || visited[e]) continue;
+                r = ring_at(m, A, e);
+                for (i = 0; i < r.ea.n; i++) {
+                    int re = mesh_edge(m, r.ea.a[i], r.eb.a[i]);
+                    double ca = v3_comp(m->co[r.ea.a[i]], axis), cb = v3_comp(m->co[r.eb.a[i]], axis);
+                    if (!((ca < val && cb > val) || (ca > val && cb < val))) {
+                        char buf[32];
+                        plob_diag *d;
+                        int pair[2];
+                        dm_format(val, buf);
+                        d = pl_diag(c, PLOB_ERROR, "topology",
+                                    "loopCut: the quad ring that crosses %c = %s leaves the plane (an edge of the ring doesn't cross it); "
+                                    "use `near` to cut one ring, or `selected: true` to cut one part",
+                                    "xyz"[axis], buf);
+                        pair[0] = r.ea.a[i];
+                        pair[1] = r.eb.a[i];
+                        pl_diag_elems(c, d, K_EDGE, pair, 1);
+                        longjmp(c->jb, 1);
+                    }
+                    visited[re] = 1;
+                }
+                rings[nr++] = r;
+            }
+            for (k = 0; k < nr; k++) {
+                double *params = PL_NEW(A, double, rings[k].ea.n + 1);
+                for (i = 0; i < rings[k].ea.n; i++) {
+                    double ca = v3_comp(m->co[rings[k].ea.a[i]], axis), cb = v3_comp(m->co[rings[k].eb.a[i]], axis);
+                    params[i] = (val - ca) / (cb - ca);
+                }
+                cut_ring(c, &rings[k], params, 1, axis, val, &newedges);
+            }
+        }
+    }
+    pl_set_group(c, "edges", K_EDGE, newedges.a, newedges.n / 2);
+    sel_edges(m, A, newedges.a, newedges.n / 2);
+}
+
+/* ------------------------------------------------------------------ subdivide */
+
+void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    ivec fs = need_faces(c, "subdivide"), out;
+    int cuts = opt_int(c, "cuts", 1), n, i, k, e, nfs;
+    int *epts, *ef;
+    int *edges_of_faces;
+    imap eidx;
+    memset(&out, 0, sizeof out);
+    if (cuts < 1 || cuts > 64) pl_fail(c, "arguments", "cuts must be 1..64");
+    n = cuts + 1;
+    for (i = 0; i < fs.n; i++)
+        if (m->fn[fs.a[i]] != 4) pl_fail(c, "topology", "subdivide works on quads; a selected face has %d sides", m->fn[fs.a[i]]);
+    mesh_adj(m);
+    /* edges of the selected faces in edge order, each cut once (vertices from the lower end) */
+    ef = PL_NEW(A, int, m->ne + 1);
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < 4; k++) ef[m->cedge[m->fc[fs.a[i]] + k]] = 1;
+    imap_init(A, &eidx, 64);
+    epts = PL_NEW(A, int, m->ne * cuts + 1);
+    edges_of_faces = PL_NEW(A, int, 2 * m->ne + 2);
+    nfs = 0;
+    for (e = 0; e < m->ne; e++) {
+        int a0, b0;
+        if (!ef[e]) continue;
+        a0 = m->ev[2 * e];
+        b0 = m->ev[2 * e + 1];
+        for (k = 1; k <= cuts; k++) epts[e * cuts + k - 1] = mesh_add_vert(m, v3_lerp(m->co[a0], m->co[b0], (double)k / n));
+        imap_put(A, &eidx, pl_pair_key(a0, b0), e);
+        edges_of_faces[2 * nfs] = a0;
+        edges_of_faces[2 * nfs + 1] = b0;
+        nfs++;
+    }
+    {
+        /* grids before the edges change */
+        int **grid = PL_NEW(A, int *, fs.n + 1);
+        for (i = 0; i < fs.n; i++) {
+            int f = fs.a[i], q[4], s, ii, jj;
+            int *G = PL_NEW(A, int, (n + 1) * (n + 1));
+            v3 p[4];
+            for (k = 0; k < 4; k++) {
+                q[k] = mesh_fv(m, f, k);
+                p[k] = m->co[q[k]];
+            }
+            G[0] = q[0];
+            G[n] = q[1];
+            G[n * (n + 1) + n] = q[2];
+            G[n * (n + 1)] = q[3];
+            /* sides: (corner from, corner to, start index, step) */
+            for (s = 0; s < 4; s++) {
+                int from = q[s], to = q[(s + 1) % 4];
+                int ed = imap_get(&eidx, pl_pair_key(from, to), -1), t;
+                for (t = 1; t <= cuts; t++) {
+                    int vid = from == m->ev[2 * ed] ? epts[ed * cuts + t - 1] : epts[ed * cuts + cuts - t];
+                    int gi, gj;
+                    if (s == 0) { gi = t; gj = 0; }
+                    else if (s == 1) { gi = n; gj = t; }
+                    else if (s == 2) { gi = n - t; gj = n; }
+                    else { gi = 0; gj = n - t; }
+                    G[gj * (n + 1) + gi] = vid;
+                }
+            }
+            for (jj = 1; jj < n; jj++)
+                for (ii = 1; ii < n; ii++) {
+                    double sx = (double)ii / n, ty = (double)jj / n;
+                    v3 pp = v3_lerp(v3_lerp(p[0], p[1], sx), v3_lerp(p[3], p[2], sx), ty);
+                    G[jj * (n + 1) + ii] = mesh_add_vert(m, pp);
+                }
+            grid[i] = G;
+        }
+        for (i = 0; i < nfs; i++) {
+            int a0 = edges_of_faces[2 * i], b0 = edges_of_faces[2 * i + 1];
+            int ed = imap_get(&eidx, pl_pair_key(a0, b0), -1);
+            mesh_insert_edge_verts(m, A, a0, b0, epts + ed * cuts, cuts);
+        }
+        for (i = 0; i < fs.n; i++) {
+            int *G = grid[i], ii, jj, first = 1;
+            for (jj = 0; jj < n; jj++)
+                for (ii = 0; ii < n; ii++) {
+                    int q[4];
+                    q[0] = G[jj * (n + 1) + ii];
+                    q[1] = G[jj * (n + 1) + ii + 1];
+                    q[2] = G[(jj + 1) * (n + 1) + ii + 1];
+                    q[3] = G[(jj + 1) * (n + 1) + ii];
+                    if (first) {
+                        mesh_set_face_verts(m, fs.a[i], q, 4);
+                        iv_push(A, &out, fs.a[i]);
+                        first = 0;
+                    } else iv_push(A, &out, mesh_add_face(m, q, 4, fs.a[i]));
+                }
+        }
+    }
+    pl_sort_ints_asc(A, out.a, out.n);
+    sel_faces(m, A, out.a, out.n);
+}
+
+/* ------------------------------------------------------------------ bisect */
+
+void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    ivec fs = need_faces(c, "bisect");
+    const char *clear = opt_str(c, "clear", "none");
+    int np = 0, pi, i, k, total = 1, nv_start = m->nv;
+    v3 *pp, *pn;
+    int *paxis;
+    const char *ax = "xyz";
+    uint8_t *cand = PL_NEW(A, uint8_t, m->nv + 1);
+    for (k = 0; k < 3; k++) {
+        char nm[2];
+        nm[0] = ax[k];
+        nm[1] = 0;
+        if (opt(c, nm)) total += opt(c, nm)->u.l->n;
+    }
+    pp = PL_NEW(A, v3, total);
+    pn = PL_NEW(A, v3, total);
+    paxis = PL_NEW(A, int, total);
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < m->fn[fs.a[i]]; k++) cand[mesh_fv(m, fs.a[i], k)] = 1;
+    for (k = 0; k < 3; k++) {
+        char nm[2];
+        const value *v;
+        nm[0] = ax[k];
+        nm[1] = 0;
+        v = opt(c, nm);
+        if (!v) continue;
+        for (i = 0; i < v->u.l->n; i++) {
+            pp[np] = V3(0, 0, 0);
+            v3_setcomp(&pp[np], k, v->u.l->items[i].u.n);
+            pn[np] = V3(0, 0, 0);
+            v3_setcomp(&pn[np], k, 1);
+            paxis[np] = k;
+            np++;
+        }
+    }
+    if (opt(c, "normal") || opt(c, "at")) {
+        pp[np] = opt_vec3(c, "at", V3(0, 0, 0));
+        pn[np] = opt(c, "normal") ? av_dir(opt(c, "normal")) : V3(0, 0, 1);
+        paxis[np] = -1;
+        np++;
+    }
+    if (!np) pl_fail(c, "arguments", "bisect needs planes: x:, y:, z: positions, or at: and normal:");
+    {
+        uint8_t *insel = PL_NEW(A, uint8_t, m->nf + 1);
+        for (i = 0; i < fs.n; i++) insel[fs.a[i]] = 1;
+        for (pi = 0; pi < np; pi++) {
+            double *d = PL_NEW(A, double, m->nv + 1);
+            int e, nf0 = m->nf;
+            uint8_t *eon;
+            mesh_adj(m);
+            for (i = 0; i < m->nv; i++) {
+                d[i] = v3_dot(v3_sub(m->co[i], pp[pi]), pn[pi]);
+                if (dm_abs(d[i]) < 1e-9) d[i] = 0;
+            }
+            eon = PL_NEW(A, uint8_t, m->ne + 1);
+            for (i = 0; i < m->nf; i++)
+                if (insel[i])
+                    for (k = 0; k < m->fn[i]; k++) eon[m->cedge[m->fc[i] + k]] = 1;
+            {
+                /* cut crossing edges (edge order); new vertices land exactly on axis planes */
+                int ne = m->ne, *ea = PL_NEW(A, int, 2 * ne + 2), *nvv = PL_NEW(A, int, ne + 1), cnt = 0;
+                for (e = 0; e < ne; e++) {
+                    int a0 = m->ev[2 * e], b0 = m->ev[2 * e + 1];
+                    if (!eon[e] || !((d[a0] < 0 && d[b0] > 0) || (d[a0] > 0 && d[b0] < 0))) continue;
+                    {
+                        double t = d[a0] / (d[a0] - d[b0]);
+                        v3 p = v3_lerp(m->co[a0], m->co[b0], t);
+                        if (paxis[pi] >= 0) v3_setcomp(&p, paxis[pi], v3_comp(pp[pi], paxis[pi]));
+                        ea[2 * cnt] = a0;
+                        ea[2 * cnt + 1] = b0;
+                        nvv[cnt] = mesh_add_vert(m, p);
+                        cnt++;
+                    }
+                }
+                {
+                    double *nd = PL_NEW(A, double, m->nv + 1);
+                    memcpy(nd, d, sizeof(double) * (size_t)(m->nv - cnt));
+                    for (i = m->nv - cnt; i < m->nv; i++) nd[i] = 0;
+                    d = nd;
+                }
+                for (i = 0; i < cnt; i++) mesh_insert_edge_verts(m, A, ea[2 * i], ea[2 * i + 1], &nvv[i], 1);
+            }
+            /* split selected faces between their two on-plane, non-adjacent corners */
+            {
+                uint8_t *ins2 = PL_NEW(A, uint8_t, 2 * m->nf + 1); /* each face splits at most once */
+                memcpy(ins2, insel, (size_t)nf0);
+                for (i = 0; i < nf0; i++) {
+                    int n, on[64], non = 0, sideP = 0, sideN = 0;
+                    if (!insel[i]) continue;
+                    n = m->fn[i];
+                    for (k = 0; k < n; k++) {
+                        double dv = d[mesh_fv(m, i, k)];
+                        if (dv == 0 && non < 64) on[non++] = k;
+                        if (dv > 0) sideP = 1;
+                        if (dv < 0) sideN = 1;
+                    }
+                    if (!(sideP && sideN)) continue;
+                    if (non != 2) pl_fail(c, "topology", "bisect: a face crosses the plane more than once (concave face); triangulate it first");
+                    if ((on[1] - on[0]) == 1 || (on[0] == 0 && on[1] == n - 1)) continue;
+                    ins2[mesh_split_face(m, A, i, on[0], on[1])] = 1;
+                }
+                insel = ins2;
+            }
+            if (strcmp(clear, "none") != 0) {
+                uint8_t *fdead = PL_NEW(A, uint8_t, m->nf + 1);
+                int any = 0;
+                for (i = 0; i < m->nf; i++) {
+                    int pos = 0, neg = 0;
+                    if (!insel[i]) continue;
+                    for (k = 0; k < m->fn[i]; k++) {
+                        double dv = d[mesh_fv(m, i, k)];
+                        if (dv > 0) pos = 1;
+                        if (dv < 0) neg = 1;
+                    }
+                    if ((!strcmp(clear, "outer") && pos && !neg) || (!strcmp(clear, "inner") && neg && !pos)) {
+                        fdead[i] = 1;
+                        any = 1;
+                    }
+                }
+                if (any) {
+                    int *fmap = PL_NEW(A, int, m->nf + 1);
+                    uint8_t *ins3;
+                    int nfold = m->nf;
+                    mesh_delete(m, A, NULL, fdead, NULL, NULL, fmap);
+                    ins3 = PL_NEW(A, uint8_t, m->nf + 1);
+                    for (i = 0; i < nfold; i++)
+                        if (fmap[i] >= 0) ins3[fmap[i]] = insel[i];
+                    insel = ins3;
+                }
+            }
+        }
+        /* the selection: edges of the (remaining) bisected faces whose both ends lie on one of
+         * the planes; vertex indices are still the same here */
+        {
+            ivec sel;
+            int e;
+            uint8_t *eon;
+            memset(&sel, 0, sizeof sel);
+            mesh_adj(m);
+            eon = PL_NEW(A, uint8_t, m->ne + 1);
+            for (i = 0; i < m->nf; i++)
+                if (insel[i])
+                    for (k = 0; k < m->fn[i]; k++) eon[m->cedge[m->fc[i] + k]] = 1;
+            for (e = 0; e < m->ne; e++) {
+                int pl;
+                if (!eon[e]) continue;
+            for (pl = 0; pl < np; pl++) {
+                double da = v3_dot(v3_sub(m->co[m->ev[2 * e]], pp[pl]), pn[pl]);
+                double db = v3_dot(v3_sub(m->co[m->ev[2 * e + 1]], pp[pl]), pn[pl]);
+                    if (dm_abs(da) < 1e-9 && dm_abs(db) < 1e-9) {
+                        iv_push(A, &sel, m->ev[2 * e]);
+                        iv_push(A, &sel, m->ev[2 * e + 1]);
+                        break;
+                    }
+                }
+            }
+            sel_edges(m, A, sel.a, sel.n / 2);
+        }
+        {
+            /* vertices of deleted faces that nothing uses go away (the selection is remapped) */
+            uint8_t *c2 = PL_NEW(A, uint8_t, m->nv + 1);
+            for (i = 0; i < m->nv; i++) c2[i] = i < nv_start ? cand[i] : 1; /* plus the cut's new vertices */
+            mesh_drop_unused_in(m, A, c2);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ subsurf */
+
+static void subsurf_once(pl_ctx *c, const uint8_t *fin) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int nv = m->nv, nf = m->nf, ne, i, k, e;
+    v3 *fp, *ep, *vp;
+    int *eid, *fid;
+    uint8_t *vin, *ein, *hard;
+    mesh_adj(m);
+    ne = m->ne;
+    fp = PL_NEW(A, v3, nf + 1);
+    ep = PL_NEW(A, v3, ne + 1);
+    vp = PL_NEW(A, v3, nv + 1);
+    eid = PL_NEW(A, int, ne + 1);
+    fid = PL_NEW(A, int, nf + 1);
+    vin = PL_NEW(A, uint8_t, nv + 1);
+    ein = PL_NEW(A, uint8_t, ne + 1);
+    hard = PL_NEW(A, uint8_t, ne + 1);
+    for (i = 0; i < nf; i++) {
+        if (!fin[i]) continue;
+        fp[i] = mesh_face_center(m, i);
+        for (k = 0; k < m->fn[i]; k++) {
+            vin[mesh_fv(m, i, k)] = 1;
+            ein[m->cedge[m->fc[i] + k]] = 1;
+        }
+    }
+    for (e = 0; e < ne; e++) {
+        int a0 = m->ev[2 * e], b0 = m->ev[2 * e + 1];
+        if (!ein[e]) continue;
+        hard[e] = mesh_edge_nfaces(m, e) != 2 || (mesh_edge_flags(m, a0, b0) & EA_CREASE);
+        if (hard[e]) ep[e] = v3_mid(m->co[a0], m->co[b0]);
+        else {
+            int f0 = m->ef[m->ef_off[e]], f1 = m->ef[m->ef_off[e] + 1];
+            v3 s = v3_add(v3_add(m->co[a0], m->co[b0]), v3_add(fp[f0], fp[f1]));
+            ep[e] = v3_scale(s, 0.25);
+        }
+    }
+    for (i = 0; i < nv; i++) {
+        int nhard = 0, ve = m->ve_off[i + 1] - m->ve_off[i], h[2] = {-1, -1};
+        v3 P = m->co[i];
+        if (!vin[i]) {
+            vp[i] = P;
+            continue;
+        }
+        for (k = m->ve_off[i]; k < m->ve_off[i + 1]; k++)
+            if (hard[m->ve[k]]) {
+                if (nhard < 2) h[nhard] = m->ve[k];
+                nhard++;
+            }
+        if (nhard == 0) {
+            double n = ve;
+            v3 Q = V3(0, 0, 0), R = V3(0, 0, 0);
+            int nfc = m->vf_off[i + 1] - m->vf_off[i];
+            for (k = m->vf_off[i]; k < m->vf_off[i + 1]; k++) Q = v3_add(Q, fp[m->vf[k]]);
+            Q = v3_scale(Q, 1.0 / nfc);
+            for (k = m->ve_off[i]; k < m->ve_off[i + 1]; k++) {
+                int ed = m->ve[k];
+                R = v3_add(R, v3_mid(m->co[m->ev[2 * ed]], m->co[m->ev[2 * ed + 1]]));
+            }
+            R = v3_scale(R, 1.0 / n);
+            vp[i] = v3_scale(v3_add(v3_add(Q, v3_scale(R, 2)), v3_scale(P, n - 3)), 1.0 / n);
+        } else if (nhard == 2) {
+            int o0 = m->ev[2 * h[0]] == i ? m->ev[2 * h[0] + 1] : m->ev[2 * h[0]];
+            int o1 = m->ev[2 * h[1]] == i ? m->ev[2 * h[1] + 1] : m->ev[2 * h[1]];
+            vp[i] = v3_scale(v3_add(v3_scale(P, 6), v3_add(m->co[o0], m->co[o1])), 0.125);
+        } else {
+            vp[i] = P;
+        }
+    }
+    /* new vertices: edge points (edge order), then face points (face order) */
+    for (e = 0; e < ne; e++) eid[e] = ein[e] ? mesh_add_vert(m, ep[e]) : -1;
+    for (i = 0; i < nf; i++) fid[i] = fin[i] ? mesh_add_vert(m, fp[i]) : -1;
+    for (i = 0; i < nv; i++) m->co[i] = vp[i];
+    /* edge flags carry to both halves */
+    {
+        int n0 = m->nea;
+        edge_attr *old = PL_NEW(A, edge_attr, n0 + 1);
+        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
+        for (i = 0; i < n0; i++) {
+            int ed = mesh_edge(m, old[i].a, old[i].b);
+            if (ed < 0 || ed >= ne || eid[ed] < 0) continue;
+            mesh_set_edge_flags(m, old[i].a, old[i].b, 0, old[i].flags);
+            mesh_set_edge_flags(m, old[i].a, eid[ed], old[i].flags, 0);
+            mesh_set_edge_flags(m, eid[ed], old[i].b, old[i].flags, 0);
+        }
+    }
+    {
+        /* corner lists before faces change */
+        int **corners = PL_NEW(A, int *, nf + 1), **cedges = PL_NEW(A, int *, nf + 1);
+        for (i = 0; i < nf; i++) {
+            if (!fin[i]) continue;
+            corners[i] = PL_NEW(A, int, m->fn[i]);
+            cedges[i] = PL_NEW(A, int, m->fn[i]);
+            for (k = 0; k < m->fn[i]; k++) {
+                corners[i][k] = mesh_fv(m, i, k);
+                cedges[i][k] = m->cedge[m->fc[i] + k];
+            }
+        }
+        for (i = 0; i < nf; i++) {
+            int n = m->fn[i];
+            if (!fin[i]) continue;
+            for (k = 0; k < n; k++) {
+                int q[4];
+                q[0] = corners[i][k];
+                q[1] = eid[cedges[i][k]];
+                q[2] = fid[i];
+                q[3] = eid[cedges[i][(k + n - 1) % n]];
+                if (k == 0) {
+                    mesh_set_face_verts(m, i, q, 4);
+                    m->fflags[i] &= ~(uint32_t)FF_HAS_UV;
+                } else mesh_add_face(m, q, 4, i);
+            }
+        }
+    }
+    mesh_clean_wires(m, A);
+}
+
+void op_subsurf(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int levels = opt_int(c, "levels", 1), l, i;
+    if (levels < 1 || levels > 4) pl_fail(c, "arguments", "levels must be 1..4");
+    for (l = 0; l < levels; l++) {
+        uint8_t *fin = PL_NEW(A, uint8_t, m->nf + 1);
+        if (sel_count(m) == 0) {
+            for (i = 0; i < m->nf; i++) fin[i] = 1;
+        } else {
+            int *isl;
+            ivec vs = sel_vert_list(m, A);
+            int n = vert_islands(c, &isl);
+            uint8_t *on = PL_NEW(A, uint8_t, n + 1);
+            for (i = 0; i < vs.n; i++) on[isl[vs.a[i]]] = 1;
+            for (i = 0; i < m->nf; i++) fin[i] = on[isl[mesh_fv(m, i, 0)]];
+        }
+        {
+            int f0 = m->nf, *keep = PL_NEW(A, int, m->nf + 1), nk = 0;
+            for (i = 0; i < m->nf; i++)
+                if (fin[i]) keep[nk++] = i;
+            subsurf_once(c, fin);
+            /* select the subdivided parts */
+            sel_clear(m, K_FACE);
+            for (i = 0; i < nk; i++) m->fsel[keep[i]] = 1;
+            for (i = f0; i < m->nf; i++) m->fsel[i] = 1;
+        }
+    }
+}

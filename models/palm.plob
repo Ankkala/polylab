@@ -1,0 +1,97 @@
+plob3d 0.1
+# Palm tree: a ringed trunk grown by extrude + scale and bent into a lean, a crown of V-folded,
+# tapered, drooping fronds arrayed around the top, and coconuts.
+# Fronds are single-sided cards (open boundaries are expected), as on real PS2 foliage.
+
+let TRUNK_R = 0.17
+let SEG_H = 0.5                              # trunk segment height
+let LONG = SEG_H * 0.85, RING = SEG_H * 0.15 # each segment: a long tapering part, then a short flare
+let H = 0.1 + 7 * SEG_H                      # trunk height
+let FL = 1.7                                 # frond length
+
+expect maxTris: 900
+
+# Trunk: a short hexagonal base, then seven segments, each a long tapering extrude and a short
+# flaring one (the bark rings)
+add.cylinder segments: 6, radius: TRUNK_R, depth: 0.1, cap: 'quads', at: [0, 0, 0.05], tag: 'trunk'
+select.faces tag: 'trunk', normal: '+z', expect: 2
+extrude LONG
+scale [0.86, 0.86, 1]
+extrude RING
+scale [1.12, 1.12, 1]
+extrude LONG
+scale [0.86, 0.86, 1]
+extrude RING
+scale [1.12, 1.12, 1]
+extrude LONG
+scale [0.86, 0.86, 1]
+extrude RING
+scale [1.12, 1.12, 1]
+extrude LONG
+scale [0.86, 0.86, 1]
+extrude RING
+scale [1.12, 1.12, 1]
+extrude LONG
+scale [0.86, 0.86, 1]
+extrude RING
+scale [1.12, 1.12, 1]
+extrude LONG
+scale [0.86, 0.86, 1]
+extrude RING
+scale [1.12, 1.12, 1]
+extrude LONG
+scale [0.86, 0.86, 1]
+extrude RING
+scale [1.12, 1.12, 1]
+scale [0.8, 0.8, 1]                          # narrow crown
+tag 'crown'
+
+# A seam down the back of the trunk, then unroll the sides as one grid
+select.loop [-TRUNK_R * 0.95, 0, 1.0]
+markSeam
+select.faces tag: 'trunk', where: f => abs(f.normal.z) < 0.9
+uv.box  # v1: uv.follow along: 'y'
+select.faces tag: 'trunk', where: f => abs(f.normal.z) >= 0.9, expect: 4
+uv.box
+select.tagged 'trunk'
+smooth angle: 70                             # round six-sided trunk; the caps stay sharp
+bend axis: 'z', toward: '+x', degrees: 28, from: 0.3, to: H, pivot: [0, 0, 0]
+material 'bark'
+
+# One frond at the origin, pointing +Y: V-fold the midrib, taper, droop
+add.grid size: [0.36, FL], divisions: [2, 6], at: [0, FL / 2, 0], tag: 'frond'
+select.verts where: v => abs(v.x) < 1e-6 and v.has('frond')
+move [0, 0, 0.05]                            # raise the midrib: V-shaped cross-section
+select.tagged 'frond'
+taper axis: 'y', factor: 0.12, from: 0.3, to: FL, pivot: [0, 0, 0]
+uv.planar normal: '+z'                       # map the card while it is flat; later transforms keep the UVs
+uv.move [0.2, 0]                             # centre the leaf texture's midrib on the card
+bend axis: 'y', toward: '-z', degrees: 75, from: 0.25, to: FL, pivot: [0, 0, 0]
+rotate 'x', 20, pivot: 'origin'              # lift the base so fronds rise before they droop
+material 'leaf'
+smooth                                       # soft fold along the midrib
+
+# A second, shorter and more upright frond, then seven of each around the crown
+duplicate
+scale 0.7, pivot: 'origin'
+rotate 'x', 22, pivot: 'origin'
+rotate 'z', 360 / 14, pivot: 'origin'
+select.tagged 'frond'
+array count: 7, rotate: { axis: 'z', degrees: 360 / 7, pivot: [0, 0, 0] }
+
+# Move the crown onto the trunk tip (via the 3D cursor), tilted with the lean
+select.tagged 'crown'
+cursorToSelected
+select.tagged 'frond'
+moveTo 'cursor', pivot: 'origin'             # the crown was built around the world origin
+rotate 'y', 18, pivot: 'cursor'
+
+# Coconuts under the crown: one, then three around the trunk
+add.quadSphere radius: 0.075, divisions: 2, at: [cosd((0.4) * 180 / PI) * 0.13, sind((0.4) * 180 / PI) * 0.13, -0.1], tag: 'coconut'
+array count: 3, rotate: { axis: 'z', degrees: 120, pivot: [0, 0, 0] }
+moveTo 'cursor', pivot: 'origin'
+material 'coconut'
+uv.box
+smooth
+material.define 'leaf', color: [0.7, 0.7, 0.7]
+select.none

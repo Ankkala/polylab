@@ -1,0 +1,15 @@
+plob3d 0.1
+add.cube
+select.faces '+z'
+subdivide
+select.faces '-z'
+subdivide 3
+add.cube at: [3, 0, 0]
+crease
+select.none
+subsurf
+add.cube at: [6, 0, 0], tag: 's'
+select.edges tag: 's', axis: 'z'
+crease
+select.tagged 's'
+subsurf 2

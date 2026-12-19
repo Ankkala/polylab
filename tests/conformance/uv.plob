@@ -1,0 +1,15 @@
+plob3d 0.1
+add.cube size: [1, 2, 0.5]
+uv.box
+uv.box along: 'long', scale: 2, offset: [0.5, 0]
+add.cube at: [3, 0, 0]
+uv.box along: 'y', center: [0, 0]
+add.plane rotate: [90, 0, 0], at: [6, 0, 0]
+uv.planar
+uv.planar normal: '-y', along: 'z', scale: 0.5
+uv.move [0.25, 0.5]
+uv.scale [2, 1]
+uv.rotate 90
+add.cylinder at: [9, 0, 0], cap: 'none'
+uv.cylinder
+uv.cylinder axis: 'z', center: [9, 0, 0], radius: 0.5

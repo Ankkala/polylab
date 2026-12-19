@@ -1,0 +1,1052 @@
+/* Documents, snapshots, the background worker and the snapshot cache.
+ *
+ * The main thread never runs the engine. A worker thread loads the file, runs it once in full
+ * (for the diagnostics of every step) and then runs whatever steps the main thread asks for,
+ * turning each result into a render-ready snapshot. Running to step k always starts from the
+ * beginning (plob_run(p, k)), so results are cached per step and requests are coalesced: the
+ * worker only ever works on the newest list of wanted steps.
+ *
+ * Ownership: a document is built by the worker and handed to the main thread, which frees it
+ * once a newer document has replaced it. The worker only ever reads the newest document's
+ * program, so the main thread never frees one the worker is using. */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "studio.h"
+
+#include <errno.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#define CACHE_BUDGET ((size_t)384 << 20) /* bytes of cached snapshots */
+#define MAX_JOBS 48
+#define MAX_DONE 64
+#define POLL_INTERVAL 0.25
+
+/* ------------------------------------------------------------------ small helpers */
+
+static char *sndup(const char *s, size_t n) {
+    char *o = (char *)malloc(n + 1);
+    if (!o) abort();
+    memcpy(o, s, n);
+    o[n] = 0;
+    return o;
+}
+
+static char *sdup(const char *s) { return s ? sndup(s, strlen(s)) : NULL; }
+
+static void *xcalloc(size_t n, size_t size) {
+    void *p = calloc(n ? n : 1, size ? size : 1);
+    if (!p) abort();
+    return p;
+}
+
+static double now_seconds(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static char *read_file(const char *path, size_t *len, int *err) {
+    FILE *f = fopen(path, "rb");
+    long n;
+    char *buf;
+    *err = 0;
+    if (!f) {
+        *err = errno;
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        *err = errno;
+        fclose(f);
+        return NULL;
+    }
+    buf = (char *)malloc((size_t)n + 1);
+    if (!buf) abort();
+    *len = fread(buf, 1, (size_t)n, f);
+    buf[*len] = 0;
+    fclose(f);
+    return buf;
+}
+
+typedef struct file_stamp {
+    long long sec, nsec, size;
+} file_stamp;
+
+static int stamp_file(const char *path, file_stamp *st) {
+    struct stat sb;
+    if (stat(path, &sb) != 0) return 0;
+#if defined(__APPLE__)
+    st->sec = (long long)sb.st_mtimespec.tv_sec;
+    st->nsec = (long long)sb.st_mtimespec.tv_nsec;
+#else
+    st->sec = (long long)sb.st_mtim.tv_sec;
+    st->nsec = (long long)sb.st_mtim.tv_nsec;
+#endif
+    st->size = (long long)sb.st_size;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ diagnostics */
+
+static void diag_copy(sdiag *o, const plob_diag *d) {
+    o->severity = d->severity;
+    o->code = sdup(d->code ? d->code : "");
+    o->message = sdup(d->message ? d->message : "");
+    o->line = d->line;
+    o->col = d->col;
+    o->step = d->step;
+    o->transient = d->transient;
+    o->has_at = d->has_at;
+    o->at[0] = (float)d->at[0];
+    o->at[1] = (float)d->at[1];
+    o->at[2] = (float)d->at[2];
+}
+
+static void diags_free(sdiag *d, int n) {
+    int i;
+    if (!d) return;
+    for (i = 0; i < n; i++) {
+        free(d[i].code);
+        free(d[i].message);
+    }
+    free(d);
+}
+
+/* ------------------------------------------------------------------ documents */
+
+const char *doc_line(const sdoc *d, int line, int *len) {
+    const char *s;
+    int n;
+    if (!d || line < 1 || line > d->nlines) return NULL;
+    s = d->text + d->line_start[line - 1];
+    n = d->line_start[line] - d->line_start[line - 1];
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r')) n--;
+    *len = n;
+    return s;
+}
+
+int doc_default_step(const sdoc *d) {
+    if (!d || d->nsteps == 0) return 0;
+    if (d->fail_step) return d->last_ok > 0 ? d->last_ok : 1;
+    return d->nsteps;
+}
+
+int doc_effective_step(const sdoc *d, int step) {
+    if (!d) return 0;
+    if (step < 0) step = 0;
+    if (step > d->nsteps) step = d->nsteps;
+    if (d->fail_step && step >= d->fail_step) step = d->last_ok;
+    return step;
+}
+
+/* 0 blank, 1 comment only, 2 code */
+static int line_kind(const sdoc *d, int l) {
+    int n, i = 0;
+    const char *s = doc_line(d, l, &n);
+    if (!s) return 0;
+    while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+    if (i == n) return 0;
+    return s[i] == '#' ? 1 : 2;
+}
+
+/* The comment block that describes a step: walking up through its paragraph (no blank line in
+ * between), the nearest run of comment-only lines. */
+static void find_comment(const sdoc *d, int line, int *first, int *last) {
+    int l = line - 1;
+    *first = *last = 0;
+    while (l >= 1) {
+        int k = line_kind(d, l);
+        if (k == 0) return;
+        if (k == 1) {
+            *last = l;
+            while (l > 1 && line_kind(d, l - 1) == 1) l--;
+            *first = l;
+            return;
+        }
+        l--;
+    }
+}
+
+static void build_row(sdoc *d, srow *row, const plob_step_info *si) {
+    int n, i = 0, j, q = 0, hash = -1;
+    const char *s;
+    size_t oplen = si->op ? strlen(si->op) : 0;
+    row->line = si->line;
+    row->end_line = si->end_line > si->line ? si->end_line : si->line;
+    row->op = sdup(si->op ? si->op : "?");
+    row->severity = -1;
+    s = doc_line(d, si->line, &n);
+    if (!s) {
+        row->args = sdup("");
+        return;
+    }
+    while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+    if (oplen && (size_t)(n - i) >= oplen && !strncmp(s + i, si->op, oplen)) i += (int)oplen;
+    for (j = i; j < n; j++) { /* a '#' outside a string starts the trailing comment */
+        if (q) {
+            if (s[j] == q) q = 0;
+        } else if (s[j] == '\'' || s[j] == '"') {
+            q = s[j];
+        } else if (s[j] == '#') {
+            hash = j;
+            break;
+        }
+    }
+    {
+        int a = i, b = hash >= 0 ? hash : n;
+        while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
+        row->args = sndup(s + a, (size_t)(b - a));
+    }
+    if (hash >= 0) {
+        int a = hash + 1, b = n;
+        while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '#')) a++;
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
+        if (b > a) row->note = sndup(s + a, (size_t)(b - a));
+    }
+    find_comment(d, si->line, &row->comment_first, &row->comment_last);
+}
+
+static void doc_free(sdoc *d) {
+    int i;
+    if (!d) return;
+    for (i = 0; i < d->nsteps; i++) {
+        free(d->rows[i].op);
+        free(d->rows[i].args);
+        free(d->rows[i].note);
+    }
+    free(d->rows);
+    diags_free(d->diags, d->ndiags);
+    plob_program_free(d->prog);
+    free(d->line_start);
+    free(d->text);
+    free(d->path);
+    free(d);
+}
+
+/* Takes ownership of text and p. */
+static sdoc *doc_build(const char *path, char *text, size_t len, plob_program *p, plob_result *r, double secs, int gen) {
+    sdoc *d = (sdoc *)xcalloc(1, sizeof *d);
+    int i, k, nl = 1;
+    int *hard;
+    d->gen = gen;
+    d->path = sdup(path);
+    d->text = text;
+    d->len = len;
+    d->prog = p;
+    for (i = 0; i < (int)len; i++)
+        if (text[i] == '\n') nl++;
+    d->line_start = (int *)xcalloc((size_t)nl + 1, sizeof(int));
+    for (i = 0, k = 0; i < (int)len; i++)
+        if (text[i] == '\n') d->line_start[++k] = i + 1;
+    d->nlines = nl;
+    d->line_start[nl] = (int)len;
+
+    d->nsteps = plob_program_step_count(p);
+    d->rows = (srow *)xcalloc((size_t)d->nsteps + 1, sizeof(srow));
+    for (k = 1; k <= d->nsteps; k++) {
+        plob_step_info si = plob_program_step(p, k);
+        build_row(d, &d->rows[k - 1], &si);
+    }
+
+    d->ndiags = plob_result_diag_count(r);
+    d->diags = (sdiag *)xcalloc((size_t)d->ndiags + 1, sizeof(sdiag));
+    hard = (int *)xcalloc((size_t)d->nsteps + 1, sizeof(int));
+    for (i = 0; i < d->ndiags; i++) {
+        const plob_diag *pd = plob_result_diag(r, i);
+        diag_copy(&d->diags[i], pd);
+        if (pd->step >= 1 && pd->step <= d->nsteps && pd->severity >= PLOB_WARNING) {
+            srow *row = &d->rows[pd->step - 1];
+            if ((int)pd->severity > row->severity) row->severity = (int)pd->severity;
+            if (pd->severity == PLOB_ERROR || !pd->transient) hard[pd->step - 1] = 1;
+        }
+    }
+    for (k = 0; k < d->nsteps; k++) d->rows[k].transient = d->rows[k].severity == PLOB_WARNING && !hard[k];
+    free(hard);
+
+    d->last_ok = plob_result_steps_run(r);
+    d->fail_step = d->last_ok < d->nsteps ? d->last_ok + 1 : 0;
+    d->ok = plob_result_ok(r);
+    d->run_seconds = secs;
+    return d;
+}
+
+/* ------------------------------------------------------------------ snapshots */
+
+typedef struct fbuf {
+    float *v;
+    int n, cap; /* floats */
+} fbuf;
+
+static void fb_push(fbuf *b, const double *p) {
+    if (b->n + 3 > b->cap) {
+        b->cap = b->cap ? b->cap * 2 : 192;
+        b->v = (float *)realloc(b->v, sizeof(float) * (size_t)b->cap);
+        if (!b->v) abort();
+    }
+    b->v[b->n++] = (float)p[0];
+    b->v[b->n++] = (float)p[1];
+    b->v[b->n++] = (float)p[2];
+}
+
+typedef struct ekeys {
+    uint64_t *k;
+    int n, cap;
+} ekeys;
+
+static void ek_push(ekeys *e, int a, int b) {
+    if (a > b) {
+        int t = a;
+        a = b;
+        b = t;
+    }
+    if (e->n == e->cap) {
+        e->cap = e->cap ? e->cap * 2 : 256;
+        e->k = (uint64_t *)realloc(e->k, sizeof(uint64_t) * (size_t)e->cap);
+        if (!e->k) abort();
+    }
+    e->k[e->n++] = ((uint64_t)(uint32_t)a << 32) | (uint32_t)b;
+}
+
+static int cmp_u64(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+static void ek_unique(ekeys *e) {
+    int i, o = 0;
+    if (e->n < 2) return;
+    qsort(e->k, (size_t)e->n, sizeof(uint64_t), cmp_u64);
+    for (i = 0; i < e->n; i++)
+        if (!o || e->k[i] != e->k[o - 1]) e->k[o++] = e->k[i];
+    e->n = o;
+}
+
+static int ek_has(const ekeys *e, uint64_t key) {
+    int lo = 0, hi = e->n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (e->k[mid] == key) return 1;
+        if (e->k[mid] < key) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return 0;
+}
+
+/* Segments (two points each) of the edges in e, skipping those in 'except'. */
+static float *ek_segments(const ekeys *e, const ekeys *except, const double *pos, int nverts, int *count) {
+    float *out = (float *)xcalloc((size_t)e->n * 6 + 1, sizeof(float));
+    int i, n = 0;
+    for (i = 0; i < e->n; i++) {
+        int a = (int)(e->k[i] >> 32), b = (int)(e->k[i] & 0xffffffffu), c;
+        if (except && ek_has(except, e->k[i])) continue;
+        if (a < 0 || b < 0 || a >= nverts || b >= nverts) continue;
+        for (c = 0; c < 3; c++) {
+            out[6 * n + c] = (float)pos[3 * a + c];
+            out[6 * n + 3 + c] = (float)pos[3 * b + c];
+        }
+        n++;
+    }
+    *count = n;
+    return out;
+}
+
+static float srgb_from_linear(double c) {
+    if (c <= 0) return 0;
+    if (c >= 1) return 1;
+    return c <= 0.0031308 ? (float)(12.92 * c) : (float)(1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+/* Base color of a material: its defined color, else a soft color by index (0 'default' gray).
+ * The palette is the one the plob CLI renderer uses. */
+static Color material_color(const plob_result *r, int i) {
+    static const uint32_t pal[] = {0xc9a27e, 0x8fa9c4, 0x9cbf8a, 0xd7c27a, 0xb79ac8, 0x86c1bd,
+                                   0xd99a8e, 0xa7a28f, 0x7f97b8, 0xc4b5a0, 0x9fb7a3, 0xcfa6b9};
+    plob_material mt = plob_result_material(r, i);
+    Color c;
+    if (mt.defined) {
+        c.r = (unsigned char)(srgb_from_linear(mt.color[0]) * 255.0f + 0.5f);
+        c.g = (unsigned char)(srgb_from_linear(mt.color[1]) * 255.0f + 0.5f);
+        c.b = (unsigned char)(srgb_from_linear(mt.color[2]) * 255.0f + 0.5f);
+    } else {
+        uint32_t v = i <= 0 ? 0xbfc3c8 : pal[(i - 1) % (int)(sizeof pal / sizeof pal[0])];
+        c.r = (unsigned char)(v >> 16);
+        c.g = (unsigned char)(v >> 8);
+        c.b = (unsigned char)v;
+    }
+    c.a = 255;
+    return c;
+}
+
+static void bounds_add(float *mn, float *mx, int *has, const double *p) {
+    int c;
+    for (c = 0; c < 3; c++) {
+        float v = (float)p[c];
+        if (!*has || v < mn[c]) mn[c] = v;
+        if (!*has || v > mx[c]) mx[c] = v;
+    }
+    *has = 1;
+}
+
+static void snapshot_free(snapshot *s) {
+    if (!s) return;
+    free(s->tpos);
+    free(s->tnrm);
+    free(s->tsel);
+    free(s->tcol);
+    free(s->sel_tpos);
+    free(s->sel_tnrm);
+    free(s->edge);
+    free(s->wire);
+    free(s->loose);
+    free(s->sel_edge);
+    free(s->sel_fedge);
+    free(s->sel_vert);
+    free(s->diag_edge);
+    free(s->diag_vert);
+    free(s->diag_tpos);
+    free(s->markers);
+    free(s);
+}
+
+void snapshot_retain(snapshot *s) {
+    if (s) s->refs++;
+}
+
+void snapshot_release(snapshot *s) {
+    if (s && --s->refs <= 0) snapshot_free(s);
+}
+
+/* Build the render-ready state from a result. 'final' adds the elements flagged by the final
+ * checks (step 0) to this step's flagged elements. */
+static snapshot *snapshot_build(plob_result *r, int gen, int step, int final) {
+    snapshot *s = (snapshot *)xcalloc(1, sizeof *s);
+    plob_mesh m;
+    plob_tris t;
+    Color *mc;
+    const uint8_t *fsel;
+    uint8_t *fdiag;
+    ekeys poly = {0}, tri = {0}, selfe = {0}, diage = {0};
+    fbuf selv = {0}, diagv = {0};
+    int i, k, nsel_t = 0, ndiag_t = 0;
+
+    plob_result_mesh(r, &m);
+    plob_result_tris(r, &t);
+    s->gen = gen;
+    s->step = step;
+    s->nverts = m.nverts;
+    s->nfaces = m.nfaces;
+    s->ntris = t.ntris;
+    s->sel_kind = m.selection_kind;
+
+    mc = (Color *)xcalloc((size_t)m.nmaterials + 1, sizeof(Color));
+    for (i = 0; i < m.nmaterials; i++) mc[i] = material_color(r, i);
+    fsel = m.selection_kind == PLOB_FACE ? m.face_selected : NULL;
+
+    /* elements flagged by warnings and errors of this step */
+    fdiag = (uint8_t *)xcalloc((size_t)m.nfaces + 1, 1);
+    for (i = 0; i < plob_result_diag_count(r); i++) {
+        const plob_diag *d = plob_result_diag(r, i);
+        if (d->severity < PLOB_WARNING) continue;
+        if (!(d->step == step && step > 0) && !(final && d->step == 0)) continue;
+        for (k = 0; k < d->nelems; k++) {
+            if (d->kind == PLOB_FACE && d->elems[k] >= 0 && d->elems[k] < m.nfaces) fdiag[d->elems[k]] = 1;
+            else if (d->kind == PLOB_EDGE) ek_push(&diage, d->elems[2 * k], d->elems[2 * k + 1]);
+            else if (d->kind == PLOB_VERT && d->elems[k] >= 0 && d->elems[k] < m.nverts) fb_push(&diagv, m.positions + 3 * d->elems[k]);
+        }
+    }
+
+    /* triangle soup */
+    s->ntv = 3 * t.ntris;
+    s->tpos = (float *)xcalloc((size_t)s->ntv * 3 + 1, sizeof(float));
+    s->tnrm = (float *)xcalloc((size_t)s->ntv * 3 + 1, sizeof(float));
+    s->tsel = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
+    s->tcol = (unsigned char *)xcalloc((size_t)s->ntv * 4 + 1, 1);
+    for (i = 0; i < t.ntris; i++) {
+        int f = t.tri_face[i];
+        int sel = fsel && f >= 0 && f < m.nfaces && fsel[f];
+        int mat = f >= 0 && f < m.nfaces ? m.face_material[f] : 0;
+        Color c = mat >= 0 && mat < m.nmaterials ? mc[mat] : mc[0];
+        if (sel) nsel_t++;
+        if (f >= 0 && f < m.nfaces && fdiag[f]) ndiag_t++;
+        for (k = 0; k < 3; k++) {
+            int v = t.indices[3 * i + k], o = 3 * i + k, a;
+            for (a = 0; a < 3; a++) {
+                s->tpos[3 * o + a] = (float)t.positions[3 * v + a];
+                s->tnrm[3 * o + a] = (float)t.normals[3 * v + a];
+            }
+            s->tsel[2 * o] = sel ? 1.0f : 0.0f;
+            s->tcol[4 * o + 0] = c.r;
+            s->tcol[4 * o + 1] = c.g;
+            s->tcol[4 * o + 2] = c.b;
+            s->tcol[4 * o + 3] = 255;
+        }
+    }
+    s->nsel_tv = 3 * nsel_t;
+    s->sel_tpos = (float *)xcalloc((size_t)s->nsel_tv * 3 + 1, sizeof(float));
+    s->sel_tnrm = (float *)xcalloc((size_t)s->nsel_tv * 3 + 1, sizeof(float));
+    s->ndiag_face_tv = 3 * ndiag_t;
+    s->diag_tpos = (float *)xcalloc((size_t)s->ndiag_face_tv * 3 + 1, sizeof(float));
+    for (i = 0, nsel_t = 0, ndiag_t = 0; i < t.ntris; i++) {
+        int f = t.tri_face[i];
+        if (f < 0 || f >= m.nfaces) continue;
+        if (fsel && fsel[f]) {
+            memcpy(s->sel_tpos + 9 * nsel_t, s->tpos + 9 * i, sizeof(float) * 9);
+            memcpy(s->sel_tnrm + 9 * nsel_t, s->tnrm + 9 * i, sizeof(float) * 9);
+            nsel_t++;
+        }
+        if (fdiag[f]) memcpy(s->diag_tpos + 9 * ndiag_t++, s->tpos + 9 * i, sizeof(float) * 9);
+    }
+
+    /* polygon edges, triangle diagonals, edges of selected faces */
+    for (i = 0; i < m.nfaces; i++) {
+        int n = m.face_size[i], st = m.face_start[i];
+        for (k = 0; k < n; k++) {
+            int a = m.face_verts[st + k], b = m.face_verts[st + (k + 1) % n];
+            ek_push(&poly, a, b);
+            if (fsel && fsel[i]) ek_push(&selfe, a, b);
+        }
+    }
+    for (i = 0; i < t.ntris; i++)
+        for (k = 0; k < 3; k++)
+            ek_push(&tri, t.source_vert[t.indices[3 * i + k]], t.source_vert[t.indices[3 * i + (k + 1) % 3]]);
+    ek_unique(&poly);
+    ek_unique(&tri);
+    ek_unique(&selfe);
+    ek_unique(&diage);
+    s->edge = ek_segments(&poly, NULL, m.positions, m.nverts, &s->nedge);
+    s->wire = ek_segments(&tri, &poly, m.positions, m.nverts, &s->nwire);
+    s->sel_fedge = ek_segments(&selfe, NULL, m.positions, m.nverts, &s->nsel_fedge);
+    s->diag_edge = ek_segments(&diage, NULL, m.positions, m.nverts, &s->ndiag_edge);
+    s->ndiag_vert = diagv.n / 3;
+    s->diag_vert = diagv.v;
+
+    /* loose edges */
+    s->nloose = m.nloose;
+    s->loose = (float *)xcalloc((size_t)m.nloose * 6 + 1, sizeof(float));
+    for (i = 0; i < m.nloose; i++)
+        for (k = 0; k < 3; k++) {
+            s->loose[6 * i + k] = (float)m.positions[3 * m.loose_edges[2 * i] + k];
+            s->loose[6 * i + 3 + k] = (float)m.positions[3 * m.loose_edges[2 * i + 1] + k];
+        }
+
+    /* selection: count, bounds, edges and vertices */
+    if (m.selection_kind == PLOB_FACE) {
+        for (i = 0; i < m.nfaces; i++) {
+            if (!m.face_selected[i]) continue;
+            s->sel_count++;
+            for (k = 0; k < m.face_size[i]; k++)
+                bounds_add(s->smin, s->smax, &s->has_sel_bounds, m.positions + 3 * m.face_verts[m.face_start[i] + k]);
+        }
+    } else if (m.selection_kind == PLOB_EDGE) {
+        s->sel_count = m.nselected_edges;
+        s->nsel_edge = m.nselected_edges;
+        s->sel_edge = (float *)xcalloc((size_t)m.nselected_edges * 6 + 1, sizeof(float));
+        for (i = 0; i < m.nselected_edges; i++) {
+            const double *a = m.positions + 3 * m.selected_edges[2 * i], *b = m.positions + 3 * m.selected_edges[2 * i + 1];
+            for (k = 0; k < 3; k++) {
+                s->sel_edge[6 * i + k] = (float)a[k];
+                s->sel_edge[6 * i + 3 + k] = (float)b[k];
+            }
+            bounds_add(s->smin, s->smax, &s->has_sel_bounds, a);
+            bounds_add(s->smin, s->smax, &s->has_sel_bounds, b);
+        }
+    } else if (m.selection_kind == PLOB_VERT) {
+        for (i = 0; i < m.nverts; i++) {
+            if (!m.vert_selected[i]) continue;
+            s->sel_count++;
+            fb_push(&selv, m.positions + 3 * i);
+            bounds_add(s->smin, s->smax, &s->has_sel_bounds, m.positions + 3 * i);
+        }
+    }
+    s->nsel_vert = selv.n / 3;
+    s->sel_vert = selv.v;
+    for (i = 0; i < m.nverts; i++) bounds_add(s->bmin, s->bmax, &s->has_bounds, m.positions + 3 * i);
+
+    /* markers */
+    s->nmarkers = plob_result_marker_count(r);
+    s->markers = (smarker *)xcalloc((size_t)s->nmarkers + 1, sizeof(smarker));
+    for (i = 0; i < s->nmarkers; i++) {
+        plob_marker mk = plob_result_marker(r, i);
+        snprintf(s->markers[i].name, sizeof s->markers[i].name, "%s", mk.name ? mk.name : "");
+        for (k = 0; k < 3; k++) {
+            s->markers[i].at[k] = (float)mk.at[k];
+            s->markers[i].dir[k] = (float)mk.dir[k];
+        }
+        if (!s->has_bounds) bounds_add(s->bmin, s->bmax, &s->has_bounds, mk.at);
+    }
+
+    s->bytes = sizeof *s + (size_t)s->ntv * 36 + (size_t)s->nsel_tv * 24 + (size_t)s->ndiag_face_tv * 12 +
+               ((size_t)s->nedge + s->nwire + s->nloose + s->nsel_edge + s->nsel_fedge + s->ndiag_edge) * 24 +
+               ((size_t)s->nsel_vert + s->ndiag_vert) * 12 + (size_t)s->nmarkers * sizeof(smarker);
+    free(mc);
+    free(fdiag);
+    free(poly.k);
+    free(tri.k);
+    free(selfe.k);
+    free(diage.k);
+    return s;
+}
+
+/* ------------------------------------------------------------------ the model and its workers */
+
+/* Three workers share one list of wanted steps. One of them is always kept free for the step on
+ * screen ('want'); the others prefetch its neighbours. A run can't be interrupted, so without the
+ * reserved worker a jump could wait behind a prefetch. */
+#define NWORKERS 3
+
+typedef struct worker {
+    struct model *m;
+    int index;
+    pthread_t thread;
+    int started;
+    int step;     /* being computed, -1 idle */
+    int prefetch; /* ... as a prefetch */
+} worker;
+
+struct model {
+    char *path;
+    const char *name;
+    /* main thread */
+    double next_check;
+    file_stamp stamp;
+    int have_stamp;
+    sdoc *doc, *prev_doc;
+    int ever_loaded, load_failed, nload_errors;
+    sdiag *load_errors;
+    snapshot **slot; /* cache, by step: doc->nsteps + 1 */
+    int nslots;
+    size_t cache_bytes;
+    unsigned long long tick;
+    /* shared with the workers, under mu */
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    worker w[NWORKERS];
+    int quit, reload, loading, next_gen;
+    int jobs_gen;  /* the document generation 'want' and 'jobs' are for */
+    int want;      /* the step on screen, when it still has to be computed; -1 otherwise */
+    int want_settled; /* 'want' hasn't changed for a moment (not scrubbing) */
+    double want_since;
+    int njobs, jobs[MAX_JOBS]; /* prefetches, nearest first */
+    sdoc *wdoc;    /* newest good document: the one new jobs run on */
+    sdoc *out_doc; /* results waiting for the main thread */
+    snapshot *out_doc_snap;
+    int out_failed, out_nerrors, out_unchanged;
+    sdiag *out_errors;
+    int nout;
+    snapshot *out[MAX_DONE];
+};
+
+/* Free a document once no worker runs it (under mu). */
+static void doc_release(sdoc *d) {
+    if (!d) return;
+    if (d->users > 0) d->doomed = 1;
+    else doc_free(d);
+}
+
+typedef struct load_out {
+    sdoc *doc;
+    snapshot *snap;
+    sdiag *errors;
+    int nerrors;
+    int unchanged;
+} load_out;
+
+static void load_error(load_out *o, const char *fmt, const char *a, const char *b) {
+    char msg[1024];
+    snprintf(msg, sizeof msg, fmt, a, b);
+    o->nerrors = 1;
+    o->errors = (sdiag *)xcalloc(1, sizeof(sdiag));
+    o->errors[0].severity = PLOB_ERROR;
+    o->errors[0].code = sdup("file");
+    o->errors[0].message = sdup(msg);
+}
+
+/* Read, load and run the file (worker thread). 'cur' is the current good document. */
+static void worker_load(const char *path, const sdoc *cur, int gen, load_out *o) {
+    size_t len = 0;
+    int err = 0, i, n;
+    char *text = read_file(path, &len, &err);
+    plob_program *p;
+    plob_result *r;
+    double t0;
+    memset(o, 0, sizeof *o);
+    if (!text) {
+        load_error(o, "cannot read %s: %s", path, strerror(err));
+        return;
+    }
+    if (cur && cur->len == len && !memcmp(cur->text, text, len)) {
+        free(text);
+        o->unchanged = 1;
+        return;
+    }
+    p = plob_load(text, len, path);
+    if (!p) {
+        free(text);
+        load_error(o, "%s: out of memory%s", path, "");
+        return;
+    }
+    if (!plob_program_ok(p)) {
+        n = plob_program_diag_count(p);
+        o->errors = (sdiag *)xcalloc((size_t)n + 1, sizeof(sdiag));
+        for (i = 0; i < n; i++) /* errors first, then the rest */
+            if (plob_program_diag(p, i)->severity == PLOB_ERROR) diag_copy(&o->errors[o->nerrors++], plob_program_diag(p, i));
+        for (i = 0; i < n; i++)
+            if (plob_program_diag(p, i)->severity != PLOB_ERROR) diag_copy(&o->errors[o->nerrors++], plob_program_diag(p, i));
+        if (!o->nerrors) {
+            free(o->errors);
+            load_error(o, "%s: the file failed to load%s", path, "");
+        }
+        plob_program_free(p);
+        free(text);
+        return;
+    }
+    t0 = now_seconds();
+    r = plob_run(p, PLOB_ALL_STEPS);
+    if (!r) abort();
+    o->doc = doc_build(path, text, len, p, r, now_seconds() - t0, gen);
+    if (!o->doc->fail_step) {
+        o->snap = snapshot_build(r, gen, o->doc->nsteps, 1);
+        plob_result_free(r);
+    } else {
+        plob_result_free(r);
+        r = plob_run(p, o->doc->last_ok);
+        o->snap = snapshot_build(r, gen, o->doc->last_ok, 0);
+        plob_result_free(r);
+    }
+}
+
+static int in_progress(const model *m, int step) {
+    int k;
+    for (k = 0; k < NWORKERS; k++)
+        if (m->w[k].step == step) return 1;
+    return 0;
+}
+
+static void *worker_main(void *arg) {
+    worker *self = (worker *)arg;
+    model *m = self->m;
+    pthread_mutex_lock(&m->mu);
+    while (!m->quit) {
+        if (m->reload && !m->loading) {
+            load_out o;
+            const sdoc *cur = m->wdoc;
+            int gen = ++m->next_gen;
+            m->reload = 0;
+            m->loading = 1;
+            pthread_mutex_unlock(&m->mu);
+            worker_load(m->path, cur, gen, &o);
+            pthread_mutex_lock(&m->mu);
+            m->loading = 0;
+            if (o.doc) {
+                if (m->out_doc) { /* the main thread never saw the previous one */
+                    doc_release(m->out_doc);
+                    snapshot_free(m->out_doc_snap);
+                }
+                m->out_doc = o.doc;
+                m->out_doc_snap = o.snap;
+                m->wdoc = o.doc;
+                m->want = -1;
+                m->njobs = 0;
+                m->out_failed = 0;
+                m->out_unchanged = 0;
+                diags_free(m->out_errors, m->out_nerrors);
+                m->out_errors = NULL;
+                m->out_nerrors = 0;
+            } else if (o.unchanged) {
+                m->out_unchanged = 1;
+                m->out_failed = 0;
+                diags_free(m->out_errors, m->out_nerrors);
+                m->out_errors = NULL;
+                m->out_nerrors = 0;
+            } else {
+                diags_free(m->out_errors, m->out_nerrors);
+                m->out_errors = o.errors;
+                m->out_nerrors = o.nerrors;
+                m->out_failed = 1;
+                m->out_unchanged = 0;
+            }
+            pthread_cond_broadcast(&m->cv);
+            continue;
+        }
+        if (m->wdoc && m->jobs_gen == m->wdoc->gen) {
+            int step = -1, prefetch = 0, k, busy_pf = 0, busy_want = 0;
+            for (k = 0; k < NWORKERS; k++) {
+                busy_pf += m->w[k].step >= 0 && m->w[k].prefetch;
+                busy_want += m->w[k].step >= 0 && !m->w[k].prefetch;
+            }
+            /* while scrubbing, one step on screen at a time; once it settles, start it right away */
+            if (m->want >= 0 && !in_progress(m, m->want) && (!busy_want || m->want_settled)) {
+                step = m->want;
+                m->want = -1;
+            } else if (busy_pf < NWORKERS - 1) {
+                while (m->njobs > 0 && step < 0) {
+                    int j = m->jobs[0];
+                    memmove(m->jobs, m->jobs + 1, sizeof(int) * (size_t)(m->njobs - 1));
+                    m->njobs--;
+                    if (!in_progress(m, j)) step = j;
+                }
+                prefetch = 1;
+            }
+            if (step >= 0) {
+                sdoc *d = m->wdoc;
+                plob_result *r;
+                snapshot *s;
+                d->users++;
+                self->step = step;
+                self->prefetch = prefetch;
+                pthread_mutex_unlock(&m->mu);
+                r = plob_run(d->prog, step);
+                if (!r) abort();
+                s = snapshot_build(r, d->gen, step, step == d->nsteps && plob_result_steps_run(r) == d->nsteps);
+                plob_result_free(r);
+                pthread_mutex_lock(&m->mu);
+                self->step = -1;
+                if (--d->users == 0 && d->doomed) doc_free(d);
+                if (m->nout < MAX_DONE) m->out[m->nout++] = s;
+                else snapshot_free(s);
+                pthread_cond_broadcast(&m->cv);
+                continue;
+            }
+        }
+        pthread_cond_wait(&m->cv, &m->mu);
+    }
+    pthread_mutex_unlock(&m->mu);
+    return NULL;
+}
+
+model *model_open(const char *path) {
+    model *m = (model *)xcalloc(1, sizeof *m);
+    const char *slash;
+    int k;
+    m->path = sdup(path);
+    slash = strrchr(m->path, '/');
+    m->name = slash ? slash + 1 : m->path;
+    m->want = -1;
+    m->have_stamp = stamp_file(path, &m->stamp);
+    m->reload = 1;
+    pthread_mutex_init(&m->mu, NULL);
+    pthread_cond_init(&m->cv, NULL);
+    for (k = 0; k < NWORKERS; k++) {
+        m->w[k].m = m;
+        m->w[k].index = k;
+        m->w[k].step = -1;
+        m->w[k].started = pthread_create(&m->w[k].thread, NULL, worker_main, &m->w[k]) == 0;
+        if (!m->w[0].started) {
+            fprintf(stderr, "plob-studio: cannot start a worker thread\n");
+            abort();
+        }
+    }
+    return m;
+}
+
+static void cache_clear(model *m) {
+    int i;
+    for (i = 0; i < m->nslots; i++) snapshot_release(m->slot[i]);
+    free(m->slot);
+    m->slot = NULL;
+    m->nslots = 0;
+    m->cache_bytes = 0;
+}
+
+static void cache_put(model *m, snapshot *s) {
+    if (!m->doc || s->gen != m->doc->gen || s->step < 0 || s->step >= m->nslots) {
+        snapshot_free(s);
+        return;
+    }
+    if (m->slot[s->step]) { /* computed twice */
+        snapshot_free(s);
+        return;
+    }
+    s->refs = 1;
+    s->used = ++m->tick;
+    m->slot[s->step] = s;
+    m->cache_bytes += s->bytes;
+    while (m->cache_bytes > CACHE_BUDGET) { /* evict the least recently used, never the newest */
+        int i, victim = -1;
+        for (i = 0; i < m->nslots; i++)
+            if (m->slot[i] && m->slot[i] != s && (victim < 0 || m->slot[i]->used < m->slot[victim]->used)) victim = i;
+        if (victim < 0) break;
+        m->cache_bytes -= m->slot[victim]->bytes;
+        snapshot_release(m->slot[victim]);
+        m->slot[victim] = NULL;
+    }
+}
+
+void model_close(model *m) {
+    int i;
+    if (!m) return;
+    pthread_mutex_lock(&m->mu);
+    m->quit = 1;
+    pthread_cond_broadcast(&m->cv);
+    pthread_mutex_unlock(&m->mu);
+    for (i = 0; i < NWORKERS; i++)
+        if (m->w[i].started) pthread_join(m->w[i].thread, NULL);
+    cache_clear(m);
+    for (i = 0; i < m->nout; i++) snapshot_free(m->out[i]);
+    if (m->out_doc) {
+        doc_free(m->out_doc);
+        snapshot_free(m->out_doc_snap);
+    }
+    diags_free(m->out_errors, m->out_nerrors);
+    diags_free(m->load_errors, m->nload_errors);
+    doc_free(m->doc);
+    doc_free(m->prev_doc);
+    pthread_mutex_destroy(&m->mu);
+    pthread_cond_destroy(&m->cv);
+    free(m->path);
+    free(m);
+}
+
+int model_poll(model *m, double now) {
+    int ev = 0, i;
+    sdoc *new_doc = NULL;
+    snapshot *new_snap = NULL;
+    snapshot *got[MAX_DONE];
+    int ngot = 0;
+
+    if (now >= m->next_check) {
+        file_stamp st;
+        m->next_check = now + POLL_INTERVAL;
+        if (stamp_file(m->path, &st)) {
+            if (!m->have_stamp || st.sec != m->stamp.sec || st.nsec != m->stamp.nsec || st.size != m->stamp.size) {
+                m->stamp = st;
+                m->have_stamp = 1;
+                pthread_mutex_lock(&m->mu);
+                m->reload = 1;
+                pthread_cond_broadcast(&m->cv);
+                pthread_mutex_unlock(&m->mu);
+            }
+        }
+    }
+
+    pthread_mutex_lock(&m->mu);
+    if (m->out_doc) {
+        new_doc = m->out_doc;
+        new_snap = m->out_doc_snap;
+        m->out_doc = NULL;
+        m->out_doc_snap = NULL;
+    }
+    if (m->out_failed) {
+        diags_free(m->load_errors, m->nload_errors);
+        m->load_errors = m->out_errors;
+        m->nload_errors = m->out_nerrors;
+        m->out_errors = NULL;
+        m->out_nerrors = 0;
+        m->out_failed = 0;
+        ev |= MODEL_EV_LOAD_FAILED;
+    }
+    if (m->out_unchanged) {
+        m->out_unchanged = 0;
+        if (m->load_failed) {
+            m->load_failed = 0;
+            diags_free(m->load_errors, m->nload_errors);
+            m->load_errors = NULL;
+            m->nload_errors = 0;
+        }
+    }
+    for (i = 0; i < m->nout; i++) got[ngot++] = m->out[i];
+    m->nout = 0;
+    pthread_mutex_unlock(&m->mu);
+
+    if (new_doc) {
+        cache_clear(m);
+        pthread_mutex_lock(&m->mu); /* a worker may still be running the old one */
+        doc_release(m->prev_doc);
+        pthread_mutex_unlock(&m->mu);
+        m->prev_doc = m->doc;
+        m->doc = new_doc;
+        m->ever_loaded = 1;
+        m->nslots = new_doc->nsteps + 1;
+        m->slot = (snapshot **)xcalloc((size_t)m->nslots, sizeof(snapshot *));
+        cache_put(m, new_snap);
+        if (!(ev & MODEL_EV_LOAD_FAILED)) {
+            m->load_failed = 0;
+            diags_free(m->load_errors, m->nload_errors);
+            m->load_errors = NULL;
+            m->nload_errors = 0;
+        }
+        ev |= MODEL_EV_LOADED;
+    }
+    if (ev & MODEL_EV_LOAD_FAILED) m->load_failed = 1;
+    for (i = 0; i < ngot; i++) cache_put(m, got[i]);
+    if (ngot) ev |= MODEL_EV_SNAPSHOT;
+    return ev;
+}
+
+const sdoc *model_doc(const model *m) { return m->doc; }
+const sdoc *model_prev_doc(const model *m) { return m->prev_doc; }
+int model_load_failed(const model *m) { return m->load_failed; }
+int model_load_error_count(const model *m) { return m->load_failed ? m->nload_errors : 0; }
+const sdiag *model_load_error(const model *m, int i) { return &m->load_errors[i]; }
+int model_ever_loaded(const model *m) { return m->ever_loaded; }
+const char *model_path(const model *m) { return m->path; }
+const char *model_name(const model *m) { return m->name; }
+
+snapshot *model_get(model *m, int step) {
+    int e;
+    if (!m->doc) return NULL;
+    e = doc_effective_step(m->doc, step);
+    if (e < 0 || e >= m->nslots || !m->slot[e]) return NULL;
+    m->slot[e]->used = ++m->tick;
+    return m->slot[e];
+}
+
+/* Ask for a step, then for its neighbours: ahead (when playing) or on both sides. How far to
+ * prefetch depends on how long a full run takes: everything for small files, a step or two either
+ * way for big ones. */
+void model_want(model *m, int step, int ahead) {
+    const sdoc *d = m->doc;
+    int list[MAX_JOBS], n = 0, i, radius, want, same;
+    double per;
+    if (!d) return;
+    per = d->run_seconds > 0.001 ? d->run_seconds : 0.001;
+    radius = (int)(1.2 / per);
+    if (radius < 2) radius = 2;
+    if (radius > d->nsteps) radius = d->nsteps;
+    pthread_mutex_lock(&m->mu);
+    want = doc_effective_step(d, step);
+    if (m->slot[want] || in_progress(m, want)) want = -1;
+#define WANT(s)                                                                                      \
+    do {                                                                                             \
+        int e_ = doc_effective_step(d, (s)), j_, dup_ = e_ == want;                                  \
+        if ((s) < (d->nsteps ? 1 : 0) || (s) > d->nsteps || n >= MAX_JOBS) break;                   \
+        if (m->slot[e_] || in_progress(m, e_)) break;                                                \
+        for (j_ = 0; j_ < n; j_++) dup_ |= list[j_] == e_;                                           \
+        if (!dup_) list[n++] = e_;                                                                   \
+    } while (0)
+    if (ahead) {
+        for (i = 1; i <= radius + 4 && i <= 16; i++) WANT(step + i);
+    } else {
+        for (i = 1; i <= radius; i++) {
+            WANT(step + i);
+            WANT(step - i);
+        }
+    }
+#undef WANT
+    same = m->jobs_gen == d->gen && m->want == want && m->njobs == n && !memcmp(m->jobs, list, sizeof(int) * (size_t)n);
+    if (m->want != want || m->jobs_gen != d->gen) {
+        m->want_since = now_seconds();
+        m->want_settled = 0;
+    } else if (!m->want_settled && now_seconds() - m->want_since >= 0.06) {
+        m->want_settled = 1;
+        same = 0; /* wake a worker for it */
+    }
+    if (!same) {
+        memcpy(m->jobs, list, sizeof(int) * (size_t)n);
+        m->njobs = n;
+        m->want = want;
+        m->jobs_gen = d->gen;
+        pthread_cond_broadcast(&m->cv);
+    }
+    pthread_mutex_unlock(&m->mu);
+}

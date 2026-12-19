@@ -1,0 +1,165 @@
+plob3d 0.1
+# A Jak & Daxter-style treasure chest. The low mesh carries the chunky silhouette: chamfered corner
+# posts, iron frames around recessed wood panels, a faceted arched lid, feet and handles. The "high"
+# object adds what PS2 artists painted in (rivets, brass corner plates, plank grooves), and the
+# lighting and ambient occlusion get baked into one texture for unlit rendering.
+
+let W = 1.0, D = 0.74, FOOT = 0.08, H = 0.54     # body
+let TOP = FOOT + H
+let C = 0.075                                    # chamfer (corner post) width
+let FRAME = 0.06, RECESS = 0.014                 # iron frame width, panel depth
+let RIM = 0.065, ARCH = 0.62                     # lid rim height, arch squash
+let LB = 0.06                                    # lid end band width
+let s8 = sind((PI / 8) * 180 / PI), c8 = cosd((PI / 8) * 180 / PI)
+let R = C / (2 * s8), apo = R * c8               # body octagon radius and apothem
+let RF = 0.06, AF = RF * c8                      # foot radius and apothem
+let axisZ = TOP + RIM                            # the lid's hinge line
+
+expect closed: true, maxTris: 500
+material.define 'wood', color: [0.55, 0.38, 0.22]
+material.define 'iron', color: [0.25, 0.25, 0.27]
+material.define 'brass', color: [0.8, 0.74, 0.46]
+
+# Body: a regular octagon pulled apart into a chamfered box
+add.cylinder segments: 8, radius: R, depth: H, spin: 22.5, cap: 'quads', at: [0, 0, FOOT + H / 2], tag: 'body'
+select.verts tag: 'body', where: v => v.x > 0
+move [W / 2 - apo, 0, 0]
+select.verts tag: 'body', where: v => v.x < 0
+move [-(W / 2 - apo), 0, 0]
+select.verts tag: 'body', where: v => v.y > 0
+move [0, D / 2 - apo, 0]
+select.verts tag: 'body', where: v => v.y < 0
+move [0, -(D / 2 - apo), 0]
+select.tagged 'body'
+material 'iron'
+# iron frames around recessed wood panels on the four flat sides
+select.faces tag: 'body', where: f => abs(f.normal.x) > 0.99 or abs(f.normal.y) > 0.99, expect: 4
+inset FRAME, individual: true
+extrude -RECESS
+material 'wood'
+
+# Feet: one short octagonal post under a corner, mirrored to the other three
+add.cylinder segments: 8, radius: RF, depth: FOOT, spin: 22.5, cap: 'quads', at: [W / 2 - AF - 0.01, D / 2 - AF - 0.01, FOOT / 2], tag: 'foot'
+mirror 'x', selected: true
+mirror 'y', selected: true
+material 'iron'
+
+# Lid: half of an 8-sided grid-capped cylinder -> 4 facets, squashed, with a rim
+add.cylinder axis: 'x', segments: 8, radius: D / 2, depth: W, cap: 'grid', spin: 45, at: [0, 0, axisZ], tag: 'lid'
+select.faces where: f => f.z < axisZ - 1e-6, and: true
+delete
+select.tagged 'lid'
+scale [1, 1, ARCH], pivot: [0, 0, axisZ]
+select.edges boundary: true
+extrude [0, 0, -RIM]
+gridFill
+select.tagged 'lid'
+material 'iron'
+# framed, recessed wood on both lid ends (the half-disc; the rim band runs around underneath)
+select.faces tag: 'lid', where: f => abs(f.normal.x) > 0.99 and f.z > axisZ, expect: 4
+inset 0.05
+extrude -RECESS
+material 'wood'
+# iron bands at both ends of the arch, recessed wood between them
+loopCut x: [-(W / 2 - LB), W / 2 - LB], near: [0, 0, axisZ + D / 2 * ARCH]
+select.faces tag: 'lid', where: f => abs(f.x) < W / 2 - LB and f.z > axisZ + 1e-4
+extrude -RECESS * 0.8, mode: 'normals'
+material 'wood'
+
+# Handles: a square ring half sunk into one end, mirrored to the other
+add.torus axis: 'y', radius: 0.085, minorRadius: 0.02, segments: 4, minorSegments: 4, spin: 45, at: [W / 2 + 0.025, 0, FOOT + H * 0.6], tag: 'handle'
+mirror 'x', selected: true
+material 'iron'
+
+# Material UVs (grain along each board) for the low mesh
+select.all
+uv.box along: 'long'
+select.faces material: 'wood', where: f => abs(f.normal.y) > 0.9 or abs(f.normal.x) > 0.9
+uv.box along: 'z'                                # vertical boards front and back
+select.faces material: 'wood', tag: 'body', where: f => abs(f.normal.x) > 0.9
+uv.box along: 'y'                                # horizontal boards on the ends
+select.faces tag: 'lid', material: 'wood', where: f => f.z > axisZ + 1e-4 and abs(f.normal.x) < 0.9
+uv.box  # v1: uv.follow along: 'x'                             # lengthwise boards over the arch
+
+# ================================================================ high: the painted-in detail
+# (v1 only) object 'high', from: 'main'
+let panelY = D / 2 - RECESS, panelX = W / 2 - RECESS
+let G = 0.008                                    # half groove width
+let BX1 = -0.13, BX2 = 0.13                      # board seams on the front and back
+let BZ1 = FOOT + H * 0.36, BZ2 = FOOT + H * 0.68 # board seams on the ends
+let onFrontBack = f => abs(abs(f.y) - panelY) < 1e-4
+
+# Plank grooves: two tight loops per board seam, push the strip between them into the panel
+loopCut x: [BX1 - G, BX1 + G, BX2 - G, BX2 + G]
+select.faces where: f => onFrontBack(f) and (abs(f.x - BX1) < G or abs(f.x - BX2) < G)
+extrude -0.01
+loopCut z: [BZ1 - G, BZ1 + G, BZ2 - G, BZ2 + G], near: [panelX, 0.25, FOOT + H / 2]   # a side-panel edge, away from the handle
+select.faces where: f => abs(abs(f.x) - panelX) < 1e-4 and (abs(f.z - BZ1) < G or abs(f.z - BZ2) < G)
+extrude -0.01
+
+# Re-map the split faces: iron along each member, boards vertical on front/back, horizontal on the ends
+select.all
+uv.box along: 'long'
+select.faces material: 'wood', where: f => abs(f.normal.y) > 0.5
+uv.box along: 'z'
+select.faces material: 'wood', tag: 'body', where: f => abs(f.normal.x) > 0.5
+uv.box along: 'y'
+select.faces tag: 'lid', material: 'wood', where: f => f.z > axisZ + 1e-4 and abs(f.normal.x) < 0.9
+uv.box  # v1: uv.follow along: 'x'
+# every board gets its own piece of grain
+select.faces material: 'wood', where: f => onFrontBack(f) and f.x < BX1 - G
+uv.move [0, 0.093]
+select.faces material: 'wood', where: f => onFrontBack(f) and f.x > BX1 + G and f.x < BX2 - G
+uv.move [0.41, 0.093 * 2]
+select.faces material: 'wood', where: f => onFrontBack(f) and f.x > BX2 + G
+uv.move [0.41 * 2, 0.093 * 3]
+
+# Rivets on the front: one flattened dome, arrayed along the top band, the row copied down onto
+# the bottom band and up onto the lid rim, then all of them mirrored to the back
+add.uvSphere segments: 8, rings: 4, radius: 0.024, at: [-0.3, -D / 2, TOP - FRAME / 2], tag: 'rivet'
+scale [1, 0.45, 1]
+array count: 3, offset: [0.3, 0, 0]
+duplicate
+move [0, 0, FOOT + FRAME / 2 - (TOP - FRAME / 2)]
+duplicate
+move [0, 0, TOP + RIM / 2 - (FOOT + FRAME / 2)]
+select.tagged 'rivet'
+mirror 'y', selected: true
+# rivets on the end bands: one, mirrored across, copied down, then to the other end
+add.uvSphere segments: 8, rings: 4, radius: 0.024, at: [W / 2, -0.16, TOP - FRAME / 2], tag: 'rivet'
+scale [0.45, 1, 1]
+mirror 'y', selected: true
+duplicate
+move [0, 0, FOOT + FRAME / 2 - (TOP - FRAME / 2)]
+select.faces tag: 'rivet', where: f => f.x > W / 2 - 0.02
+mirror 'x', selected: true
+# rivets on the lid's end bands
+add.uvSphere segments: 8, rings: 4, radius: 0.024, at: [W / 2 - LB / 2, 0, axisZ + D / 2 * ARCH], tag: 'rivet'
+scale [1, 1, 0.45]
+mirror 'x', selected: true
+
+# Brass plates wrapping the corner posts, each with a rivet: one at the top of a corner,
+# mirrored to all four corners, then copied down to the bottom
+let cx = W / 2 - C * sqrt(0.5) / 2, cy = D / 2 - C * sqrt(0.5) / 2
+add.cube size: [C * 1.25, 0.008, 0.1], rotate: [0, 0, -45], at: [cx, cy, TOP - 0.05], tag: 'plate'
+material 'brass'
+add.uvSphere segments: 8, rings: 4, radius: 0.022, at: [cx + 0.004, cy + 0.004, TOP - 0.05], tag: 'rivet'
+select.tagged 'plate', add: true
+mirror 'x', selected: true
+mirror 'y', selected: true
+duplicate
+move [0, 0, FOOT + 0.05 - (TOP - 0.05)]
+
+select.tagged 'rivet'
+material 'brass'
+smooth angle: 80                                 # domes; the squashed rim stays crisp
+select.tagged 'plate', add: true
+uv.box
+
+# ================================================================ bake onto the low mesh
+# (v1 only) object 'main'
+select.all
+# (v1 only) uv.pack size: 512, margin: 3
+# (v1 only) bake size: 512, cage: 0.03, behind: 0.04, ao: { samples: 32, distance: 0.08 },
+# (v1 only)   sun: [-0.35, -0.55, 0.76], sunColor: [0.75, 0.72, 0.66], sky: [0.62, 0.64, 0.66], ground: [0.28, 0.25, 0.22], specular: 0.45
+select.none

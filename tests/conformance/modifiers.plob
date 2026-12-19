@@ -1,0 +1,21 @@
+plob3d 0.1
+add.cube size: 0.5, at: [0.25, 0, 0], tag: 'half'
+select.faces '-x'
+delete
+select.all
+mirror 'x'
+add.cylinder segments: 6, radius: 0.1, depth: 0.5, at: [2, 0, 0], tag: 'leg'
+array count: 4, offset: [0.5, 0, 0]
+add.cube size: [0.1, 0.4, 0.1], at: [0, 2.5, 0], tag: 'spoke'
+array count: 6, rotate: { axis: 'z', degrees: 60, pivot: [0, 2, 0] }
+add.grid divisions: 4, at: [3, 3, 0]
+solidify 0.1
+select.last 'rim'
+add.cube size: [0.2, 0.2, 2], divisions: [1, 1, 8], at: [5, 0, 1]
+twist 90
+add.cube size: [0.2, 0.2, 2], divisions: [1, 1, 8], at: [6, 0, 1]
+taper 0.3, from: 0, to: 2, pivot: [6, 0, 0]
+add.cube size: [0.2, 0.2, 2], divisions: [1, 1, 8], at: [7, 0, 1]
+bend 60, toward: '+x', from: 0.5, to: 2, pivot: [7, 0, 0]
+add.cube size: 0.5, at: [9, 0, 0], tag: 'm'
+mirror 'y', at: 1, selected: true

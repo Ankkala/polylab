@@ -1,0 +1,60 @@
+# Polylab
+
+PLOB3D: a text 3D model format made of modeling steps, its C library, the `plob` CLI and the
+Polylab Studio viewer. Start with README.md, DESIGN.md (the reasons behind the design) and
+spec/README.md.
+
+## Build and test
+
+    cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build --output-on-failure
+
+Quick builds without CMake (the library refuses to run if built with FMA contraction):
+
+    cc -std=c11 -O2 -ffp-contract=off -Isrc -Itools src/*.c tools/*.c -o build/plob
+
+Cross-CPU check, which is the whole point of the design. Run it after any change to the
+library:
+
+    cc -std=c11 -O2 -arch x86_64 -ffp-contract=off -Isrc src/*.c tests/unit/test_conformance.c -o build/tc_x86 && arch -x86_64 build/tc_x86
+
+## Rules for changing the library
+
+- **Spec first.** A behavior change goes into `spec/` in the same change. The spec, the
+  conformance suite (`tests/conformance/expected.txt`) and the code must agree.
+- **Hashes are the contract.** `test_conformance` pins the result hash of every file in
+  `tests/conformance/` and `models/`. A change that alters any hash changes the format. Only do
+  it on purpose, say so, and regenerate with `build/plob hash tests/conformance/*.plob models/*.plob`
+  (keep the two header comment lines).
+- **Determinism.** In `src/`:
+  - Never use libm beyond `sqrt` and `fabs`. Use `dm_*` (dmath.h), with degrees.
+  - Never iterate a hash map to produce output (imap is for lookups), never use `qsort` (use
+    `pl_sort_ints`, which is stable), never compare pointers.
+  - Evaluate formulas in a fixed order. Every source file includes internal.h first, for the
+    `FP_CONTRACT OFF` pragma.
+  - New elements are appended in a defined order. Document that order in spec/operations.md.
+- **setjmp.** Errors `longjmp` out of operations (`pl_fail`). Locals that change between a
+  `setjmp` and its `longjmp` and are read afterwards must be `volatile` (see `pl_eval`,
+  `parser`).
+- **Adjacency is a cache.** `mesh_adj` rebuilds it from the current faces. Don't use edge
+  indices or `mesh_edge` lookups after you've started changing faces in an operation: snapshot
+  what you need first, by vertex pairs (bevel does this).
+- Temporaries go in `c->scratch` (freed after each step). Mesh arrays are realloc'd.
+- C11 that also compiles as C++ (the amalgamated header `dist/plob3d.h` is used from C++): cast
+  `void *`, no designated initializers, and no struct member named like a type.
+- After library changes, run `scripts/amalgamate.py`.
+
+## Layout
+
+- `src/`: the library. parse.c and eval.c are the language. ops.c is the operation table (names,
+  parameters). The operations are in ops_basic.c, ops_prim.c, ops_select.c, ops_xform.c,
+  topo.c, ops_cut.c, ops_mod.c and ops_bevel.c. mesh.c is storage and adjacency, validate.c the
+  checks, tri.c the triangulation and normals, engine.c the runner and API, dmath.c the numerics.
+- `tools/`: the `plob` CLI (plob.c, view.c, export.c), the software renderer (render.c, png.c,
+  render_font.c), and `tools/studio/`, the raylib desktop viewer.
+- `tests/unit/`: test_lang (language and diagnostics), test_conformance, test_dmath, test_render.
+- `docs/agent-guide.md`: how to write models (give it to agents doing modeling work).
+
+## Writing models
+
+Follow docs/agent-guide.md. Check visually: `build/plob render FILE` writes `out/NAME.png`,
+which you can view.

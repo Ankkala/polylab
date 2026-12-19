@@ -1,0 +1,9 @@
+plob3d 0.1
+add.cube divisions: [2, 2, 1]
+select.faces '+z'
+inset 0.1
+select.last 'ring'
+select.last 'inner'
+inset 0.05, depth: -0.05
+select.faces '-z'
+inset 0.08, individual: true

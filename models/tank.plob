@@ -1,0 +1,64 @@
+plob3d 0.1
+# A light tank for a top-down RTS: chamfered hull with a sloped glacis, two tracks with road
+# wheels, a turret that rotates about its marker, and a barrel with a muzzle marker.
+# Front faces -Y. The turret faces are tagged 'turret' so the game can rotate them as one part.
+
+let L = 3.2, W = 1.6, H = 0.55          # hull length (y), width (x), height
+let HZ = 0.45                           # hull bottom above ground
+let TW = 0.42                           # track width
+let TX = W / 2 + TW / 2 - 0.05          # track center line (x)
+let WR = 0.24                           # road wheel radius
+
+material.define 'olive', color: [0.36, 0.4, 0.22], roughness: 0.7
+material.define 'track', color: [0.12, 0.12, 0.11], roughness: 0.9
+material.define 'steel', color: [0.45, 0.46, 0.47], metallic: 0.8, roughness: 0.4
+
+expect closed: true, maxTris: 2000
+
+# ---------------------------------------------------------------- hull
+add.cube size: [W, L, H], at: [0, 0, HZ + H / 2], tag: 'hull'
+material 'olive'
+loopCut y: [-L / 2 + 0.5]                         # where the glacis starts
+select.verts where: v => v.has('hull') and v.y < -L / 2 + 0.01 and v.z > HZ + H - 0.01, expect: 2
+move [0, 0.35, -0.12]                             # slope the front plate
+select.tagged 'hull'
+bevel 0.03, angle: 30
+
+# ---------------------------------------------------------------- tracks
+# One track: a box with its ends rounded by beveling the end edges, then mirrored.
+add.cube size: [TW, L + 0.2, 2 * WR + 0.08], at: [TX, 0, WR + 0.04], tag: 'trackL'
+material 'track'
+select.edges tag: 'trackL', axis: 'x', expect: 4
+bevel 0.2, segments: 3
+# road wheels sticking out of the track's inner side
+add.cylinder segments: 12, radius: WR - 0.04, depth: 0.08, axis: 'x', at: [TX - TW / 2 - 0.02, -1.1, WR + 0.04], tag: 'wheel'
+material 'steel'
+array count: 5, offset: [0, 0.55, 0]
+select.tagged 'trackL'
+select.tagged 'wheel', add: true
+mirror 'x', selected: true
+
+# ---------------------------------------------------------------- turret
+let TZ = HZ + H                          # turret ring height
+add.cylinder segments: 8, radius: 0.62, depth: 0.42, at: [0, 0.2, TZ + 0.21], spin: 22.5, tag: 'turret'
+material 'olive'
+select.faces tag: 'turret', normal: '+z', expect: 1
+inset 0.12
+move [0, 0, 0.05]                        # a raised roof plate
+scale [0.9, 0.9, 1]
+select.tagged 'turret'
+bevel 0.025, angle: 30
+marker 'turret_pivot', at: [0, 0.2, TZ], dir: '+z'
+
+# ---------------------------------------------------------------- barrel
+add.cylinder segments: 10, radius: 0.07, depth: 1.6, axis: 'y', at: [0, 0.2 - 0.55 - 0.8, TZ + 0.24], tag: 'turret'
+material 'steel'
+select.faces where: f => f.has('turret') and f.normal.y < -0.99 and f.y < -1, expect: 1
+extrude 0.12                             # muzzle brake
+scale [1.4, 1, 1.4]
+marker 'muzzle', at: [0, 0.2 - 0.55 - 1.6 - 0.12, TZ + 0.24], dir: '-y'
+
+# ---------------------------------------------------------------- shading
+select.all
+smooth angle: 35
+select.none

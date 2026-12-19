@@ -1,0 +1,9 @@
+plob3d 0.1
+# A lathe: a ring profile in the XZ plane swept around Z (a torus); then circularize a patch.
+add.circle segments: 6, radius: 0.2, axis: 'y', at: [0.6, 0, 0]
+spin 'z', 360, steps: 12, center: [0, 0, 0]
+add.circle segments: 4, radius: 0.3, axis: 'y', at: [2.5, 0, 0]
+spin 'z', 90, steps: 3, center: [2, 0, 0]
+add.grid size: 1, divisions: [2, 2], at: [5, 0, 0]
+select.faces where: f => f.x > 4.9 and f.y > -0.1
+circularize

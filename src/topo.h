@@ -1,0 +1,22 @@
+/* Topology helpers shared by the operation files. */
+#ifndef PLOB_TOPO_H
+#define PLOB_TOPO_H
+
+#include "internal.h"
+
+typedef struct bedge {
+    int a, b, f; /* directed as in face f */
+} bedge;
+
+PLOB_INTERNAL int region_boundary(mesh *m, pl_arena *A, const uint8_t *in, const int *faces, int n, bedge **out);
+PLOB_INTERNAL void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, int n);
+PLOB_INTERNAL int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb);
+PLOB_INTERNAL void mesh_remap_verts(mesh *m, pl_arena *A, const int *target);
+PLOB_INTERNAL void mesh_clean_wires(mesh *m, pl_arena *A);
+PLOB_INTERNAL void mesh_drop_unused_in(mesh *m, pl_arena *A, const uint8_t *cand);
+PLOB_INTERNAL v3 region_normal(const mesh *m, const int *faces, int n);
+PLOB_INTERNAL void even_normals(const mesh *m, pl_arena *A, const int *faces, int n, v3 *dirs);
+PLOB_INTERNAL int triangulate_face(const mesh *m, int f, int *out_tris, pl_arena *A);
+PLOB_INTERNAL void corner_normals(const mesh *m, pl_arena *A, v3 *out);
+
+#endif

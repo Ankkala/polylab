@@ -1,0 +1,17 @@
+plob3d 0.1
+# Every primitive with default and explicit options, placed apart.
+add.plane
+add.plane size: [2, 1], at: [3, 0, 0], rotate: [90, 0, 0]
+add.grid size: [2, 1], divisions: [4, 2], at: [6, 0, 0]
+add.cube
+add.cube size: [1, 2, 0.5], divisions: [2, 3, 1], at: [0, 3, 0], tag: 'box'
+add.cylinder at: [3, 3, 0]
+add.cylinder segments: 8, radius: 0.3, depth: 2, rings: 3, cap: 'fan', axis: 'x', at: [6, 3, 0]
+add.cylinder segments: 12, cap: 'grid', capBottom: 'quads', at: [9, 3, 0], spin: 15
+add.cone segments: 10, at: [0, 6, 0]
+add.cone radius: 0.5, radiusTop: 0.25, cap: 'fan', axis: 'y', at: [3, 6, 0]
+add.circle segments: 7, at: [6, 6, 0]
+add.circle fill: 'ngon', radius: 0.25, at: [6, 6, 1]
+add.uvSphere segments: 10, rings: 6, at: [9, 6, 0]
+add.quadSphere divisions: 3, at: [0, 9, 0]
+add.torus at: [3, 9, 0], rotate: [30, 45, 60]

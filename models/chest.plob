@@ -1,0 +1,65 @@
+plob3d 0.1
+# Wooden treasure chest: box body + separate arched lid, iron straps wrapping both, and a lock hasp.
+
+let L = 0.9, D = 0.5, BODY_H = 0.42          # body
+let LID_R = D / 2, LID_ARCH = 0.6            # lid arch radius and vertical squash
+let RIM = 0.06                               # straight band at the bottom of the lid
+let STRAP_X = 0.3, STRAP_W = 0.045, STRAP_T = 0.008
+let axisZ = BODY_H + RIM                     # the lid's hinge line
+
+expect closed: true, maxTris: 700
+
+# Body
+add.cube size: [L, D, BODY_H], at: [0, 0, BODY_H / 2]
+material 'wood'
+
+# Lid: half of a grid-capped cylinder lying along X
+add.cylinder axis: 'x', segments: 16, radius: LID_R, depth: L, cap: 'grid', spin: 45, at: [0, 0, axisZ]
+select.faces where: f => f.z < axisZ - 0.000001, and: true
+delete
+select.faces where: f => f.z > axisZ - 0.000001 and f.z > BODY_H
+scale [1, 1, LID_ARCH], pivot: [0, 0, axisZ]
+select.edges boundary: true
+extrude [0, 0, -RIM]                         # straight rim, down to the body
+gridFill                                     # close the underside with quads
+select.linked
+material 'wood'
+
+# Iron straps: cut bands through body and lid, raise them along the normals
+loopCut x: [-STRAP_X - STRAP_W / 2, -STRAP_X + STRAP_W / 2, STRAP_X - STRAP_W / 2, STRAP_X + STRAP_W / 2]
+select.faces where: f => abs(abs(f.x) - STRAP_X) < STRAP_W / 2
+extrude STRAP_T, mode: 'normals'
+material 'iron'
+select.last 'sides'
+material 'iron'
+
+# Lock: a plate on the lid rim ...
+loopCut x: [-0.05, 0.05], near: [0, -D / 2, axisZ + 0.02]     # pick the lid ring, not the body
+select.faces normal: '-y', where: f => abs(f.x) < 0.05 and f.z > BODY_H and f.z < axisZ, expect: 1
+extrude 0.012
+material 'iron'
+select.last 'sides'
+material 'iron'
+
+# ... and a latch plate on the body below it
+loopCut x: [-0.035, 0.035], near: [0, -D / 2, 0.2]
+loopCut z: 0.31, near: [0, -D / 2, 0.3]
+select.faces normal: '-y', where: f => abs(f.x) < 0.035 and f.z > 0.31 and f.z < BODY_H, expect: 1
+extrude 0.01
+material 'iron'
+select.last 'sides'
+material 'iron'
+
+# Shading: the arched lid top is a curve; everything else is flat
+select.faces where: f => f.z > axisZ + 0.0001
+smooth angle: 35
+
+# UVs: weathered planks running lengthwise; the arched lid top unrolled with follow-quads
+material.define 'wood', color: [0.55, 0.38, 0.22]
+select.all
+uv.box along: 'x'
+select.faces material: 'wood', where: f => f.z > axisZ + 0.0001 and abs(f.normal.x) < 0.5
+uv.box  # v1: uv.follow along: 'x'
+select.faces material: 'iron'
+uv.box along: 'long'
+select.none
