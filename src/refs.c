@@ -668,7 +668,7 @@ void plob_result_flatten(plob_result *r, plob_flat *out) {
 #define FLAT_KEEP(type, src, n)                                                                                                            \
     do {                                                                                                                                   \
         type *d_ = PL_NEW(A, type, (size_t)(n) + 1);                                                                                       \
-        if (n) memcpy(d_, src, sizeof(type) * (size_t)(n));                                                                                \
+        if ((n) > 0) memcpy(d_, src, sizeof(type) * (size_t)(n));                                                                          \
         pl_free(src);                                                                                                                      \
         src = d_;                                                                                                                          \
     } while (0)
