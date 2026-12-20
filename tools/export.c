@@ -2,8 +2,8 @@
  * with `export: false`, such as bake sources, are left out). Both are converted to Y up
  * (x, y, z) -> (x, z, -y) unless --zup is given. Markers become empty nodes in glTF.
  *
- * Textures: UVs go out as TEXCOORD_0 / vt; a textured material's base color is its texture (the
- * material color is not multiplied in). glTF embeds the image bytes (file textures from the
+ * Textures: UVs go out as TEXCOORD_0 / vt; a textured material's base color is its texture times
+ * the material color (glTF baseColorFactor, MTL Kd). glTF embeds the image bytes (file textures from the
  * model's directory, baked ones from out/bake/, tools/paths.c); OBJ's MTL points at the files
  * with map_Kd. Faces of a textured
  * material that have no UVs get an untextured variant of the material. Materials with alpha
@@ -264,7 +264,7 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
                 char src[1200], rel[PATH_MAX];
                 if (!texture_source(model, &tx, src, sizeof src)) warn_texture(model, &tx, src);
                 relative_path(dir, src, rel, sizeof rel);
-                fprintf(fm, "Kd 1 1 1\nmap_Kd %s\n", rel);
+                fprintf(fm, "Kd %.6f %.6f %.6f\nmap_Kd %s\n", c[0], c[1], c[2], rel); /* Kd multiplies the map */
                 if (material_see_through(&mt)) /* OBJ has no alpha test; say what the texture means */
                     fprintf(fm, "# alpha %s: texels with alpha < 0.5 are holes%s\n", mt.alpha, tx.key >= 0 ? " (and the palette index the texture's key: names)" : "");
             } else fprintf(fm, "Kd %.4f %.4f %.4f\n", c[0], c[1], c[2]);
@@ -708,6 +708,8 @@ static int gl_material(glb *g, plob_result *r, const char *model, int mat, int u
     if (tex >= 0) {
         putf(&g->mats, ",\"pbrMetallicRoughness\":{");
         put_texinfo(g, "baseColorTexture", tex, &a);
+        if (c[0] != 1 || c[1] != 1 || c[2] != 1) /* the color multiplies the texture */
+            putf(&g->mats, ",\"baseColorFactor\":[%.6f,%.6f,%.6f,1]", c[0], c[1], c[2]);
         putf(&g->mats, ",\"metallicFactor\":%.4f,\"roughnessFactor\":%.4f}", mt.metallic, mt.roughness);
     } else
         putf(&g->mats, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.4f,%.4f,%.4f,1],\"metallicFactor\":%.4f,\"roughnessFactor\":%.4f}", c[0], c[1], c[2],

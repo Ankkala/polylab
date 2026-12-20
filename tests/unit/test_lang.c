@@ -584,6 +584,9 @@ int main(void) {
     test_uv_set_ngon();
     test_material_animate();
     test_models_using_models();
+    expect_error("connect, neighbours only", "plob3d 0.1\nadd.plane\nselect.verts where: v => v.y < 0, expect: 2\nconnect\n", "topology", 4);
+    expect_error("connect, three corners", "plob3d 0.1\nadd.plane\nselect.verts where: v => v.y < 0 or v.x < 0, expect: 3\nconnect\n", "topology", 4);
+    expect_ok("connect", "plob3d 0.1\nadd.circle segments: 6, fill: 'ngon'\nselect.verts where: v => abs(v.y) < 0.01, expect: 2\nconnect\n", 6, 2);
     expect_error("absolute path", "plob3d 0.1\ntexture 't', file: '/tmp/t.png'\n", "path", 2);
     expect_error("backslash in a path", "plob3d 0.1\ntexture 't', file: 'a\\\\t.png'\n", "path", 2);
     expect_error("'#' in a path", "plob3d 0.1\ntexture 't', file: 'a#b.png'\n", "path", 2);

@@ -1427,6 +1427,7 @@ PLOB_INTERNAL void op_bisect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flip(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_connect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_poke(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_circularize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_spin(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5744,6 +5745,7 @@ static const opdef OPS[] = {
     {"duplicate", op_duplicate, 0, "copy the selected faces; the copy becomes the selection", {{0, 0, 0, 0}}},
     {"flip", op_flip, 0, "reverse the winding of the selected faces", {{0, 0, 0, 0}}},
     {"triangulate", op_triangulate, 0, "split the selected faces into triangles", {{0, 0, 0, 0}}},
+    {"connect", op_connect, 0, "split each face between its two selected corners (an editor's connect)", {{0, 0, 0, 0}}},
     {"poke", op_poke, 0, "fan each selected face around a new center vertex", {{"offset", T_NUM, POS, 0}}},
     {"circularize", op_circularize, 0, "move selected loops onto circles", {{"radius", T_NUM, 0, 0}}},
     {"spin", op_spin, 0, "lathe: sweep the selected edges around an axis", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0},
@@ -8740,6 +8742,52 @@ void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g) {
     }
     pl_sort_ints_asc(A, out.a, out.n);
     sel_faces(m, A, out.a, out.n);
+}
+
+/* connect (spec/operations.md): each face with exactly two selected corners that aren't
+ * neighbours is split between them, both pieces keeping the face's UVs at their corners. */
+void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    ivec vs = need_verts(c, "connect");
+    uint8_t *in = PL_NEW(A, uint8_t, m->nv + 1);
+    int nf0 = m->nf, f, k, *pairs = PL_NEW(A, int, 2 * nf0 + 2), np = 0;
+    for (k = 0; k < vs.n; k++) in[vs.a[k]] = 1;
+    for (f = 0; f < nf0; f++) {
+        int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0, uv = (m->fflags[f] & FF_HAS_UV) != 0, nf, j;
+        double *u = NULL;
+        for (k = 0; k < n; k++)
+            if (in[mesh_fv(m, f, k)]) {
+                if (cnt == 0) k1 = k;
+                else k2 = k;
+                cnt++;
+            }
+        if (cnt < 2) continue;
+        if (cnt > 2) pl_fail(c, "topology", "a face has %d selected corners: connect splits a face between exactly two", cnt);
+        if (k2 - k1 == 1 || (k1 == 0 && k2 == n - 1)) continue; /* already an edge */
+        if (uv) {
+            u = PL_NEW(A, double, 2 * n);
+            memcpy(u, m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)n);
+        }
+        pairs[2 * np] = mesh_fv(m, f, k1);
+        pairs[2 * np + 1] = mesh_fv(m, f, k2);
+        np++;
+        nf = mesh_split_face(m, A, f, k1, k2); /* f: corners k1 .. k2; nf: k2 .. k1 */
+        if (uv) {
+            for (j = 0; j < m->fn[f]; j++) {
+                m->cuv[2 * (m->fc[f] + j)] = u[2 * (k1 + j)];
+                m->cuv[2 * (m->fc[f] + j) + 1] = u[2 * (k1 + j) + 1];
+            }
+            for (j = 0; j < m->fn[nf]; j++) {
+                m->cuv[2 * (m->fc[nf] + j)] = u[2 * ((k2 + j) % n)];
+                m->cuv[2 * (m->fc[nf] + j) + 1] = u[2 * ((k2 + j) % n) + 1];
+            }
+            m->fflags[f] |= FF_HAS_UV;
+            m->fflags[nf] |= FF_HAS_UV;
+        }
+    }
+    if (!np) pl_fail(c, "topology", "no face has two selected corners that aren't neighbours");
+    sel_edges(m, A, pairs, np);
 }
 
 void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {

@@ -1751,7 +1751,7 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
             /* the texel times the shading, then a tint for the state the face is in; selected
              * faces show the texture's light and dark in the selection colour, so a selection
              * reads as one even over a red texture */
-            base[0] = base[1] = base[2] = SHADE_ONE;
+            for (k = 0; k < 3; k++) base[k] = SHADE_ONE * base[k] / 255; /* times the material's color (sRGB) */
             mtex.tex = &P->mips[T->tex];
             if (T->flags & RN_SELECTED) {
                 mtex.tint = C_SEL;

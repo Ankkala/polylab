@@ -848,8 +848,8 @@ static void add_tex_quad(mesh *m, double x0, double x1, double y0, uint32_t flag
     v3(b, x1, y0, 0);
     v3(c, x1, y0, 1);
     v3(d, x0, y0, 1);
-    add_tri(m, a, b, c, n, n, n, 0x808080u, flags | RN_TEXTURED, face);
-    add_tri(m, a, c, d, n, n, n, 0x808080u, flags | RN_TEXTURED, face);
+    add_tri(m, a, b, c, n, n, n, 0xFFFFFFu, flags | RN_TEXTURED, face);
+    add_tri(m, a, c, d, n, n, n, 0xFFFFFFu, flags | RN_TEXTURED, face);
     for (k = 0; k < 3; k++) {
         static const int i0[3] = {0, 1, 2}, i1[3] = {0, 2, 3};
         m->tris[m->ntris - 2].uv[k][0] = uv[i0[k]][0];

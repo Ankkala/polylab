@@ -90,6 +90,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `array count:, offset:, rotate: { axis:, degrees:, pivot: }` | copies of the selected faces |
 | `bridge` | two selected face regions (removed and tunnelled) or two edge loops |
 | `delete`, `dissolve`, `merge`, `weld`, `fill`, `gridFill`, `duplicate`, `flip` | |
+| `connect` | split each face between its two selected corners (select the two vertices): the way to pick which diagonal a quad is split along, keeping its UVs |
 | `subdivide cuts:`, `subsurf levels`, `solidify t`, `bisect z: 0, clear: 'inner'`, `spin`, `circularize` | |
 | `twist`, `taper`, `bend` | deform the selection along an axis |
 | `material 'name'`, `material.define 'name', color: [r, g, b]` | |

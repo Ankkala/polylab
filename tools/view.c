@@ -36,6 +36,18 @@ uint32_t material_color(int index) {
     return pal[(index - 1) % (int)(sizeof pal / sizeof pal[0])];
 }
 
+/* A textured material's color, which multiplies its texels: linear, so encoded to sRGB as the
+ * texels are. */
+static uint32_t texture_tint(const plob_material *mt) {
+    uint32_t c = 0;
+    int k;
+    for (k = 0; k < 3; k++) {
+        double x = mt->color[k] <= 0.0031308 ? mt->color[k] * 12.92 : 1.055 * pow(mt->color[k], 1 / 2.4) - 0.055;
+        c = c << 8 | (uint32_t)(x * 255 + 0.5);
+    }
+    return c;
+}
+
 uint32_t face_base_color(const plob_result *r, int material) {
     plob_material mt = plob_result_material(r, material);
     if (!mt.defined) return material_color(material);
@@ -136,6 +148,7 @@ static void add_object_tris(plob_result *r, int obj, int is_cur, const uint8_t *
             if (mt.animation == PLOB_ANIM_FRAMES && mt.frames[0].texture_index >= 0 && mt.frames[0].texture_index < ts->ntex) ti = mt.frames[0].texture_index;
             if (m.face_flags[f] & PLOB_FACE_HAS_UV) {
                 tr->flags |= RN_TEXTURED;
+                tr->color = texture_tint(&mt);
                 if (mt.alpha && !strcmp(mt.alpha, "add")) tr->flags |= RN_GLOW; /* additive: by its bright texels */
                 else if (material_see_through(&mt)) tr->flags |= RN_CUTOUT; /* 'blend' drawn as cutout too */
                 tr->tex = ti;

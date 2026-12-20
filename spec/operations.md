@@ -1617,6 +1617,21 @@ order as faces (their vertices) with template f; then f's corner list becomes T0
 cleared). Triangles of L stay as they are. The selection becomes the faces of L and all new faces.
 No groups.
 
+### connect
+
+`connect` — no parameters.
+
+Splits faces between selected vertices, as an editor's *connect* (Blender's J) does: the way to
+choose the diagonal a quad is split along, or to cut a polygon in two. L = need verts. For each
+face f that existed before the step, ascending: let its selected corners be those whose vertex is
+in L. With fewer than two, f is skipped; with more than two, the step fails with `topology`. With
+two, k1 < k2: skipped if they are neighbours (`k2 - k1 = 1`, or `k1 = 0` and `k2` is the last
+corner); otherwise SplitFace(f, k1, k2) (2.8), and when f has UVs both faces keep them: f's corners
+`k1 … k2` and the new face's `k2 … k1` take f's UV pairs of those corners, and both have
+*has-UV*. Fails with `topology` if no face was split.
+
+The selection becomes (edge kind) the new edges `(v(k1), v(k2))`.
+
 ### poke
 
 `poke offset`
@@ -1874,6 +1889,10 @@ faces of L get it.
 | alpha | one of `'opaque' \| 'cutout' \| 'blend' \| 'add'` | `'opaque'` | |
 | from | path (a material file) | none | |
 | params | record | none | |
+
+`color` and `emit` are linear RGB (as glTF's `baseColorFactor`): a color seen as `s` on screen
+is `s^2.2`, roughly (the sRGB curve). With a texture, the color multiplies the texture's texels
+(after they are decoded to linear); white leaves them as they are.
 
 `alpha` tells consumers how to draw the material: opaque (the texture's alpha ignored),
 alpha-tested (`'cutout'`: sprite cards, fences), blended by the texture's alpha (`'blend'`), or
