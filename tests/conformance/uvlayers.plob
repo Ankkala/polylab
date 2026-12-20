@@ -1,0 +1,42 @@
+plob3d 0.1
+# Conformance: UV layers. uv.layer makes a layer the one UV operations write (mirror editing maps
+# its mirror images there too); operations carry every layer like the default UVs (connect,
+# triangulate, duplicate, flip, mirror); a frame shows a layer; a bake samples a source at time 0,
+# in frame 0's layer.
+texture 'colors', file: 'images/colors16.png', size: [16, 16]
+texture 'out', size: [16, 16]
+material.define 'page', texture: 'colors'
+material.animate 'page', frames: map(range(4), k => { duration: 0.1, uv: ['b', 'default'][k % 2] })
+material.define 'dst', texture: 'out'
+symmetry 'x'
+add.cube size: [2, 1, 1]
+material 'page'
+uv.box
+uv.layer 'b'
+select.faces where: f => f.normal.x > 0.5
+uv.fit pixels: [8, 8, 16, 16]                     # the -x side too
+select.faces normal: '+z'
+uv.fit pixels: [0, 8, 8, 16]
+uv.layer 'default'
+symmetry 'none'
+select.verts where: v => v.y < 0 and v.x * v.z > 0, expect: 2
+connect
+add.circle segments: 5, fill: 'ngon', at: [0, 3, 0]
+material 'page'
+uv.planar
+uv.layer 'b'
+uv.planar
+uv.move [0.5, 0.5]
+uv.layer 'default'
+triangulate
+duplicate
+flip
+move [0, 0, -0.5]
+select.faces where: f => f.y > 2
+mirror 'y', at: 4.5, selected: true
+object 'low'
+add.plane size: [2, 1], at: [0, 0, 0.6]
+material 'dst'
+uv.fit rect: [0, 0, 1, 1]
+bake 'out', from: 'main', map: 'albedo', padding: 0
+select.none

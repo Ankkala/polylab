@@ -329,8 +329,8 @@ void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
         for (k = 0; k < r->u.r->n; k++) {
             const char *key = r->u.r->keys[k];
             if (strcmp(key, "duration") && strcmp(key, "offset") && strcmp(key, "scale") && strcmp(key, "rotate") && strcmp(key, "matrix") &&
-                strcmp(key, "texture"))
-                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, texture)", i, key);
+                strcmp(key, "texture") && strcmp(key, "uv"))
+                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, texture, uv)", i, key);
         }
         v = frame_field(r, "duration");
         if (!v || v->k != V_NUM || !(v->u.n > 0)) pl_fail(c, "arguments", "frame %d needs duration: (seconds, above 0)", i);
@@ -373,6 +373,11 @@ void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
         f->matrix[3] = L[2] * W / H;
         f->matrix[4] = L[3];
         f->matrix[5] = t[1] / H;
+        f->uv_layer = 0;
+        if ((v = frame_field(r, "uv")) != NULL) {
+            if (v->k != V_STR || !*v->u.s) pl_fail(c, "arguments", "frame %d: uv is a UV layer's name", i);
+            f->uv_layer = pl_uv_layer(c, v->u.s, 1);
+        }
         f->texture_index = -1;
         if ((v = frame_field(r, "texture")) != NULL) {
             if (v->k != V_STR) pl_fail(c, "arguments", "frame %d: texture is a texture's name", i);
@@ -408,6 +413,61 @@ static ivec shading_faces(pl_ctx *c, const char *what) {
     memset(&fs, 0, sizeof fs);
     for (i = 0; i < m->nf; i++) iv_push(&c->scratch, &fs, i);
     return fs;
+}
+
+/* paint color, alpha: (spec/operations.md): the corners of the selected faces, or of the faces at the
+ * selected vertices; with mirror editing, their mirror images too. */
+static void paint_corner(mesh *m, int f, int k, const double *rgba) {
+    int j;
+    if (!(m->fflags[f] & FF_HAS_COLOR)) { /* first paint: the face's corners start white */
+        for (j = 0; j < 4 * m->fn[f]; j++) m->ccol[4 * m->fc[f] + j] = 1;
+        m->fflags[f] |= FF_HAS_COLOR;
+    }
+    for (j = 0; j < 4; j++) m->ccol[4 * (m->fc[f] + k) + j] = rgba[j];
+}
+
+void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    v3 col = opt_vec3(c, "color", V3(1, 1, 1));
+    double rgba[4];
+    int i, k, *twin = NULL;
+    rgba[0] = col.x;
+    rgba[1] = col.y;
+    rgba[2] = col.z;
+    rgba[3] = opt_num(c, "alpha", 1);
+    for (k = 0; k < 4; k++)
+        if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
+    if (c->sym_axis >= 0) {
+        twin = PL_NEW(A, int, m->nv + 1);
+        mesh_adj(m);
+        pl_mirror_twins(c, c->sym_axis, c->sym_at, twin);
+    }
+    if (sel_count(m) > 0 && m->selkind != K_FACE) { /* vertices: their corners, on every face */
+        ivec vs = need_verts(c, "paint");
+        uint8_t *on = PL_NEW(A, uint8_t, m->nv + 1);
+        for (i = 0; i < vs.n; i++) {
+            on[vs.a[i]] = 1;
+            if (twin && twin[vs.a[i]] >= 0) on[twin[vs.a[i]]] = 1;
+        }
+        for (i = 0; i < m->nf; i++)
+            for (k = 0; k < m->fn[i]; k++)
+                if (on[mesh_fv(m, i, k)]) paint_corner(m, i, k, rgba);
+    } else { /* faces: all their corners (every face when nothing is selected) */
+        ivec fs = shading_faces(c, "paint");
+        uint8_t *on = PL_NEW(A, uint8_t, m->nf + 1);
+        for (i = 0; i < fs.n; i++) {
+            on[fs.a[i]] = 1;
+            if (twin) {
+                int h = pl_mirror_face(m, twin, fs.a[i]);
+                if (h >= 0) on[h] = 1;
+            }
+        }
+        for (i = 0; i < m->nf; i++)
+            if (on[i])
+                for (k = 0; k < m->fn[i]; k++) paint_corner(m, i, k, rgba);
+    }
+    mesh_touch(m);
 }
 
 void op_smooth(pl_ctx *c, const value *a, const uint8_t *g) {

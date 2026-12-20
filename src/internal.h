@@ -168,7 +168,8 @@ PLOB_INTERNAL v3 m3_apply(m3 r, v3 p);
 enum { K_NONE = 0, K_VERT = 1, K_EDGE = 2, K_FACE = 3 };
 
 /* Face flags */
-enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4 };
+enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4, FF_HAS_COLOR = 8 };
+#define FF_CORNER (FF_HAS_UV | FF_HAS_COLOR) /* the corner attributes, which travel together */
 /* Edge attribute flags */
 enum { EA_SHARP = 1, EA_SEAM = 2, EA_CREASE = 4 };
 
@@ -192,6 +193,10 @@ typedef struct mesh {
     int nc, capc;     /* corner pool; may hold garbage until mesh_compact_corners */
     int *cv;          /* vertex of corner */
     double *cuv;      /* 2 per corner, valid when the face has FF_HAS_UV */
+    double *ccol;     /* 4 per corner (linear RGBA), valid when the face has FF_HAS_COLOR */
+    int nuvl;         /* UV layers stored: luv[1 .. nuvl-1] (layer 0, 'default', is cuv); 0 or 1: none */
+    double **luv;     /* 2 per corner per other layer, valid where the face's fuvl bit is set */
+    uint32_t *fuvl;   /* per face: bit k (1 <= k <= 31) when it has UVs in layer k */
 
     int nw, capw;
     int *wire;        /* loose edges, 2 ints each (a < b) */
@@ -226,7 +231,19 @@ PLOB_INTERNAL void mesh_touch(mesh *m);                   /* topology changed: d
 PLOB_INTERNAL int mesh_add_vert(mesh *m, v3 p);
 /* Add a face; attributes copied from face `like` (or defaults when like < 0). */
 PLOB_INTERNAL int mesh_add_face(mesh *m, const int *verts, int n, int like);
-PLOB_INTERNAL void mesh_set_face_verts(mesh *m, int f, const int *verts, int n); /* drops UVs */
+PLOB_INTERNAL void mesh_set_face_verts(mesh *m, int f, const int *verts, int n); /* drops UVs and colors */
+/* Corner attributes (UVs and colors): a face's, saved; and put on face g, corner k taking the
+ * saved corner src[k] (src NULL: corner k), with the saved face's FF_HAS_UV / FF_HAS_COLOR. */
+typedef struct cattrs {
+    uint32_t has, layers;
+    int n, nuvl;
+    double *uv, *col, *luv; /* luv: 2 * n per layer 1 .. nuvl-1 */
+} cattrs;
+PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
+PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
+PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */
+PLOB_INTERNAL void mesh_ensure_uvl(mesh *m, int k);  /* storage for UV layer k (>= 1) */
+PLOB_INTERNAL void mesh_swap_uvl(mesh *m, int k);    /* exchange layer k with layer 0 (cuv, FF_HAS_UV) */
 PLOB_INTERNAL void mesh_add_wire(mesh *m, int a, int b);
 PLOB_INTERNAL void mesh_ensure_tagw(mesh *m, int ntags);
 PLOB_INTERNAL int mesh_face_has_tag(const mesh *m, int f, int tag);
@@ -595,6 +612,10 @@ typedef struct pl_ctx {
     const char **mats;
     int ntags, captags;
     const char **tags;
+    int nuvl, capuvl;
+    const char **uvls;  /* UV layer names; 0 is 'default' */
+    int uvl_active;     /* the layer UV operations write (`uv.layer`) */
+    int uvl_swapped;    /* during a UV step: the layer swapped into layer 0's place, or 0 */
     int capmatdefs;
     matdef *matdefs;  /* parallel to mats */
 
@@ -685,6 +706,7 @@ typedef struct pl_symmetry pl_symmetry;
 PLOB_INTERNAL pl_symmetry *pl_symmetry_begin(pl_ctx *c, int axis, double at);
 PLOB_INTERNAL void pl_symmetry_end(pl_ctx *c, pl_symmetry *s);
 PLOB_INTERNAL int pl_tag(pl_ctx *c, const char *name, int create);
+PLOB_INTERNAL int pl_uv_layer(pl_ctx *c, const char *name, int create); /* index in the layer table, or -1 */
 PLOB_INTERNAL void pl_set_group(pl_ctx *c, const char *name, int kind, const int *items, int n);
 PLOB_INTERNAL void pl_clear_groups(pl_ctx *c);
 

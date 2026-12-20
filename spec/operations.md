@@ -307,6 +307,11 @@ by Fs.
 or edge order) with the smallest squared distance, the first one winning ties (only a strictly
 smaller distance replaces the current best), is added to the result set.
 
+**NearestAll(points, candidates)**: for each point in list order, with `best` the smallest squared
+distance of a candidate, every candidate with squared distance `d <= best * (1 + 1e-9) + 1e-12`
+is added to the result set: elements at the same place (both sides of a card, a part laid on
+another) are all picked.
+
 ### 2.19 Touched parts
 
 The **touched parts** are the islands containing at least one vertex of SelVerts. The faces of the
@@ -804,7 +809,7 @@ not tested further. Then `where`, then `near`:
 - `where`: the predicate ([expressions.md](expressions.md), "Predicates and element views") is
   called for each remaining candidate in ascending order (edge order for edges), and keeps it when
   it returns true. An error in the predicate fails the step with the predicate's error code.
-- `near` (points): the remaining candidates are replaced by Nearest(points, candidates) (2.18),
+- `near` (points): the remaining candidates are replaced by NearestAll(points, candidates) (2.18),
   with `facedist2`, `edgedist2` or `vertdist2`. With no candidate left, a point adds nothing.
 
 ### select.faces
@@ -1613,8 +1618,9 @@ groups.
 
 L = need faces. For each face f of L in order with more than 3 corners: triangulate it
 ([output.md](output.md)) into triangles T0 … T(m-1) (corner indices of f); append T1 … T(m-1) in
-order as faces (their vertices) with template f; then f's corner list becomes T0 (*has-UV*
-cleared). Triangles of L stay as they are. The selection becomes the faces of L and all new faces.
+order as faces (their vertices) with template f; then f's corner list becomes T0. When f has
+UVs, every triangle takes f's UV pairs of its corners and has *has-UV*. Triangles of L stay as
+they are. The selection becomes the faces of L and all new faces.
 No groups.
 
 ### connect
@@ -1949,7 +1955,11 @@ one of `scroll` and `frames` is given (`arguments`).
   scale, then rotate the UVs counter-clockwise as the image is seen (v down), then offset
   (`KHR_texture_transform`'s order and direction; the texture appears turned clockwise). Optionally `texture`, a declared texture (`unknown-texture`) shown during that
   frame instead of the material's (not for a material made from a material file, which has no
-texture to replace: `arguments`). Other keys, or both `matrix` and offset/scale/rotate, are
+texture to replace: `arguments`). Optionally `uv`, a UV layer's name (made if new, see
+  `uv.layer`; not a name: `arguments`): during that frame each face shows its UVs in that layer
+  (its default UVs where it has none there), under the frame's transform. A game's flipbook that
+  gives every frame the polygon's corners on the page is one layer per frame, each mapped with
+  `uv.set`. Other keys, or both `matrix` and offset/scale/rotate, are
   `arguments`; 1 to 4096 frames. At time t the frame whose span holds `t mod (Σ durations)`
   applies (frames in order, each span from the sum of the durations before it).
 - **pixels**: `scroll`, `offset`, `c` and `f` are in pixels of the material's texture (which
@@ -1972,6 +1982,27 @@ consumer's clock: an engine may run a material faster or slower (a tank's treads
 
 L = need faces. `tag` appends the tag to the tag table if new and gives it to the faces of L.
 `untag` fails with `unknown-tag` if the tag doesn't exist, else removes it from the faces of L.
+
+### paint
+
+`paint color, alpha:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| color | [r, g, b] (linear, 0..1) | | pos, req |
+| alpha | number (0..1) | 1 | |
+
+Colors corners (model.md, corner attributes) with `(r, g, b, alpha)`. Fails with `arguments` if a
+component is outside 0..1. **Faces**: when the selection kind is *face*, or nothing is selected
+(then every face), every corner of those faces. **Vertices**: when the selection kind is *vert* or
+*edge*, SelVerts (V): every corner, of any face, whose vertex is in V. With mirror editing on
+(`symmetry`), the mirror images are painted too: the mirror face (2.23) of each painted face, or
+the mirror twin (2.22) of each vertex of V. Faces are taken in ascending order; a face without
+*has-color* first gets white (1, 1, 1, 1) at all its corners, then *has-color*. The selection is
+unchanged.
+
+Painting faces gives each face one flat color (a face's tint, or its lighting baked in);
+painting vertices colors them on every face around them, blending across the faces.
 
 ### smooth, flat
 
@@ -2229,6 +2260,21 @@ Packs the **islands** of L into the region at one texel density.
 - **Placement** at `k = lo_k`: every corner of an island at (x, y) (an instance uses its
   original's x, y and its own bounds) becomes
   `u = x0 + (x + (u - lo_u) * k) / tw`, `v = y0 + (y + (v - lo_v) * k) / th`.
+
+### uv.layer
+
+`uv.layer name`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| name | string | | pos, req |
+
+Makes the UV layer `name` the one the UV operations (`uv.*`, all but `uv.layer`) write from now
+on, appending it to the file's layer table if new (model.md); `'default'` is the first layer,
+the one written until a `uv.layer` step. Fails with `arguments` for an empty name or a 33rd
+layer. A UV step with layer k active runs on layer k as if it were the default layer: k's UVs
+and *has-UV* bits take the default layer's place for the step (mirror editing included), then
+go back. Other operations carry every layer, as they carry the UVs (model.md, corner attributes).
 
 ### uv.mirror
 

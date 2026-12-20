@@ -47,7 +47,22 @@ typedef struct bk_shade { /* a source triangle's shading data (source triangle o
     v3 t[3];            /* vertex tangents and the first corner's sign (spec/output.md) */
     double tw;
     double lu, lv;      /* |dP/du|, |dP/dv|: meters per UV unit (0: no UV area) */
+    double vc[3][4];    /* corner colors */
+    int has_vc;         /* the face has colors (else they are white, and not applied) */
 } bk_shade;
+
+/* A face corner's color: its corner color, or white. */
+static void bk_corner_color(const mesh *m, int f, int ci, double *out) {
+    int j;
+    for (j = 0; j < 4; j++) out[j] = (m->fflags[f] & FF_HAS_COLOR) ? m->ccol[4 * ci + j] : 1;
+}
+
+/* The corner colors (4 per corner, 3 corners) at barycentric (w0, w1, w2): rgb; *a is multiplied by
+ * the alpha. */
+static v3 bk_vcolor(const double *vc, double w0, double w1, double w2, double *a) {
+    *a *= vc[3] * w0 + vc[7] * w1 + vc[11] * w2;
+    return V3(vc[0] * w0 + vc[4] * w1 + vc[8] * w2, vc[1] * w0 + vc[5] * w1 + vc[9] * w2, vc[2] * w0 + vc[6] * w1 + vc[10] * w2);
+}
 
 typedef struct bk_level {
     int w, h;
@@ -80,6 +95,8 @@ typedef struct bk_low { /* an owner triangle */
     v3 tu, tv;          /* dP/du and dP/dv, up to a positive factor (owning triangles only) */
     int tex;
     v3 color, emit;
+    double vc[3][4];    /* corner colors */
+    int has_vc;
 } bk_low;
 
 typedef struct bk_entry { /* an owner triangle at one tile offset, with its sample bounds */
@@ -1046,7 +1063,17 @@ static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
                 if (k == 0) S->tw = rt.tangents[4 * cmap[ci] + 3];
                 S->uv[2 * k] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci] : 0;
                 S->uv[2 * k + 1] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci + 1] : 0;
+                {
+                    const matdef *md = &c->matdefs[m->fmat[f]];
+                    int l = md->anim == PLOB_ANIM_FRAMES ? md->frames[0].uv_layer : 0;
+                    if (l > 0 && l < m->nuvl && (m->fuvl[f] >> l & 1)) { /* time 0 shows frame 0's UV layer */
+                        S->uv[2 * k] = m->luv[l][2 * ci];
+                        S->uv[2 * k + 1] = m->luv[l][2 * ci + 1];
+                    }
+                }
                 if (m->fflags[f] & FF_HAS_UV) bk_uv_at0(&c->matdefs[m->fmat[f]], &S->uv[2 * k]);
+                bk_corner_color(m, f, ci, S->vc[k]);
+                S->has_vc = (m->fflags[f] & FF_HAS_COLOR) != 0;
                 if (first) {
                     lo[0] = hi[0] = p[k].x;
                     lo[1] = hi[1] = p[k].y;
@@ -1147,6 +1174,8 @@ static int bk_prepare_owners(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
                 if (k == 0) L->tw = rt.tangents[4 * cmap[ci] + 3];
                 L->uv[2 * k] = m->cuv[2 * ci];
                 L->uv[2 * k + 1] = m->cuv[2 * ci + 1];
+                bk_corner_color(m, f, ci, L->vc[k]);
+                L->has_vc = (m->fflags[f] & FF_HAS_COLOR) != 0;
                 if (!(dm_abs(L->uv[2 * k]) <= BK_MAX_UV && dm_abs(L->uv[2 * k + 1]) <= BK_MAX_UV)) {
                     pl_free(ent);
                     if (err && errlen) snprintf(err, errlen, "owner face %d has UVs outside -65536..65536", f);
@@ -1357,6 +1386,7 @@ static void bk_find_surface(const plob_baker *b, const bk_low *L, const double *
         }
         sf->emit = S->emit;
         if (S->mf >= 0) bk_mat_surface(b, S, w0, hit.u, hit.v, u, v, L->foot, sf);
+        if (S->has_vc) sf->albedo = v3_mul(sf->albedo, bk_vcolor(&S->vc[0][0], w0, hit.u, hit.v, &sf->opac)); /* corner colors multiply */
     } else {
         sf->h = P;
         sf->g = L->gn;
@@ -1368,6 +1398,7 @@ static void bk_find_surface(const plob_baker *b, const bk_low *L, const double *
         sf->metal = L->metal;
         sf->opac = 1;
         sf->hmat = 0;
+        if (L->has_vc) sf->albedo = v3_mul(sf->albedo, bk_vcolor(&L->vc[0][0], w[0], w[1], w[2], &sf->opac)); /* corner colors multiply */
     }
 }
 
@@ -1407,6 +1438,10 @@ static v3 bk_bounce(const plob_baker *b, const bk_hit *hit, v3 Lr, double x1, do
                 bk_chan_sample(&M->ch[PLOB_CH_EMISSION], u, v, 0, x);
                 emit = M->ch[PLOB_CH_EMISSION].nc == 1 ? V3(x[0], x[0], x[0]) : V3(x[0], x[1], x[2]);
             }
+        }
+        if (S->has_vc) {
+            double a = 1;
+            albedo = v3_mul(albedo, bk_vcolor(&S->vc[0][0], w0, hit->u, hit->v, &a));
         }
         return v3_add(v3_mul(albedo, light), emit);
     }

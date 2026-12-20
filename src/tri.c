@@ -278,7 +278,8 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
     v3 *cn = PL_NEW(A, v3, m->nc + 1);
     int ntris = 0, f, k, nv = 0;
     int *tri, *tface;
-    double *pos, *nor, *uv;
+    double *pos, *nor, *uv, *col, **luv;
+    int any_col = 0, nl = m->nuvl > 1 ? m->nuvl : 1, l;
     int *src;
     int *head = PL_NEW(A, int, m->nv + 1), *nextv = PL_NEW(A, int, m->nc + 1);
     signed char *hand = PL_NEW(A, signed char, m->nc + 1), *fhand = PL_NEW(A, signed char, m->nf + 1);
@@ -290,18 +291,33 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
     pos = PL_NEW(A, double, 3 * m->nc + 3);
     nor = PL_NEW(A, double, 3 * m->nc + 3);
     uv = PL_NEW(A, double, 2 * m->nc + 2);
+    col = PL_NEW(A, double, 4 * m->nc + 4);
+    luv = PL_NEW(A, double *, nl);
+    luv[0] = uv;
+    for (l = 1; l < nl; l++) luv[l] = PL_NEW(A, double, 2 * m->nc + 2);
     src = PL_NEW(A, int, m->nc + 1);
     for (f = 0; f < m->nf; f++) {
         for (k = 0; k < m->fn[f]; k++) {
             int ci = m->fc[f] + k, v = m->cv[ci], j, found = -1;
-            double u0 = 0, u1 = 0;
+            double u0 = 0, u1 = 0, cc[4] = {1, 1, 1, 1};
             if (m->fflags[f] & FF_HAS_UV) {
                 u0 = m->cuv[2 * ci];
                 u1 = m->cuv[2 * ci + 1];
             }
+            if (m->fflags[f] & FF_HAS_COLOR) {
+                memcpy(cc, m->ccol + 4 * ci, sizeof cc);
+                any_col = 1;
+            }
             for (j = head[v]; j >= 0; j = nextv[j])
                 if (nor[3 * j] == cn[ci].x && nor[3 * j + 1] == cn[ci].y && nor[3 * j + 2] == cn[ci].z &&
-                    uv[2 * j] == u0 && uv[2 * j + 1] == u1 && hand[j] == fhand[f]) {
+                    uv[2 * j] == u0 && uv[2 * j + 1] == u1 && hand[j] == fhand[f] && col[4 * j] == cc[0] && col[4 * j + 1] == cc[1] &&
+                    col[4 * j + 2] == cc[2] && col[4 * j + 3] == cc[3]) {
+                    int same = 1;
+                    for (l = 1; l < nl && same; l++) {
+                        int has = (m->fuvl[f] >> l) & 1;
+                        same = luv[l][2 * j] == (has ? m->luv[l][2 * ci] : 0) && luv[l][2 * j + 1] == (has ? m->luv[l][2 * ci + 1] : 0);
+                    }
+                    if (!same) continue;
                     found = j;
                     break;
                 }
@@ -316,6 +332,12 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
                 nor[3 * found + 2] = cn[ci].z;
                 uv[2 * found] = u0;
                 uv[2 * found + 1] = u1;
+                memcpy(col + 4 * found, cc, sizeof cc);
+                for (l = 1; l < nl; l++) {
+                    int has = (m->fuvl[f] >> l) & 1;
+                    luv[l][2 * found] = has ? m->luv[l][2 * ci] : 0;
+                    luv[l][2 * found + 1] = has ? m->luv[l][2 * ci + 1] : 0;
+                }
                 hand[found] = fhand[f];
                 nextv[found] = head[v];
                 head[v] = found;
@@ -342,6 +364,10 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
     o->positions = pos;
     o->normals = nor;
     o->uvs = uv;
+    o->colors = col;
+    o->has_colors = any_col;
+    o->nuv_layers = nl;
+    o->layer_uvs = (const double *const *)luv;
     o->source_vert = src;
     o->ntris = ntris;
     o->indices = tri;

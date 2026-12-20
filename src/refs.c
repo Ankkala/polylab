@@ -385,6 +385,7 @@ static int import_material(import_ctx *I, int mt) {
         for (i = 0; i < src->nframes; i++) {
             def.frames[i] = src->frames[i];
             def.frames[i].texture_index = src->frames[i].texture_index >= 0 ? import_texture(I, src->frames[i].texture_index) : -1;
+            def.frames[i].uv_layer = pl_uv_layer(c, I->rc->uvls[src->frames[i].uv_layer], 1);
         }
     }
     def.mat_borrowed = src->mat != NULL;
@@ -401,6 +402,7 @@ static int import_material(import_ctx *I, int mt) {
                    d->nframes == def.nframes;
         for (i = 0; same && i < d->nframes; i++)
             same = d->frames[i].duration == def.frames[i].duration && d->frames[i].texture_index == def.frames[i].texture_index &&
+                   d->frames[i].uv_layer == def.frames[i].uv_layer &&
                    !memcmp(d->frames[i].matrix, def.frames[i].matrix, sizeof def.frames[i].matrix);
         for (i = 0; same && i < d->nparams; i++)
             same = !strcmp(d->pnames[i], def.pnames[i]) && d->pncomp[i] == def.pncomp[i] && !memcmp(&d->pvals[3 * i], &def.pvals[3 * i], 3 * sizeof(double));
@@ -429,9 +431,22 @@ static void append_mesh(import_ctx *I, const mesh *m, const double *M, int *adde
             int sc = m->fc[f] + (flip ? (n - k) % n : k);
             d->cuv[2 * (d->fc[nf] + k)] = m->cuv[2 * sc];
             d->cuv[2 * (d->fc[nf] + k) + 1] = m->cuv[2 * sc + 1];
+            memcpy(d->ccol + 4 * (d->fc[nf] + k), m->ccol + 4 * sc, sizeof(double) * 4);
         }
         for (k = 0; k < I->rc->ntags; k++)
             if (mesh_face_has_tag(m, f, k)) mesh_face_set_tag(d, nf, I->tagmap[k], 1);
+        d->fuvl[nf] = 0;
+        for (k = 1; k < m->nuvl; k++) /* other UV layers, by name in this run's table */
+            if (m->fuvl[f] & (1u << k)) {
+                int dl = pl_uv_layer(c, I->rc->uvls[k], 1), j;
+                mesh_ensure_uvl(d, dl);
+                for (j = 0; j < n; j++) {
+                    int sc = m->fc[f] + (flip ? (n - j) % n : j);
+                    d->luv[dl][2 * (d->fc[nf] + j)] = m->luv[k][2 * sc];
+                    d->luv[dl][2 * (d->fc[nf] + j) + 1] = m->luv[k][2 * sc + 1];
+                }
+                d->fuvl[nf] |= 1u << dl;
+            }
         (*added_faces)++;
     }
     for (i = 0; i < m->nw; i++) mesh_add_wire(d, vmap[m->wire[2 * i]], vmap[m->wire[2 * i + 1]]);
@@ -559,7 +574,8 @@ plob_result *plob_result_instance_result(const plob_result *r, int obj) {
 
 typedef struct flatb {
     int nv, capv, nt, capt, nmat, capmat;
-    double *pos, *nor, *uv, *tan;
+    double *pos, *nor, *uv, *tan, *col;
+    int has_col;
     int *idx, *tmat, *tobj;
     const char **mats;
 } flatb;
@@ -594,6 +610,7 @@ static void flat_add(flatb *F, plob_result *r, const double *M, int top) {
         }
         plob_result_object_tris(r, i, &tr);
         plob_result_object_mesh(r, i, &m);
+        if (tr.has_colors) F->has_col = 1;
         mmap = (int *)pl_realloc(NULL, sizeof(int) * (size_t)(m.nmaterials + 1));
         for (k = 0; k < m.nmaterials; k++) mmap[k] = flat_material(F, m.materials[k]);
         if (F->nv + tr.nverts > F->capv) {
@@ -601,6 +618,7 @@ static void flat_add(flatb *F, plob_result *r, const double *M, int top) {
             F->pos = (double *)pl_realloc(F->pos, sizeof(double) * 3 * (size_t)F->capv);
             F->nor = (double *)pl_realloc(F->nor, sizeof(double) * 3 * (size_t)F->capv);
             F->uv = (double *)pl_realloc(F->uv, sizeof(double) * 2 * (size_t)F->capv);
+            F->col = (double *)pl_realloc(F->col, sizeof(double) * 4 * (size_t)F->capv);
             F->tan = (double *)pl_realloc(F->tan, sizeof(double) * 4 * (size_t)F->capv);
         }
         for (v = 0; v < tr.nverts; v++) {
@@ -614,6 +632,7 @@ static void flat_add(flatb *F, plob_result *r, const double *M, int top) {
             T[0] = tt.x, T[1] = tt.y, T[2] = tt.z, T[3] = tg[3] * sg;
             F->uv[2 * F->nv] = tr.uvs[2 * v];
             F->uv[2 * F->nv + 1] = tr.uvs[2 * v + 1];
+            memcpy(F->col + 4 * F->nv, tr.colors + 4 * v, sizeof(double) * 4);
             F->nv++;
         }
         if (F->nt + tr.ntris > F->capt) {
@@ -656,6 +675,7 @@ void plob_result_flatten(plob_result *r, plob_flat *out) {
         FLAT_KEEP(double, F.pos, 3 * F.nv);
         FLAT_KEEP(double, F.nor, 3 * F.nv);
         FLAT_KEEP(double, F.uv, 2 * F.nv);
+        FLAT_KEEP(double, F.col, 4 * F.nv);
         FLAT_KEEP(double, F.tan, 4 * F.nv);
         FLAT_KEEP(int, F.idx, 3 * F.nt);
         FLAT_KEEP(int, F.tmat, F.nt);
@@ -668,6 +688,14 @@ void plob_result_flatten(plob_result *r, plob_flat *out) {
         f->tris.positions = F.pos;
         f->tris.normals = F.nor;
         f->tris.uvs = F.uv;
+        f->tris.colors = F.col;
+        f->tris.has_colors = F.has_col;
+        {
+            const double **lp = PL_NEW(A, const double *, 1);
+            lp[0] = F.uv;
+            f->tris.nuv_layers = 1;
+            f->tris.layer_uvs = lp;
+        }
         f->tris.tangents = F.tan;
         f->tris.source_vert = neg;
         f->tris.ntris = F.nt;

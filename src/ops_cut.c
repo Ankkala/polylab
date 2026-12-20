@@ -672,7 +672,7 @@ static void subsurf_once(pl_ctx *c, const uint8_t *fin) {
                 q[3] = eid[cedges[i][(k + n - 1) % n]];
                 if (k == 0) {
                     mesh_set_face_verts(m, i, q, 4);
-                    m->fflags[i] &= ~(uint32_t)FF_HAS_UV;
+                    m->fflags[i] &= ~(uint32_t)FF_CORNER;
                 } else mesh_add_face(m, q, 4, i);
             }
         }

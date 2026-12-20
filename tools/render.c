@@ -1794,6 +1794,14 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
         }
         msurf.flag = (uint8_t)(F_GEOM | ((T->flags & RN_SELECTED) ? F_SEL : 0));
         mtex.flag = msurf.flag;
+        if ((T->flags & RN_VCOLOR) && !(T->flags & (RN_SELECTED | RN_ERROR)))
+            for (k = 0; k < 3; k++) { /* the corner colors multiply the shaded color */
+                double vc[3];
+                unpack(T->vcolor[k], vc);
+                col[k][0] = col[k][0] * vc[0] / 255;
+                col[k][1] = col[k][1] * vc[1] / 255;
+                col[k][2] = col[k][2] * vc[2] / 255;
+            }
         nv = project_tri(V, T->p, (const double(*)[3])col, textured ? (const double(*)[2])T->uv : NULL, rv);
         if (!front)
             for (k = 0; k < nv; k++) rv[k].d -= BACK_BIAS;

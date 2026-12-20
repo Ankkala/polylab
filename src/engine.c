@@ -141,6 +141,17 @@ int pl_tag(pl_ctx *c, const char *name, int create) {
     return c->ntags++;
 }
 
+int pl_uv_layer(pl_ctx *c, const char *name, int create) {
+    int i;
+    for (i = 0; i < c->nuvl; i++)
+        if (!strcmp(c->uvls[i], name)) return i;
+    if (!create) return -1;
+    if (c->nuvl == 32) pl_fail(c, "arguments", "at most 32 UV layers");
+    PL_RESERVE(const char *, c->uvls, c->capuvl, c->nuvl + 1);
+    c->uvls[c->nuvl] = pl_strndup(&c->keep, name, strlen(name));
+    return c->nuvl++;
+}
+
 /* ------------------------------------------------------------------ objects and textures */
 
 const mesh *pl_object_mesh(const pl_ctx *c, int obj) {
@@ -354,6 +365,14 @@ static void canonicalize(pl_ctx *c) {
     }
     for (i = 0; i < 2 * m->nc; i++)
         if (m->cuv[i] == 0) m->cuv[i] = 0;
+    for (i = 0; i < 4 * m->nc; i++)
+        if (m->ccol[i] == 0) m->ccol[i] = 0;
+    {
+        int k;
+        for (k = 1; k < m->nuvl; k++)
+            for (i = 0; i < 2 * m->nc; i++)
+                if (m->luv[k][i] == 0) m->luv[k][i] = 0;
+    }
     /* edge attributes live only as long as their edge (a face edge or a loose edge) */
     if (m->nea) {
         int k = 0;
@@ -375,7 +394,13 @@ static int moves_vertices(const char *op) {
 }
 
 /* The UV operations that map the selected faces: mirror editing maps their mirror faces too. */
-static int maps_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0; }
+static int maps_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0 && strcmp(op, "uv.layer") != 0; }
+/* UV operations write the active layer: it is swapped into layer 0's place around them */
+static int writes_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.layer") != 0; }
+static void uvl_restore(pl_ctx *c) {
+    if (c->uvl_swapped) mesh_swap_uvl(&c->m, c->uvl_swapped);
+    c->uvl_swapped = 0;
+}
 
 static int run_step(pl_ctx *c, const stmt *s) {
     int n;
@@ -384,6 +409,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
     c->cur = s;
     c->step = s->step;
     if (setjmp(c->jb) != 0) {
+        uvl_restore(c);
         pl_arena_free(&c->scratch);
         return 0;
     }
@@ -400,9 +426,15 @@ static int run_step(pl_ctx *c, const stmt *s) {
         return c->nerrors == 0;
     }
     if (c->sym_axis >= 0 && moves_vertices(d->name)) sym = pl_symmetry_begin(c, c->sym_axis, c->sym_at);
+    if (c->uvl_active > 0 && writes_uvs(d->name)) {
+        mesh_ensure_uvl(&c->m, c->uvl_active);
+        mesh_swap_uvl(&c->m, c->uvl_active);
+        c->uvl_swapped = c->uvl_active;
+    }
     d->run(c, s->bound, s->given);
     if (sym) pl_symmetry_end(c, sym);
     else if (c->sym_axis >= 0 && maps_uvs(d->name)) pl_symmetry_uvs(c, c->sym_axis, c->sym_at);
+    uvl_restore(c);
     canonicalize(c);
     validate_mesh(c, 0);
     pl_arena_free(&c->scratch);
@@ -413,6 +445,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
 static int final_object(pl_ctx *c, int obj) {
     if (setjmp(c->jb) != 0) return 0;
     pl_switch_object(c, obj);
+    if (c->nuvl > 1) mesh_ensure_uvl(&c->m, c->nuvl - 1); /* every layer readable through the API */
     if (c->m.nv) validate_mesh(c, 1);
     pl_arena_free(&c->scratch);
     return 1;
@@ -434,6 +467,8 @@ static void ctx_init(pl_ctx *c, const program *p) {
     pl_add_object(c, "main");
     c->curobj = 0;
     pl_material(c, "default");
+    PL_RESERVE(const char *, c->uvls, c->capuvl, 1);
+    c->uvls[c->nuvl++] = "default";
     c->max_tris = -1;
     c->sym_axis = -1;
 }
@@ -648,6 +683,11 @@ static void fill_mesh(const plob_result *r, const mesh *m, plob_mesh *o) {
     o->nselected_edges = m->nes;
     o->selected_edges = m->esel;
     o->corner_uvs = m->cuv;
+    o->corner_colors = m->ccol;
+    o->nuv_layers = m->nuvl > 1 ? m->nuvl : 1;
+    o->uv_layer_names = r->c.uvls;
+    o->corner_uv_layers = m->luv;
+    o->face_uv_layers = m->fuvl;
 }
 
 /* result object index -> c.objs index (-1: out of range) */
@@ -1091,6 +1131,17 @@ const char *plob_result_hash(plob_result *r) {
                     ph_f64(&h, m->cuv[2 * (m->fc[i] + k)]);
                     ph_f64(&h, m->cuv[2 * (m->fc[i] + k) + 1]);
                 }
+            if (m->fflags[i] & FF_HAS_COLOR)
+                for (k = 0; k < 4 * m->fn[i]; k++) ph_f64(&h, m->ccol[4 * m->fc[i] + k]);
+            if (m->fuvl[i]) { /* UVs in other layers */
+                int l;
+                ph_u32(&h, m->fuvl[i]);
+                for (l = 1; l < m->nuvl; l++)
+                    if (m->fuvl[i] & (1u << l)) {
+                        ph_str(&h, c->uvls[l]);
+                        for (k = 0; k < 2 * m->fn[i]; k++) ph_f64(&h, m->luv[l][2 * m->fc[i] + k]);
+                    }
+            }
         }
         ph_u32(&h, (uint32_t)m->nw);
         for (i = 0; i < 2 * m->nw; i++) ph_u32(&h, (uint32_t)m->wire[i]);
@@ -1141,6 +1192,7 @@ const char *plob_result_hash(plob_result *r) {
                 ph_f64(&h, md->frames[k].duration);
                 for (t = 0; t < 6; t++) ph_f64(&h, md->frames[k].matrix[t]);
                 ph_str(&h, md->frames[k].texture_index >= 0 ? c->textures[md->frames[k].texture_index].name : "");
+                ph_str(&h, c->uvls[md->frames[k].uv_layer]);
             }
         }
         ph_str(&h, md->file ? md->file : "");

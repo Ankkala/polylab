@@ -79,7 +79,7 @@ static double finite_or_fail(pl_eval *E, double x, int line, int col) {
 enum {
     B_ABS, B_SQRT, B_HYPOT, B_MIN, B_MAX, B_FLOOR, B_CEIL, B_ROUND, B_TRUNC, B_SIGN, B_POW, B_EXP, B_LOG,
     B_SIND, B_COSD, B_TAND, B_ASIND, B_ACOSD, B_ATAND, B_ATAN2D, B_CLAMP, B_LERP, B_LEN, B_LENGTH, B_DOT,
-    B_CROSS, B_NORMALIZE, B_DIST, B_COUNT
+    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_COUNT
 };
 
 static const struct {
@@ -115,6 +115,8 @@ static const struct {
     {"cross", 2, 2, "cross(a, b)"},
     {"normalize", 1, 1, "normalize(vector)"},
     {"dist", 2, 2, "dist(a, b)"},
+    {"range", 1, 2, "range(n) or range(a, b)"},
+    {"map", 2, 2, "map(list, f)"},
 };
 
 static const struct {
@@ -185,6 +187,30 @@ static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, in
             r = b == B_MIN ? dm_min(r, v) : dm_max(r, v);
         }
         return vnum(r);
+    }
+    case B_RANGE: { /* whole numbers lo, lo + 1, ... below hi */
+        double lo = 0, hi = need_num(E, a[n - 1], line, col, "range's end");
+        value r;
+        int i, cnt;
+        if (n == 2) lo = need_num(E, a[0], line, col, "range's start");
+        if (lo != dm_floor(lo) || hi != dm_floor(hi)) eerr(E, line, col, "range takes whole numbers");
+        if (hi - lo > 65536) eerr(E, line, col, "range of more than 65536 numbers");
+        cnt = hi > lo ? (int)(hi - lo) : 0;
+        r = vlist_of(E->A, cnt);
+        for (i = 0; i < cnt; i++) r.u.l->items[i] = vnum(lo + i);
+        return r;
+    }
+    case B_MAP: { /* f(item), or f(item, index) for a function of two parameters */
+        value r, args[2];
+        int i, two = a[1].k == V_FUNC && a[1].u.fn->nparams == 2;
+        if (a[0].k != V_LIST) eerr(E, line, col, "map takes a list and a function: map(list, f)");
+        r = vlist_of(E->A, a[0].u.l->n);
+        for (i = 0; i < a[0].u.l->n; i++) {
+            args[0] = a[0].u.l->items[i];
+            args[1] = vnum(i);
+            r.u.l->items[i] = pl_call(E, a[1], args, two ? 2 : 1, line, col);
+        }
+        return r;
     }
     case B_LEN:
         if (a[0].k == V_LIST) return vnum(a[0].u.l->n);

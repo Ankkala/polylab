@@ -199,9 +199,14 @@ typedef struct plob_mesh {
     int nselected_edges;           /* when PLOB_EDGE: vertex pairs */
     const int *selected_edges;
     const double *corner_uvs;      /* 2 per corner, aligned with face_verts; valid for faces with PLOB_FACE_HAS_UV */
+    const double *corner_colors;   /* 4 per corner (linear RGBA); valid for faces with PLOB_FACE_HAS_COLOR (others are white) */
+    int nuv_layers;                /* UV layers: 1 + those made with uv.layer */
+    const char *const *uv_layer_names;   /* [0] is "default" (corner_uvs) */
+    double *const *corner_uv_layers;     /* [k], k >= 1: 2 per corner, valid where face_uv_layers has bit k; [0] unused */
+    const uint32_t *face_uv_layers;      /* per face: bit k when it has UVs in layer k (k >= 1) */
 } plob_mesh;
 
-enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2 };
+enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2, PLOB_FACE_HAS_COLOR = 8 };
 
 PLOB_API void plob_result_mesh(const plob_result *r, plob_mesh *out);
 PLOB_API void plob_result_object_mesh(const plob_result *r, int obj, plob_mesh *out);
@@ -229,6 +234,7 @@ typedef struct plob_uv_frame {
     double duration;           /* seconds */
     double matrix[6];          /* UV units: u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5 */
     int texture_index;         /* this frame's texture, or -1 for the material's */
+    int uv_layer;              /* the UV layer this frame shows (0, 'default', unless `uv:` names one) */
 } plob_uv_frame;
 enum { PLOB_ANIM_NONE = 0, PLOB_ANIM_SCROLL = 1, PLOB_ANIM_FRAMES = 2 };
 
@@ -294,6 +300,10 @@ typedef struct plob_tris {
     const double *positions;   /* 3 * nverts */
     const double *normals;     /* 3 * nverts, unit */
     const double *uvs;         /* 2 * nverts (zero where a face has no UVs) */
+    const double *colors;      /* 4 * nverts: linear RGBA corner colors (white where a face has none) */
+    int has_colors;            /* some face has PLOB_FACE_HAS_COLOR */
+    int nuv_layers;            /* as plob_mesh's (1 in plob_flat: the default layer only) */
+    const double *const *layer_uvs; /* [k]: 2 * nverts, layer k's UVs (zero where a face has none); [0] is uvs */
     const int *source_vert;    /* nverts: index into plob_mesh vertices */
     int ntris;
     const int *indices;        /* 3 * ntris, counter-clockwise from outside */
@@ -757,7 +767,8 @@ PLOB_INTERNAL v3 m3_apply(m3 r, v3 p);
 enum { K_NONE = 0, K_VERT = 1, K_EDGE = 2, K_FACE = 3 };
 
 /* Face flags */
-enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4 };
+enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4, FF_HAS_COLOR = 8 };
+#define FF_CORNER (FF_HAS_UV | FF_HAS_COLOR) /* the corner attributes, which travel together */
 /* Edge attribute flags */
 enum { EA_SHARP = 1, EA_SEAM = 2, EA_CREASE = 4 };
 
@@ -781,6 +792,10 @@ typedef struct mesh {
     int nc, capc;     /* corner pool; may hold garbage until mesh_compact_corners */
     int *cv;          /* vertex of corner */
     double *cuv;      /* 2 per corner, valid when the face has FF_HAS_UV */
+    double *ccol;     /* 4 per corner (linear RGBA), valid when the face has FF_HAS_COLOR */
+    int nuvl;         /* UV layers stored: luv[1 .. nuvl-1] (layer 0, 'default', is cuv); 0 or 1: none */
+    double **luv;     /* 2 per corner per other layer, valid where the face's fuvl bit is set */
+    uint32_t *fuvl;   /* per face: bit k (1 <= k <= 31) when it has UVs in layer k */
 
     int nw, capw;
     int *wire;        /* loose edges, 2 ints each (a < b) */
@@ -815,7 +830,19 @@ PLOB_INTERNAL void mesh_touch(mesh *m);                   /* topology changed: d
 PLOB_INTERNAL int mesh_add_vert(mesh *m, v3 p);
 /* Add a face; attributes copied from face `like` (or defaults when like < 0). */
 PLOB_INTERNAL int mesh_add_face(mesh *m, const int *verts, int n, int like);
-PLOB_INTERNAL void mesh_set_face_verts(mesh *m, int f, const int *verts, int n); /* drops UVs */
+PLOB_INTERNAL void mesh_set_face_verts(mesh *m, int f, const int *verts, int n); /* drops UVs and colors */
+/* Corner attributes (UVs and colors): a face's, saved; and put on face g, corner k taking the
+ * saved corner src[k] (src NULL: corner k), with the saved face's FF_HAS_UV / FF_HAS_COLOR. */
+typedef struct cattrs {
+    uint32_t has, layers;
+    int n, nuvl;
+    double *uv, *col, *luv; /* luv: 2 * n per layer 1 .. nuvl-1 */
+} cattrs;
+PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
+PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
+PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */
+PLOB_INTERNAL void mesh_ensure_uvl(mesh *m, int k);  /* storage for UV layer k (>= 1) */
+PLOB_INTERNAL void mesh_swap_uvl(mesh *m, int k);    /* exchange layer k with layer 0 (cuv, FF_HAS_UV) */
 PLOB_INTERNAL void mesh_add_wire(mesh *m, int a, int b);
 PLOB_INTERNAL void mesh_ensure_tagw(mesh *m, int ntags);
 PLOB_INTERNAL int mesh_face_has_tag(const mesh *m, int f, int tag);
@@ -1184,6 +1211,10 @@ typedef struct pl_ctx {
     const char **mats;
     int ntags, captags;
     const char **tags;
+    int nuvl, capuvl;
+    const char **uvls;  /* UV layer names; 0 is 'default' */
+    int uvl_active;     /* the layer UV operations write (`uv.layer`) */
+    int uvl_swapped;    /* during a UV step: the layer swapped into layer 0's place, or 0 */
     int capmatdefs;
     matdef *matdefs;  /* parallel to mats */
 
@@ -1274,6 +1305,7 @@ typedef struct pl_symmetry pl_symmetry;
 PLOB_INTERNAL pl_symmetry *pl_symmetry_begin(pl_ctx *c, int axis, double at);
 PLOB_INTERNAL void pl_symmetry_end(pl_ctx *c, pl_symmetry *s);
 PLOB_INTERNAL int pl_tag(pl_ctx *c, const char *name, int create);
+PLOB_INTERNAL int pl_uv_layer(pl_ctx *c, const char *name, int create); /* index in the layer table, or -1 */
 PLOB_INTERNAL void pl_set_group(pl_ctx *c, const char *name, int kind, const int *items, int n);
 PLOB_INTERNAL void pl_clear_groups(pl_ctx *c);
 
@@ -1428,6 +1460,8 @@ PLOB_INTERNAL void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flip(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_connect(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_paint(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_uv_layer(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_poke(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_circularize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_spin(pl_ctx *c, const value *a, const uint8_t *g);
@@ -2818,6 +2852,13 @@ void mesh_free(mesh *m) {
     pl_free(m->ftags);
     pl_free(m->cv);
     pl_free(m->cuv);
+    pl_free(m->ccol);
+    if (m->luv) {
+        int k;
+        for (k = 1; k < m->nuvl; k++) pl_free(m->luv[k]);
+        pl_free(m->luv);
+    }
+    pl_free(m->fuvl);
     pl_free(m->wire);
     pl_free(m->ea);
     pl_free(m->vsel);
@@ -2851,6 +2892,15 @@ void mesh_copy(mesh *dst, const mesh *src) {
     dst->nc = dst->capc = src->nc;
     DUP(int, cv, src->nc);
     DUP(double, cuv, src->nc * 2);
+    DUP(double, ccol, src->nc * 4);
+    DUP(uint32_t, fuvl, src->nf);
+    if (src->nuvl > 1) {
+        int k;
+        dst->nuvl = src->nuvl;
+        dst->luv = (double **)pl_realloc(NULL, sizeof(double *) * (size_t)src->nuvl);
+        dst->luv[0] = NULL;
+        for (k = 1; k < src->nuvl; k++) DUP(double, luv[k], src->nc * 2);
+    }
     dst->nw = dst->capw = src->nw;
     DUP(int, wire, src->nw * 2);
     dst->nea = dst->capea = src->nea;
@@ -2898,14 +2948,18 @@ int mesh_add_vert(mesh *m, v3 p) {
 }
 
 static int add_corners(mesh *m, const int *verts, int n) {
-    int start = m->nc;
+    int start = m->nc, k;
     int capc = m->capc;
     PL_RESERVE(int, m->cv, m->capc, m->nc + n);
     if (m->capc != capc) {
         m->cuv = (double *)pl_realloc(m->cuv, sizeof(double) * 2 * (size_t)m->capc);
+        m->ccol = (double *)pl_realloc(m->ccol, sizeof(double) * 4 * (size_t)m->capc);
+        for (k = 1; k < m->nuvl; k++) m->luv[k] = (double *)pl_realloc(m->luv[k], sizeof(double) * 2 * (size_t)m->capc);
     }
     memcpy(m->cv + start, verts, sizeof(int) * (size_t)n);
     memset(m->cuv + 2 * start, 0, sizeof(double) * 2 * (size_t)n);
+    memset(m->ccol + 4 * start, 0, sizeof(double) * 4 * (size_t)n);
+    for (k = 1; k < m->nuvl; k++) memset(m->luv[k] + 2 * start, 0, sizeof(double) * 2 * (size_t)n);
     m->nc += n;
     return start;
 }
@@ -2932,13 +2986,15 @@ int mesh_add_face(mesh *m, const int *verts, int n, int like) {
         m->fn = (int *)pl_realloc(m->fn, sizeof(int) * (size_t)m->capf);
         m->fmat = (int *)pl_realloc(m->fmat, sizeof(int) * (size_t)m->capf);
         m->fflags = (uint32_t *)pl_realloc(m->fflags, sizeof(uint32_t) * (size_t)m->capf);
+        m->fuvl = (uint32_t *)pl_realloc(m->fuvl, sizeof(uint32_t) * (size_t)m->capf);
         if (m->tagw) m->ftags = (uint64_t *)pl_realloc(m->ftags, sizeof(uint64_t) * (size_t)m->capf * (size_t)m->tagw);
     }
     m->fc[f] = add_corners(m, verts, n);
     m->fn[f] = n;
+    m->fuvl[f] = 0;
     if (like >= 0) {
         m->fmat[f] = m->fmat[like];
-        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_HAS_UV;
+        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_CORNER;
         if (m->tagw) memcpy(m->ftags + f * m->tagw, m->ftags + like * m->tagw, sizeof(uint64_t) * (size_t)m->tagw);
     } else {
         m->fmat[f] = 0;
@@ -2962,8 +3018,86 @@ void mesh_set_face_verts(mesh *m, int f, const int *verts, int n) {
         pl_free(tmp);
     }
     m->fn[f] = n;
-    m->fflags[f] &= ~(uint32_t)FF_HAS_UV;
+    m->fflags[f] &= ~(uint32_t)FF_CORNER;
+    m->fuvl[f] = 0;
     mesh_touch(m);
+}
+
+cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f) {
+    cattrs s;
+    int k;
+    s.has = m->fflags[f] & FF_CORNER;
+    s.layers = m->fuvl[f];
+    s.n = m->fn[f];
+    s.nuvl = m->nuvl;
+    s.uv = PL_NEW(A, double, 2 * s.n);
+    s.col = PL_NEW(A, double, 4 * s.n);
+    s.luv = PL_NEW(A, double, 2 * s.n * (s.nuvl > 1 ? s.nuvl : 1));
+    memcpy(s.uv, m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)s.n);
+    memcpy(s.col, m->ccol + 4 * m->fc[f], sizeof(double) * 4 * (size_t)s.n);
+    for (k = 1; k < s.nuvl; k++) memcpy(s.luv + 2 * s.n * k, m->luv[k] + 2 * m->fc[f], sizeof(double) * 2 * (size_t)s.n);
+    return s;
+}
+
+void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src) {
+    int k, j;
+    for (k = 0; k < m->fn[g]; k++) {
+        int sk = src ? src[k] : k, c = m->fc[g] + k;
+        for (j = 0; j < 2; j++) m->cuv[2 * c + j] = s->uv[2 * sk + j];
+        for (j = 0; j < 4; j++) m->ccol[4 * c + j] = s->col[4 * sk + j];
+        for (j = 1; j < s->nuvl && j < m->nuvl; j++) {
+            m->luv[j][2 * c] = s->luv[2 * s->n * j + 2 * sk];
+            m->luv[j][2 * c + 1] = s->luv[2 * s->n * j + 2 * sk + 1];
+        }
+    }
+    m->fflags[g] = (m->fflags[g] & ~(uint32_t)FF_CORNER) | s->has;
+    m->fuvl[g] = s->layers;
+}
+
+void mesh_swap_corners(mesh *m, int ca, int cb) {
+    int j;
+    for (j = 0; j < 2; j++) {
+        double t = m->cuv[2 * ca + j];
+        m->cuv[2 * ca + j] = m->cuv[2 * cb + j];
+        m->cuv[2 * cb + j] = t;
+    }
+    for (j = 0; j < 4; j++) {
+        double t = m->ccol[4 * ca + j];
+        m->ccol[4 * ca + j] = m->ccol[4 * cb + j];
+        m->ccol[4 * cb + j] = t;
+    }
+    for (j = 1; j < m->nuvl; j++) {
+        double t0 = m->luv[j][2 * ca], t1 = m->luv[j][2 * ca + 1];
+        m->luv[j][2 * ca] = m->luv[j][2 * cb];
+        m->luv[j][2 * ca + 1] = m->luv[j][2 * cb + 1];
+        m->luv[j][2 * cb] = t0;
+        m->luv[j][2 * cb + 1] = t1;
+    }
+}
+
+void mesh_ensure_uvl(mesh *m, int k) {
+    int j;
+    if (k < m->nuvl) return;
+    m->luv = (double **)pl_realloc(m->luv, sizeof(double *) * (size_t)(k + 1));
+    for (j = m->nuvl > 1 ? m->nuvl : 1; j <= k; j++) {
+        m->luv[j] = (double *)pl_realloc(NULL, sizeof(double) * 2 * (size_t)(m->capc > 0 ? m->capc : 1));
+        memset(m->luv[j], 0, sizeof(double) * 2 * (size_t)(m->capc > 0 ? m->capc : 1));
+    }
+    m->luv[0] = NULL;
+    m->nuvl = k + 1;
+}
+
+void mesh_swap_uvl(mesh *m, int k) {
+    double *t = m->cuv;
+    uint32_t bit = 1u << k;
+    int f;
+    m->cuv = m->luv[k];
+    m->luv[k] = t;
+    for (f = 0; f < m->nf; f++) {
+        int a = (m->fflags[f] & FF_HAS_UV) != 0, b = (m->fuvl[f] & bit) != 0;
+        m->fflags[f] = (m->fflags[f] & ~(uint32_t)FF_HAS_UV) | (b ? FF_HAS_UV : 0);
+        m->fuvl[f] = (m->fuvl[f] & ~bit) | (a ? bit : 0);
+    }
 }
 
 void mesh_add_wire(mesh *m, int a, int b) {
@@ -2996,7 +3130,8 @@ void mesh_face_set_tag(mesh *m, int f, int tag, int on) {
 void mesh_compact_corners(mesh *m) {
     int f, total = 0, k = 0;
     int *ncv;
-    double *nuv;
+    double *nuv, *ncol, *nluv[32];
+    int j;
     for (f = 0; f < m->nf; f++) total += m->fn[f];
     if (total == m->nc) {
         /* already compact only if faces are laid out in order */
@@ -3012,16 +3147,26 @@ void mesh_compact_corners(mesh *m) {
     }
     ncv = (int *)pl_realloc(NULL, sizeof(int) * (size_t)(total > 0 ? total : 1));
     nuv = (double *)pl_realloc(NULL, sizeof(double) * 2 * (size_t)(total > 0 ? total : 1));
+    ncol = (double *)pl_realloc(NULL, sizeof(double) * 4 * (size_t)(total > 0 ? total : 1));
+    for (j = 1; j < m->nuvl; j++) nluv[j] = (double *)pl_realloc(NULL, sizeof(double) * 2 * (size_t)(total > 0 ? total : 1));
     for (f = 0; f < m->nf; f++) {
         memcpy(ncv + k, m->cv + m->fc[f], sizeof(int) * (size_t)m->fn[f]);
         memcpy(nuv + 2 * k, m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)m->fn[f]);
+        memcpy(ncol + 4 * k, m->ccol + 4 * m->fc[f], sizeof(double) * 4 * (size_t)m->fn[f]);
+        for (j = 1; j < m->nuvl; j++) memcpy(nluv[j] + 2 * k, m->luv[j] + 2 * m->fc[f], sizeof(double) * 2 * (size_t)m->fn[f]);
         m->fc[f] = k;
         k += m->fn[f];
     }
     pl_free(m->cv);
     pl_free(m->cuv);
+    pl_free(m->ccol);
     m->cv = ncv;
     m->cuv = nuv;
+    m->ccol = ncol;
+    for (j = 1; j < m->nuvl; j++) {
+        pl_free(m->luv[j]);
+        m->luv[j] = nluv[j];
+    }
     m->nc = m->capc = total > 0 ? total : 1;
     m->nc = total;
     mesh_touch(m);
@@ -4477,7 +4622,7 @@ static double finite_or_fail(pl_eval *E, double x, int line, int col) {
 enum {
     B_ABS, B_SQRT, B_HYPOT, B_MIN, B_MAX, B_FLOOR, B_CEIL, B_ROUND, B_TRUNC, B_SIGN, B_POW, B_EXP, B_LOG,
     B_SIND, B_COSD, B_TAND, B_ASIND, B_ACOSD, B_ATAND, B_ATAN2D, B_CLAMP, B_LERP, B_LEN, B_LENGTH, B_DOT,
-    B_CROSS, B_NORMALIZE, B_DIST, B_COUNT
+    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_COUNT
 };
 
 static const struct {
@@ -4513,6 +4658,8 @@ static const struct {
     {"cross", 2, 2, "cross(a, b)"},
     {"normalize", 1, 1, "normalize(vector)"},
     {"dist", 2, 2, "dist(a, b)"},
+    {"range", 1, 2, "range(n) or range(a, b)"},
+    {"map", 2, 2, "map(list, f)"},
 };
 
 static const struct {
@@ -4583,6 +4730,30 @@ static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, in
             r = b == B_MIN ? dm_min(r, v) : dm_max(r, v);
         }
         return vnum(r);
+    }
+    case B_RANGE: { /* whole numbers lo, lo + 1, ... below hi */
+        double lo = 0, hi = need_num(E, a[n - 1], line, col, "range's end");
+        value r;
+        int i, cnt;
+        if (n == 2) lo = need_num(E, a[0], line, col, "range's start");
+        if (lo != dm_floor(lo) || hi != dm_floor(hi)) eerr(E, line, col, "range takes whole numbers");
+        if (hi - lo > 65536) eerr(E, line, col, "range of more than 65536 numbers");
+        cnt = hi > lo ? (int)(hi - lo) : 0;
+        r = vlist_of(E->A, cnt);
+        for (i = 0; i < cnt; i++) r.u.l->items[i] = vnum(lo + i);
+        return r;
+    }
+    case B_MAP: { /* f(item), or f(item, index) for a function of two parameters */
+        value r, args[2];
+        int i, two = a[1].k == V_FUNC && a[1].u.fn->nparams == 2;
+        if (a[0].k != V_LIST) eerr(E, line, col, "map takes a list and a function: map(list, f)");
+        r = vlist_of(E->A, a[0].u.l->n);
+        for (i = 0; i < a[0].u.l->n; i++) {
+            args[0] = a[0].u.l->items[i];
+            args[1] = vnum(i);
+            r.u.l->items[i] = pl_call(E, a[1], args, two ? 2 : 1, line, col);
+        }
+        return r;
     }
     case B_LEN:
         if (a[0].k == V_LIST) return vnum(a[0].u.l->n);
@@ -5775,6 +5946,8 @@ static const opdef OPS[] = {
     {"tag", op_tag, 0, "tag the selected faces", {{"name", T_STR, PR, 0}}},
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
+    {"paint", op_paint, 0, "color the selected faces, or the selected vertices on every face around them",
+        {{"color", T_VEC3, PR, 0}, {"alpha", T_NUM, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
     {"markSharp", op_mark_sharp, 0, "mark the selected edges sharp", {{"on", T_BOOL, POS, 0}}},
     {"markSeam", op_mark_seam, 0, "mark the selected edges as UV seams", {{"on", T_BOOL, POS, 0}}},
@@ -5792,6 +5965,7 @@ static const opdef OPS[] = {
         {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
         {"rect", T_RECT, 0, 0}, {"turn", T_BOOL, 0, 0}}},
+    {"uv.layer", op_uv_layer, 0, "make a UV layer (a UV map) the one UV operations write", {{"name", T_STR, PR, 0}}},
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
     {"uv.scale", op_uv_scale, 0, "scale UVs about the origin", {{"factor", T_NUM_OR_VEC2, PR, 0}}},
@@ -6020,6 +6194,17 @@ int pl_tag(pl_ctx *c, const char *name, int create) {
     return c->ntags++;
 }
 
+int pl_uv_layer(pl_ctx *c, const char *name, int create) {
+    int i;
+    for (i = 0; i < c->nuvl; i++)
+        if (!strcmp(c->uvls[i], name)) return i;
+    if (!create) return -1;
+    if (c->nuvl == 32) pl_fail(c, "arguments", "at most 32 UV layers");
+    PL_RESERVE(const char *, c->uvls, c->capuvl, c->nuvl + 1);
+    c->uvls[c->nuvl] = pl_strndup(&c->keep, name, strlen(name));
+    return c->nuvl++;
+}
+
 /* ------------------------------------------------------------------ objects and textures */
 
 const mesh *pl_object_mesh(const pl_ctx *c, int obj) {
@@ -6233,6 +6418,14 @@ static void canonicalize(pl_ctx *c) {
     }
     for (i = 0; i < 2 * m->nc; i++)
         if (m->cuv[i] == 0) m->cuv[i] = 0;
+    for (i = 0; i < 4 * m->nc; i++)
+        if (m->ccol[i] == 0) m->ccol[i] = 0;
+    {
+        int k;
+        for (k = 1; k < m->nuvl; k++)
+            for (i = 0; i < 2 * m->nc; i++)
+                if (m->luv[k][i] == 0) m->luv[k][i] = 0;
+    }
     /* edge attributes live only as long as their edge (a face edge or a loose edge) */
     if (m->nea) {
         int k = 0;
@@ -6254,7 +6447,13 @@ static int moves_vertices(const char *op) {
 }
 
 /* The UV operations that map the selected faces: mirror editing maps their mirror faces too. */
-static int maps_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0; }
+static int maps_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0 && strcmp(op, "uv.layer") != 0; }
+/* UV operations write the active layer: it is swapped into layer 0's place around them */
+static int writes_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.layer") != 0; }
+static void uvl_restore(pl_ctx *c) {
+    if (c->uvl_swapped) mesh_swap_uvl(&c->m, c->uvl_swapped);
+    c->uvl_swapped = 0;
+}
 
 static int run_step(pl_ctx *c, const stmt *s) {
     int n;
@@ -6263,6 +6462,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
     c->cur = s;
     c->step = s->step;
     if (setjmp(c->jb) != 0) {
+        uvl_restore(c);
         pl_arena_free(&c->scratch);
         return 0;
     }
@@ -6279,9 +6479,15 @@ static int run_step(pl_ctx *c, const stmt *s) {
         return c->nerrors == 0;
     }
     if (c->sym_axis >= 0 && moves_vertices(d->name)) sym = pl_symmetry_begin(c, c->sym_axis, c->sym_at);
+    if (c->uvl_active > 0 && writes_uvs(d->name)) {
+        mesh_ensure_uvl(&c->m, c->uvl_active);
+        mesh_swap_uvl(&c->m, c->uvl_active);
+        c->uvl_swapped = c->uvl_active;
+    }
     d->run(c, s->bound, s->given);
     if (sym) pl_symmetry_end(c, sym);
     else if (c->sym_axis >= 0 && maps_uvs(d->name)) pl_symmetry_uvs(c, c->sym_axis, c->sym_at);
+    uvl_restore(c);
     canonicalize(c);
     validate_mesh(c, 0);
     pl_arena_free(&c->scratch);
@@ -6292,6 +6498,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
 static int final_object(pl_ctx *c, int obj) {
     if (setjmp(c->jb) != 0) return 0;
     pl_switch_object(c, obj);
+    if (c->nuvl > 1) mesh_ensure_uvl(&c->m, c->nuvl - 1); /* every layer readable through the API */
     if (c->m.nv) validate_mesh(c, 1);
     pl_arena_free(&c->scratch);
     return 1;
@@ -6313,6 +6520,8 @@ static void ctx_init(pl_ctx *c, const program *p) {
     pl_add_object(c, "main");
     c->curobj = 0;
     pl_material(c, "default");
+    PL_RESERVE(const char *, c->uvls, c->capuvl, 1);
+    c->uvls[c->nuvl++] = "default";
     c->max_tris = -1;
     c->sym_axis = -1;
 }
@@ -6527,6 +6736,11 @@ static void fill_mesh(const plob_result *r, const mesh *m, plob_mesh *o) {
     o->nselected_edges = m->nes;
     o->selected_edges = m->esel;
     o->corner_uvs = m->cuv;
+    o->corner_colors = m->ccol;
+    o->nuv_layers = m->nuvl > 1 ? m->nuvl : 1;
+    o->uv_layer_names = r->c.uvls;
+    o->corner_uv_layers = m->luv;
+    o->face_uv_layers = m->fuvl;
 }
 
 /* result object index -> c.objs index (-1: out of range) */
@@ -6970,6 +7184,17 @@ const char *plob_result_hash(plob_result *r) {
                     ph_f64(&h, m->cuv[2 * (m->fc[i] + k)]);
                     ph_f64(&h, m->cuv[2 * (m->fc[i] + k) + 1]);
                 }
+            if (m->fflags[i] & FF_HAS_COLOR)
+                for (k = 0; k < 4 * m->fn[i]; k++) ph_f64(&h, m->ccol[4 * m->fc[i] + k]);
+            if (m->fuvl[i]) { /* UVs in other layers */
+                int l;
+                ph_u32(&h, m->fuvl[i]);
+                for (l = 1; l < m->nuvl; l++)
+                    if (m->fuvl[i] & (1u << l)) {
+                        ph_str(&h, c->uvls[l]);
+                        for (k = 0; k < 2 * m->fn[i]; k++) ph_f64(&h, m->luv[l][2 * m->fc[i] + k]);
+                    }
+            }
         }
         ph_u32(&h, (uint32_t)m->nw);
         for (i = 0; i < 2 * m->nw; i++) ph_u32(&h, (uint32_t)m->wire[i]);
@@ -7020,6 +7245,7 @@ const char *plob_result_hash(plob_result *r) {
                 ph_f64(&h, md->frames[k].duration);
                 for (t = 0; t < 6; t++) ph_f64(&h, md->frames[k].matrix[t]);
                 ph_str(&h, md->frames[k].texture_index >= 0 ? c->textures[md->frames[k].texture_index].name : "");
+                ph_str(&h, c->uvls[md->frames[k].uv_layer]);
             }
         }
         ph_str(&h, md->file ? md->file : "");
@@ -7356,7 +7582,8 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
     v3 *cn = PL_NEW(A, v3, m->nc + 1);
     int ntris = 0, f, k, nv = 0;
     int *tri, *tface;
-    double *pos, *nor, *uv;
+    double *pos, *nor, *uv, *col, **luv;
+    int any_col = 0, nl = m->nuvl > 1 ? m->nuvl : 1, l;
     int *src;
     int *head = PL_NEW(A, int, m->nv + 1), *nextv = PL_NEW(A, int, m->nc + 1);
     signed char *hand = PL_NEW(A, signed char, m->nc + 1), *fhand = PL_NEW(A, signed char, m->nf + 1);
@@ -7368,18 +7595,33 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
     pos = PL_NEW(A, double, 3 * m->nc + 3);
     nor = PL_NEW(A, double, 3 * m->nc + 3);
     uv = PL_NEW(A, double, 2 * m->nc + 2);
+    col = PL_NEW(A, double, 4 * m->nc + 4);
+    luv = PL_NEW(A, double *, nl);
+    luv[0] = uv;
+    for (l = 1; l < nl; l++) luv[l] = PL_NEW(A, double, 2 * m->nc + 2);
     src = PL_NEW(A, int, m->nc + 1);
     for (f = 0; f < m->nf; f++) {
         for (k = 0; k < m->fn[f]; k++) {
             int ci = m->fc[f] + k, v = m->cv[ci], j, found = -1;
-            double u0 = 0, u1 = 0;
+            double u0 = 0, u1 = 0, cc[4] = {1, 1, 1, 1};
             if (m->fflags[f] & FF_HAS_UV) {
                 u0 = m->cuv[2 * ci];
                 u1 = m->cuv[2 * ci + 1];
             }
+            if (m->fflags[f] & FF_HAS_COLOR) {
+                memcpy(cc, m->ccol + 4 * ci, sizeof cc);
+                any_col = 1;
+            }
             for (j = head[v]; j >= 0; j = nextv[j])
                 if (nor[3 * j] == cn[ci].x && nor[3 * j + 1] == cn[ci].y && nor[3 * j + 2] == cn[ci].z &&
-                    uv[2 * j] == u0 && uv[2 * j + 1] == u1 && hand[j] == fhand[f]) {
+                    uv[2 * j] == u0 && uv[2 * j + 1] == u1 && hand[j] == fhand[f] && col[4 * j] == cc[0] && col[4 * j + 1] == cc[1] &&
+                    col[4 * j + 2] == cc[2] && col[4 * j + 3] == cc[3]) {
+                    int same = 1;
+                    for (l = 1; l < nl && same; l++) {
+                        int has = (m->fuvl[f] >> l) & 1;
+                        same = luv[l][2 * j] == (has ? m->luv[l][2 * ci] : 0) && luv[l][2 * j + 1] == (has ? m->luv[l][2 * ci + 1] : 0);
+                    }
+                    if (!same) continue;
                     found = j;
                     break;
                 }
@@ -7394,6 +7636,12 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
                 nor[3 * found + 2] = cn[ci].z;
                 uv[2 * found] = u0;
                 uv[2 * found + 1] = u1;
+                memcpy(col + 4 * found, cc, sizeof cc);
+                for (l = 1; l < nl; l++) {
+                    int has = (m->fuvl[f] >> l) & 1;
+                    luv[l][2 * found] = has ? m->luv[l][2 * ci] : 0;
+                    luv[l][2 * found + 1] = has ? m->luv[l][2 * ci + 1] : 0;
+                }
                 hand[found] = fhand[f];
                 nextv[found] = head[v];
                 head[v] = found;
@@ -7420,6 +7668,10 @@ void pl_render_tris(const mesh *m, pl_arena *A, plob_tris *o, int *cmap) {
     o->positions = pos;
     o->normals = nor;
     o->uvs = uv;
+    o->colors = col;
+    o->has_colors = any_col;
+    o->nuv_layers = nl;
+    o->layer_uvs = (const double *const *)luv;
     o->source_vert = src;
     o->ntris = ntris;
     o->indices = tri;
@@ -7510,23 +7762,35 @@ static int has_key(const uint64_t *keys, int n, uint64_t k) {
     return lo < n && keys[lo] == k;
 }
 
-static const char *describe(const char *code) {
-    if (!strcmp(code, "degenerate")) return "faces with fewer than 3 distinct vertices";
-    if (!strcmp(code, "zero-area")) return "faces with no area";
-    if (!strcmp(code, "non-manifold-edge")) return "edges shared by more than two faces";
-    if (!strcmp(code, "flipped")) return "edges whose two faces wind the same way (one of them is flipped)";
-    if (!strcmp(code, "duplicate-face")) return "faces on the same vertices as another face";
-    if (!strcmp(code, "non-planar")) return "non-planar faces (a quad folded more than 20 degrees, or an n-gon off its plane)";
-    if (!strcmp(code, "coincident")) return "unmerged vertices at the same place within one part (weld them)";
-    if (!strcmp(code, "inverted")) return "closed parts with inward-facing normals (flip them)";
-    if (!strcmp(code, "bowtie")) return "vertices joining separate fans of faces";
-    if (!strcmp(code, "wire")) return "loose edges (no faces)";
-    if (!strcmp(code, "loose-vert")) return "loose vertices (no edges)";
-    if (!strcmp(code, "boundary")) return "open boundary edges";
-    if (!strcmp(code, "ngon")) return "faces with more than 4 sides";
-    if (!strcmp(code, "pole")) return "vertices with 6 or more edges";
+/* What each code is about, for many elements and for one. */
+static const char *const DESCRIBE[][3] = {
+    {"degenerate", "faces with fewer than 3 distinct vertices", "face with fewer than 3 distinct vertices"},
+    {"zero-area", "faces with no area", "face with no area"},
+    {"non-manifold-edge", "edges shared by more than two faces", "edge shared by more than two faces"},
+    {"flipped", "edges whose two faces wind the same way (one of them is flipped)",
+     "edge whose two faces wind the same way (one of them is flipped)"},
+    {"duplicate-face", "faces on the same vertices as another face", "face on the same vertices as another face"},
+    {"non-planar", "non-planar faces (a quad folded more than 20 degrees, or an n-gon off its plane)",
+     "non-planar face (a quad folded more than 20 degrees, or an n-gon off its plane)"},
+    {"coincident", "unmerged vertices at the same place within one part (weld them)",
+     "unmerged vertex at the same place as another within one part (weld them)"},
+    {"inverted", "closed parts with inward-facing normals (flip them)", "closed part with inward-facing normals (flip it)"},
+    {"bowtie", "vertices joining separate fans of faces", "vertex joining separate fans of faces"},
+    {"wire", "loose edges (no faces)", "loose edge (no faces)"},
+    {"loose-vert", "loose vertices (no edges)", "loose vertex (no edges)"},
+    {"boundary", "open boundary edges", "open boundary edge"},
+    {"ngon", "faces with more than 4 sides", "face with more than 4 sides"},
+    {"pole", "vertices with 6 or more edges", "vertex with 6 or more edges"},
+};
+
+static const char *describe_n(const char *code, int one) {
+    int i;
+    for (i = 0; i < (int)(sizeof DESCRIBE / sizeof DESCRIBE[0]); i++)
+        if (!strcmp(code, DESCRIBE[i][0])) return DESCRIBE[i][one ? 2 : 1];
     return code;
 }
+
+static const char *describe(const char *code) { return describe_n(code, 0); }
 
 /* ------------------------------------------------------------------ checks */
 
@@ -7795,13 +8059,8 @@ static void report(pl_ctx *c, issues *is, int final) {
             const char *what = describe(x->code);
             int sev = x->sev;
             if (!strcmp(x->code, "boundary") && !c->expect_closed) sev = PLOB_INFO;
+            if (cnt == 1) what = describe_n(x->code, 1);
             d = pl_diag(c, sev, x->code, "%d %s%s", cnt, what, final && !c->step ? " in the finished model" : "");
-            if (cnt == 1) {
-                /* singular wording */
-                char buf[300];
-                snprintf(buf, sizeof buf, "1 of: %s", what);
-                d->message = pl_strndup(&c->keep, buf, strlen(buf));
-            }
             pl_diag_elems(c, d, x->kind, elems, cnt);
             if (final && !c->step) {
                 d->line = 0;
@@ -8666,9 +8925,9 @@ void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g) {
         int *nv = PL_NEW(A, int, n);
         for (k = 0; k < n; k++) nv[k] = map[mesh_fv(m, f, k)];
         nf = mesh_add_face(m, nv, n, f);
-        if (m->fflags[f] & FF_HAS_UV) {
-            memcpy(m->cuv + 2 * m->fc[nf], m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)n);
-            m->fflags[nf] |= FF_HAS_UV;
+        {
+            cattrs s = mesh_save_cattrs(m, A, f);
+            mesh_put_cattrs(m, nf, &s, NULL);
         }
     }
     /* edge flags of the copied edges: from the entries as they were before the copy */
@@ -8692,16 +8951,11 @@ void op_flip(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) {
         int f = fs.a[i], n = m->fn[f];
         int *v = m->cv + m->fc[f];
-        double *uv = m->cuv + 2 * m->fc[f];
         for (k = 1; k < n - k; k++) {
             int t = v[k];
-            double t0 = uv[2 * k], t1 = uv[2 * k + 1];
             v[k] = v[n - k];
             v[n - k] = t;
-            uv[2 * k] = uv[2 * (n - k)];
-            uv[2 * k + 1] = uv[2 * (n - k) + 1];
-            uv[2 * (n - k)] = t0;
-            uv[2 * (n - k) + 1] = t1;
+            mesh_swap_corners(m, m->fc[f] + k, m->fc[f] + n - k);
         }
     }
     mesh_touch(m);
@@ -8716,28 +8970,26 @@ void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g) {
     int i, t;
     memset(&out, 0, sizeof out);
     for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i], n = m->fn[f];
+        int f = fs.a[i], n = m->fn[f], k, nf;
         int *tri = PL_NEW(A, int, 3 * n), *vs = PL_NEW(A, int, n), nt;
+        cattrs s;
         if (n == 3) {
             iv_push(A, &out, f);
             continue;
         }
         memcpy(vs, mesh_fverts(m, f), sizeof(int) * (size_t)n);
+        s = mesh_save_cattrs(m, A, f);
         nt = triangulate_face(m, f, tri, A);
-        for (t = 1; t < nt; t++) {
-            int v3i[3];
-            v3i[0] = vs[tri[3 * t]];
-            v3i[1] = vs[tri[3 * t + 1]];
-            v3i[2] = vs[tri[3 * t + 2]];
-            iv_push(A, &out, mesh_add_face(m, v3i, 3, f));
-        }
-        {
-            int v3i[3];
-            v3i[0] = vs[tri[0]];
-            v3i[1] = vs[tri[1]];
-            v3i[2] = vs[tri[2]];
-            mesh_set_face_verts(m, f, v3i, 3);
-            iv_push(A, &out, f);
+        for (t = 1; t <= nt; t++) { /* T1 .. T(m-1) appended, then T0 into f */
+            int tt = t % nt, v3i[3];
+            for (k = 0; k < 3; k++) v3i[k] = vs[tri[3 * tt + k]];
+            if (tt) nf = mesh_add_face(m, v3i, 3, f);
+            else {
+                mesh_set_face_verts(m, f, v3i, 3);
+                nf = f;
+            }
+            mesh_put_cattrs(m, nf, &s, &tri[3 * tt]); /* each triangle keeps its corners' UVs and colors */
+            iv_push(A, &out, nf);
         }
     }
     pl_sort_ints_asc(A, out.a, out.n);
@@ -8754,8 +9006,8 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
     int nf0 = m->nf, f, k, *pairs = PL_NEW(A, int, 2 * nf0 + 2), np = 0;
     for (k = 0; k < vs.n; k++) in[vs.a[k]] = 1;
     for (f = 0; f < nf0; f++) {
-        int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0, uv = (m->fflags[f] & FF_HAS_UV) != 0, nf, j;
-        double *u = NULL;
+        int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0, nf, j, *src;
+        cattrs s;
         for (k = 0; k < n; k++)
             if (in[mesh_fv(m, f, k)]) {
                 if (cnt == 0) k1 = k;
@@ -8765,26 +9017,16 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
         if (cnt < 2) continue;
         if (cnt > 2) pl_fail(c, "topology", "a face has %d selected corners: connect splits a face between exactly two", cnt);
         if (k2 - k1 == 1 || (k1 == 0 && k2 == n - 1)) continue; /* already an edge */
-        if (uv) {
-            u = PL_NEW(A, double, 2 * n);
-            memcpy(u, m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)n);
-        }
+        s = mesh_save_cattrs(m, A, f);
+        src = PL_NEW(A, int, n + 1);
         pairs[2 * np] = mesh_fv(m, f, k1);
         pairs[2 * np + 1] = mesh_fv(m, f, k2);
         np++;
         nf = mesh_split_face(m, A, f, k1, k2); /* f: corners k1 .. k2; nf: k2 .. k1 */
-        if (uv) {
-            for (j = 0; j < m->fn[f]; j++) {
-                m->cuv[2 * (m->fc[f] + j)] = u[2 * (k1 + j)];
-                m->cuv[2 * (m->fc[f] + j) + 1] = u[2 * (k1 + j) + 1];
-            }
-            for (j = 0; j < m->fn[nf]; j++) {
-                m->cuv[2 * (m->fc[nf] + j)] = u[2 * ((k2 + j) % n)];
-                m->cuv[2 * (m->fc[nf] + j) + 1] = u[2 * ((k2 + j) % n) + 1];
-            }
-            m->fflags[f] |= FF_HAS_UV;
-            m->fflags[nf] |= FF_HAS_UV;
-        }
+        for (j = 0; j < m->fn[f]; j++) src[j] = k1 + j;
+        mesh_put_cattrs(m, f, &s, src);
+        for (j = 0; j < m->fn[nf]; j++) src[j] = (k2 + j) % n;
+        mesh_put_cattrs(m, nf, &s, src);
     }
     if (!np) pl_fail(c, "topology", "no face has two selected corners that aren't neighbours");
     sel_edges(m, A, pairs, np);
@@ -9418,8 +9660,8 @@ void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
         for (k = 0; k < r->u.r->n; k++) {
             const char *key = r->u.r->keys[k];
             if (strcmp(key, "duration") && strcmp(key, "offset") && strcmp(key, "scale") && strcmp(key, "rotate") && strcmp(key, "matrix") &&
-                strcmp(key, "texture"))
-                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, texture)", i, key);
+                strcmp(key, "texture") && strcmp(key, "uv"))
+                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, texture, uv)", i, key);
         }
         v = frame_field(r, "duration");
         if (!v || v->k != V_NUM || !(v->u.n > 0)) pl_fail(c, "arguments", "frame %d needs duration: (seconds, above 0)", i);
@@ -9462,6 +9704,11 @@ void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
         f->matrix[3] = L[2] * W / H;
         f->matrix[4] = L[3];
         f->matrix[5] = t[1] / H;
+        f->uv_layer = 0;
+        if ((v = frame_field(r, "uv")) != NULL) {
+            if (v->k != V_STR || !*v->u.s) pl_fail(c, "arguments", "frame %d: uv is a UV layer's name", i);
+            f->uv_layer = pl_uv_layer(c, v->u.s, 1);
+        }
         f->texture_index = -1;
         if ((v = frame_field(r, "texture")) != NULL) {
             if (v->k != V_STR) pl_fail(c, "arguments", "frame %d: texture is a texture's name", i);
@@ -9497,6 +9744,61 @@ static ivec shading_faces(pl_ctx *c, const char *what) {
     memset(&fs, 0, sizeof fs);
     for (i = 0; i < m->nf; i++) iv_push(&c->scratch, &fs, i);
     return fs;
+}
+
+/* paint color, alpha: (spec/operations.md): the corners of the selected faces, or of the faces at the
+ * selected vertices; with mirror editing, their mirror images too. */
+static void paint_corner(mesh *m, int f, int k, const double *rgba) {
+    int j;
+    if (!(m->fflags[f] & FF_HAS_COLOR)) { /* first paint: the face's corners start white */
+        for (j = 0; j < 4 * m->fn[f]; j++) m->ccol[4 * m->fc[f] + j] = 1;
+        m->fflags[f] |= FF_HAS_COLOR;
+    }
+    for (j = 0; j < 4; j++) m->ccol[4 * (m->fc[f] + k) + j] = rgba[j];
+}
+
+void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    v3 col = opt_vec3(c, "color", V3(1, 1, 1));
+    double rgba[4];
+    int i, k, *twin = NULL;
+    rgba[0] = col.x;
+    rgba[1] = col.y;
+    rgba[2] = col.z;
+    rgba[3] = opt_num(c, "alpha", 1);
+    for (k = 0; k < 4; k++)
+        if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
+    if (c->sym_axis >= 0) {
+        twin = PL_NEW(A, int, m->nv + 1);
+        mesh_adj(m);
+        pl_mirror_twins(c, c->sym_axis, c->sym_at, twin);
+    }
+    if (sel_count(m) > 0 && m->selkind != K_FACE) { /* vertices: their corners, on every face */
+        ivec vs = need_verts(c, "paint");
+        uint8_t *on = PL_NEW(A, uint8_t, m->nv + 1);
+        for (i = 0; i < vs.n; i++) {
+            on[vs.a[i]] = 1;
+            if (twin && twin[vs.a[i]] >= 0) on[twin[vs.a[i]]] = 1;
+        }
+        for (i = 0; i < m->nf; i++)
+            for (k = 0; k < m->fn[i]; k++)
+                if (on[mesh_fv(m, i, k)]) paint_corner(m, i, k, rgba);
+    } else { /* faces: all their corners (every face when nothing is selected) */
+        ivec fs = shading_faces(c, "paint");
+        uint8_t *on = PL_NEW(A, uint8_t, m->nf + 1);
+        for (i = 0; i < fs.n; i++) {
+            on[fs.a[i]] = 1;
+            if (twin) {
+                int h = pl_mirror_face(m, twin, fs.a[i]);
+                if (h >= 0) on[h] = 1;
+            }
+        }
+        for (i = 0; i < m->nf; i++)
+            if (on[i])
+                for (k = 0; k < m->fn[i]; k++) paint_corner(m, i, k, rgba);
+    }
+    mesh_touch(m);
 }
 
 void op_smooth(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -10081,24 +10383,34 @@ static double elem_dist2(pl_ctx *c, int kind, int i, v3 p) {
     return point_face_dist2(c, p, i);
 }
 
-/* For each point, the nearest candidate (lowest index on ties) joins `out`. */
-static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value *pts, uint8_t *out) {
+/* For each point, the nearest candidate joins `out`: the lowest index on ties, or with all_ties
+ * every candidate as near as the nearest (2.18, NearestAll). */
+static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value *pts, uint8_t *out, int all_ties) {
+    pl_arena *A = &c->scratch;
+    pl_mark mk = pl_arena_mark(A);
+    double *d = PL_NEW(A, double, n + 1);
     int k, i;
     for (k = 0; k < pts->u.l->n; k++) {
         v3 p = av_vec3(&pts->u.l->items[k]);
         double best = -1;
         int bi = -1;
         for (i = 0; i < n; i++) {
-            double d;
             if (!cand[i]) continue;
-            d = elem_dist2(c, kind, i, p);
-            if (bi < 0 || d < best) {
-                best = d;
+            d[i] = elem_dist2(c, kind, i, p);
+            if (bi < 0 || d[i] < best) {
+                best = d[i];
                 bi = i;
             }
         }
-        if (bi >= 0) out[bi] = 1;
+        if (bi < 0) continue;
+        if (!all_ties) {
+            out[bi] = 1;
+            continue;
+        }
+        for (i = 0; i < n; i++)
+            if (cand[i] && d[i] <= best * (1 + 1e-9) + 1e-12) out[i] = 1;
     }
+    pl_arena_reset(A, mk);
 }
 
 /* ------------------------------------------------------------------ query selections */
@@ -10165,7 +10477,7 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     run_where(c, K_FACE, cand, m->nf);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
-        nearest(c, K_FACE, cand, m->nf, near, hit);
+        nearest(c, K_FACE, cand, m->nf, near, hit, 1);
         cand = hit;
     }
     commit(c, K_FACE, cand, "select.faces");
@@ -10207,7 +10519,7 @@ void op_select_edges(pl_ctx *c, const value *a, const uint8_t *g) {
     run_where(c, K_EDGE, cand, m->ne);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
-        nearest(c, K_EDGE, cand, m->ne, near, hit);
+        nearest(c, K_EDGE, cand, m->ne, near, hit, 1);
         cand = hit;
     }
     commit(c, K_EDGE, cand, "select.edges");
@@ -10231,7 +10543,7 @@ void op_select_verts(pl_ctx *c, const value *a, const uint8_t *g) {
     run_where(c, K_VERT, cand, m->nv);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nv + 1);
-        nearest(c, K_VERT, cand, m->nv, near, hit);
+        nearest(c, K_VERT, cand, m->nv, near, hit, 1);
         cand = hit;
     }
     commit(c, K_VERT, cand, "select.verts");
@@ -10547,7 +10859,7 @@ static void loop_or_ring(pl_ctx *c, int ring) {
     if (m->ne == 0) pl_fail(c, "selection", "the mesh has no edges");
     for (e = 0; e < m->ne; e++) all[e] = 1;
     pick = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
-    nearest(c, K_EDGE, all, m->ne, near, pick);
+    nearest(c, K_EDGE, all, m->ne, near, pick, 0);
     on = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
     for (k = 0; k < m->ne; k++)
         if (pick[k]) {
@@ -10832,16 +11144,11 @@ static void flip_moved_faces(pl_ctx *c, const ivec *vs) {
         for (k = 0; k < n && all; k++) all = on[mesh_fv(m, i, k)];
         if (all) {
             int *v = m->cv + m->fc[i];
-            double *uv = m->cuv + 2 * m->fc[i];
             for (k = 1; k < n - k; k++) {
                 int t = v[k];
-                double t0 = uv[2 * k], t1 = uv[2 * k + 1];
                 v[k] = v[n - k];
                 v[n - k] = t;
-                uv[2 * k] = uv[2 * (n - k)];
-                uv[2 * k + 1] = uv[2 * (n - k) + 1];
-                uv[2 * (n - k)] = t0;
-                uv[2 * (n - k) + 1] = t1;
+                mesh_swap_corners(m, m->fc[i] + k, m->fc[i] + n - k);
             }
         }
     }
@@ -11639,7 +11946,7 @@ static void subsurf_once(pl_ctx *c, const uint8_t *fin) {
                 q[3] = eid[cedges[i][(k + n - 1) % n]];
                 if (k == 0) {
                     mesh_set_face_verts(m, i, q, 4);
-                    m->fflags[i] &= ~(uint32_t)FF_HAS_UV;
+                    m->fflags[i] &= ~(uint32_t)FF_CORNER;
                 } else mesh_add_face(m, q, 4, i);
             }
         }
@@ -11715,13 +12022,11 @@ static int copy_faces(mesh *m, pl_arena *A, const int *faces, int n, const int *
         int *vs = PL_NEW(A, int, fn);
         for (k = 0; k < fn; k++) vs[k] = vmap[mesh_fv(m, f, flip ? (fn - k) % fn : k)];
         nf = mesh_add_face(m, vs, fn, f);
-        if (m->fflags[f] & FF_HAS_UV) {
-            for (k = 0; k < fn; k++) {
-                int src = m->fc[f] + (flip ? (fn - k) % fn : k);
-                m->cuv[2 * (m->fc[nf] + k)] = m->cuv[2 * src];
-                m->cuv[2 * (m->fc[nf] + k) + 1] = m->cuv[2 * src + 1];
-            }
-            m->fflags[nf] |= FF_HAS_UV;
+        {
+            cattrs s = mesh_save_cattrs(m, A, f);
+            int *src = PL_NEW(A, int, fn);
+            for (k = 0; k < fn; k++) src[k] = flip ? (fn - k) % fn : k;
+            mesh_put_cattrs(m, nf, &s, src);
         }
     }
     return f0;
@@ -12297,7 +12602,7 @@ void op_bridge(pl_ctx *c, const value *a, const uint8_t *g) {
                     q[3] = vb[(j + best) % n];
                     f = mesh_add_face(m, q, 4, -1);
                     m->fmat[f] = lmat;
-                    m->fflags[f] = lflags & ~(uint32_t)FF_HAS_UV;
+                    m->fflags[f] = lflags & ~(uint32_t)FF_CORNER;
                     for (t = 0; t < tw; t++) m->ftags[f * m->tagw + t] = ltags[t];
                     iv_push(A, &made, f);
                 }
@@ -13820,6 +14125,13 @@ void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g) {
 /* Each selected face takes its UVs from its mirror image across the plane axis = at (a face on
  * the mirrored vertices), so both sides use the same region of the texture. Faces that are their
  * own mirror image keep their UVs. */
+/* uv.layer name (spec/operations.md): the layer UV operations write from now on, made if new. */
+void op_uv_layer(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *name = opt_str(c, "name", "");
+    if (!*name) pl_fail(c, "arguments", "a UV layer needs a name ('default' is the first one)");
+    c->uvl_active = pl_uv_layer(c, name, 1);
+}
+
 void op_uv_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.mirror");
@@ -14230,7 +14542,22 @@ typedef struct bk_shade { /* a source triangle's shading data (source triangle o
     v3 t[3];            /* vertex tangents and the first corner's sign (spec/output.md) */
     double tw;
     double lu, lv;      /* |dP/du|, |dP/dv|: meters per UV unit (0: no UV area) */
+    double vc[3][4];    /* corner colors */
+    int has_vc;         /* the face has colors (else they are white, and not applied) */
 } bk_shade;
+
+/* A face corner's color: its corner color, or white. */
+static void bk_corner_color(const mesh *m, int f, int ci, double *out) {
+    int j;
+    for (j = 0; j < 4; j++) out[j] = (m->fflags[f] & FF_HAS_COLOR) ? m->ccol[4 * ci + j] : 1;
+}
+
+/* The corner colors (4 per corner, 3 corners) at barycentric (w0, w1, w2): rgb; *a is multiplied by
+ * the alpha. */
+static v3 bk_vcolor(const double *vc, double w0, double w1, double w2, double *a) {
+    *a *= vc[3] * w0 + vc[7] * w1 + vc[11] * w2;
+    return V3(vc[0] * w0 + vc[4] * w1 + vc[8] * w2, vc[1] * w0 + vc[5] * w1 + vc[9] * w2, vc[2] * w0 + vc[6] * w1 + vc[10] * w2);
+}
 
 typedef struct bk_level {
     int w, h;
@@ -14263,6 +14590,8 @@ typedef struct bk_low { /* an owner triangle */
     v3 tu, tv;          /* dP/du and dP/dv, up to a positive factor (owning triangles only) */
     int tex;
     v3 color, emit;
+    double vc[3][4];    /* corner colors */
+    int has_vc;
 } bk_low;
 
 typedef struct bk_entry { /* an owner triangle at one tile offset, with its sample bounds */
@@ -15229,7 +15558,17 @@ static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
                 if (k == 0) S->tw = rt.tangents[4 * cmap[ci] + 3];
                 S->uv[2 * k] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci] : 0;
                 S->uv[2 * k + 1] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci + 1] : 0;
+                {
+                    const matdef *md = &c->matdefs[m->fmat[f]];
+                    int l = md->anim == PLOB_ANIM_FRAMES ? md->frames[0].uv_layer : 0;
+                    if (l > 0 && l < m->nuvl && (m->fuvl[f] >> l & 1)) { /* time 0 shows frame 0's UV layer */
+                        S->uv[2 * k] = m->luv[l][2 * ci];
+                        S->uv[2 * k + 1] = m->luv[l][2 * ci + 1];
+                    }
+                }
                 if (m->fflags[f] & FF_HAS_UV) bk_uv_at0(&c->matdefs[m->fmat[f]], &S->uv[2 * k]);
+                bk_corner_color(m, f, ci, S->vc[k]);
+                S->has_vc = (m->fflags[f] & FF_HAS_COLOR) != 0;
                 if (first) {
                     lo[0] = hi[0] = p[k].x;
                     lo[1] = hi[1] = p[k].y;
@@ -15330,6 +15669,8 @@ static int bk_prepare_owners(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
                 if (k == 0) L->tw = rt.tangents[4 * cmap[ci] + 3];
                 L->uv[2 * k] = m->cuv[2 * ci];
                 L->uv[2 * k + 1] = m->cuv[2 * ci + 1];
+                bk_corner_color(m, f, ci, L->vc[k]);
+                L->has_vc = (m->fflags[f] & FF_HAS_COLOR) != 0;
                 if (!(dm_abs(L->uv[2 * k]) <= BK_MAX_UV && dm_abs(L->uv[2 * k + 1]) <= BK_MAX_UV)) {
                     pl_free(ent);
                     if (err && errlen) snprintf(err, errlen, "owner face %d has UVs outside -65536..65536", f);
@@ -15540,6 +15881,7 @@ static void bk_find_surface(const plob_baker *b, const bk_low *L, const double *
         }
         sf->emit = S->emit;
         if (S->mf >= 0) bk_mat_surface(b, S, w0, hit.u, hit.v, u, v, L->foot, sf);
+        if (S->has_vc) sf->albedo = v3_mul(sf->albedo, bk_vcolor(&S->vc[0][0], w0, hit.u, hit.v, &sf->opac)); /* corner colors multiply */
     } else {
         sf->h = P;
         sf->g = L->gn;
@@ -15551,6 +15893,7 @@ static void bk_find_surface(const plob_baker *b, const bk_low *L, const double *
         sf->metal = L->metal;
         sf->opac = 1;
         sf->hmat = 0;
+        if (L->has_vc) sf->albedo = v3_mul(sf->albedo, bk_vcolor(&L->vc[0][0], w[0], w[1], w[2], &sf->opac)); /* corner colors multiply */
     }
 }
 
@@ -15590,6 +15933,10 @@ static v3 bk_bounce(const plob_baker *b, const bk_hit *hit, v3 Lr, double x1, do
                 bk_chan_sample(&M->ch[PLOB_CH_EMISSION], u, v, 0, x);
                 emit = M->ch[PLOB_CH_EMISSION].nc == 1 ? V3(x[0], x[0], x[0]) : V3(x[0], x[1], x[2]);
             }
+        }
+        if (S->has_vc) {
+            double a = 1;
+            albedo = v3_mul(albedo, bk_vcolor(&S->vc[0][0], w0, hit->u, hit->v, &a));
         }
         return v3_add(v3_mul(albedo, light), emit);
     }
@@ -18789,6 +19136,7 @@ static int import_material(import_ctx *I, int mt) {
         for (i = 0; i < src->nframes; i++) {
             def.frames[i] = src->frames[i];
             def.frames[i].texture_index = src->frames[i].texture_index >= 0 ? import_texture(I, src->frames[i].texture_index) : -1;
+            def.frames[i].uv_layer = pl_uv_layer(c, I->rc->uvls[src->frames[i].uv_layer], 1);
         }
     }
     def.mat_borrowed = src->mat != NULL;
@@ -18805,6 +19153,7 @@ static int import_material(import_ctx *I, int mt) {
                    d->nframes == def.nframes;
         for (i = 0; same && i < d->nframes; i++)
             same = d->frames[i].duration == def.frames[i].duration && d->frames[i].texture_index == def.frames[i].texture_index &&
+                   d->frames[i].uv_layer == def.frames[i].uv_layer &&
                    !memcmp(d->frames[i].matrix, def.frames[i].matrix, sizeof def.frames[i].matrix);
         for (i = 0; same && i < d->nparams; i++)
             same = !strcmp(d->pnames[i], def.pnames[i]) && d->pncomp[i] == def.pncomp[i] && !memcmp(&d->pvals[3 * i], &def.pvals[3 * i], 3 * sizeof(double));
@@ -18833,9 +19182,22 @@ static void append_mesh(import_ctx *I, const mesh *m, const double *M, int *adde
             int sc = m->fc[f] + (flip ? (n - k) % n : k);
             d->cuv[2 * (d->fc[nf] + k)] = m->cuv[2 * sc];
             d->cuv[2 * (d->fc[nf] + k) + 1] = m->cuv[2 * sc + 1];
+            memcpy(d->ccol + 4 * (d->fc[nf] + k), m->ccol + 4 * sc, sizeof(double) * 4);
         }
         for (k = 0; k < I->rc->ntags; k++)
             if (mesh_face_has_tag(m, f, k)) mesh_face_set_tag(d, nf, I->tagmap[k], 1);
+        d->fuvl[nf] = 0;
+        for (k = 1; k < m->nuvl; k++) /* other UV layers, by name in this run's table */
+            if (m->fuvl[f] & (1u << k)) {
+                int dl = pl_uv_layer(c, I->rc->uvls[k], 1), j;
+                mesh_ensure_uvl(d, dl);
+                for (j = 0; j < n; j++) {
+                    int sc = m->fc[f] + (flip ? (n - j) % n : j);
+                    d->luv[dl][2 * (d->fc[nf] + j)] = m->luv[k][2 * sc];
+                    d->luv[dl][2 * (d->fc[nf] + j) + 1] = m->luv[k][2 * sc + 1];
+                }
+                d->fuvl[nf] |= 1u << dl;
+            }
         (*added_faces)++;
     }
     for (i = 0; i < m->nw; i++) mesh_add_wire(d, vmap[m->wire[2 * i]], vmap[m->wire[2 * i + 1]]);
@@ -18963,7 +19325,8 @@ plob_result *plob_result_instance_result(const plob_result *r, int obj) {
 
 typedef struct flatb {
     int nv, capv, nt, capt, nmat, capmat;
-    double *pos, *nor, *uv, *tan;
+    double *pos, *nor, *uv, *tan, *col;
+    int has_col;
     int *idx, *tmat, *tobj;
     const char **mats;
 } flatb;
@@ -18998,6 +19361,7 @@ static void flat_add(flatb *F, plob_result *r, const double *M, int top) {
         }
         plob_result_object_tris(r, i, &tr);
         plob_result_object_mesh(r, i, &m);
+        if (tr.has_colors) F->has_col = 1;
         mmap = (int *)pl_realloc(NULL, sizeof(int) * (size_t)(m.nmaterials + 1));
         for (k = 0; k < m.nmaterials; k++) mmap[k] = flat_material(F, m.materials[k]);
         if (F->nv + tr.nverts > F->capv) {
@@ -19005,6 +19369,7 @@ static void flat_add(flatb *F, plob_result *r, const double *M, int top) {
             F->pos = (double *)pl_realloc(F->pos, sizeof(double) * 3 * (size_t)F->capv);
             F->nor = (double *)pl_realloc(F->nor, sizeof(double) * 3 * (size_t)F->capv);
             F->uv = (double *)pl_realloc(F->uv, sizeof(double) * 2 * (size_t)F->capv);
+            F->col = (double *)pl_realloc(F->col, sizeof(double) * 4 * (size_t)F->capv);
             F->tan = (double *)pl_realloc(F->tan, sizeof(double) * 4 * (size_t)F->capv);
         }
         for (v = 0; v < tr.nverts; v++) {
@@ -19018,6 +19383,7 @@ static void flat_add(flatb *F, plob_result *r, const double *M, int top) {
             T[0] = tt.x, T[1] = tt.y, T[2] = tt.z, T[3] = tg[3] * sg;
             F->uv[2 * F->nv] = tr.uvs[2 * v];
             F->uv[2 * F->nv + 1] = tr.uvs[2 * v + 1];
+            memcpy(F->col + 4 * F->nv, tr.colors + 4 * v, sizeof(double) * 4);
             F->nv++;
         }
         if (F->nt + tr.ntris > F->capt) {
@@ -19060,6 +19426,7 @@ void plob_result_flatten(plob_result *r, plob_flat *out) {
         FLAT_KEEP(double, F.pos, 3 * F.nv);
         FLAT_KEEP(double, F.nor, 3 * F.nv);
         FLAT_KEEP(double, F.uv, 2 * F.nv);
+        FLAT_KEEP(double, F.col, 4 * F.nv);
         FLAT_KEEP(double, F.tan, 4 * F.nv);
         FLAT_KEEP(int, F.idx, 3 * F.nt);
         FLAT_KEEP(int, F.tmat, F.nt);
@@ -19072,6 +19439,14 @@ void plob_result_flatten(plob_result *r, plob_flat *out) {
         f->tris.positions = F.pos;
         f->tris.normals = F.nor;
         f->tris.uvs = F.uv;
+        f->tris.colors = F.col;
+        f->tris.has_colors = F.has_col;
+        {
+            const double **lp = PL_NEW(A, const double *, 1);
+            lp[0] = F.uv;
+            f->tris.nuv_layers = 1;
+            f->tris.layer_uvs = lp;
+        }
         f->tris.tangents = F.tan;
         f->tris.source_vert = neg;
         f->tris.ntris = F.nt;

@@ -544,6 +544,7 @@ void gpu_scene_free(gpu_scene *g) {
         if (g->group_ftex) free(g->group_ftex[i]);
     }
     free(g->group_ftex);
+    free(g->group_layer);
     free(g->group);
     free(g->group_tex);
     free(g->group_alpha);
@@ -560,7 +561,8 @@ void gpu_scene_upload(gpu_scene *g, const snapshot *s) {
     g->group_tex = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
     g->group_alpha = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
     g->group_ftex = (int **)calloc((size_t)s->ngroups + 1, sizeof(int *));
-    if (!g->group || !g->group_tex || !g->group_alpha || !g->group_ftex) abort();
+    g->group_layer = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
+    if (!g->group || !g->group_tex || !g->group_alpha || !g->group_ftex || !g->group_layer) abort();
     for (i = 0; i < s->ngroups; i++) {
         const sgroup *G = &s->groups[i];
         const stex *tx = G->tex >= 0 && G->tex < s->ntex ? &s->texs[G->tex] : NULL;
@@ -639,6 +641,12 @@ static int group_at(const gpu_scene *g, const snapshot *s, int i, double t) {
         }
         memcpy(m, tx->frames[k].m, sizeof m);
         if (g->group_ftex[i] && g->group_ftex[i][k] >= 0) slot = g->group_ftex[i][k];
+        if (tx->frames[k].layer != g->group_layer[i] && tx->frames[k].layer < s->nuvl) { /* the frame shows another UV layer */
+            const sgroup *G = &s->groups[i];
+            const float *uv = tx->frames[k].layer ? s->tuvl[tx->frames[k].layer] : s->tuv;
+            UpdateMeshBuffer(g->group[i], 1, uv + 2 * G->first, (int)(sizeof(float) * 2 * (size_t)G->count), 0);
+            g->group_layer[i] = tx->frames[k].layer;
+        }
     }
     set_uv(m);
     return slot;

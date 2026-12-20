@@ -15,6 +15,13 @@ void mesh_free(mesh *m) {
     pl_free(m->ftags);
     pl_free(m->cv);
     pl_free(m->cuv);
+    pl_free(m->ccol);
+    if (m->luv) {
+        int k;
+        for (k = 1; k < m->nuvl; k++) pl_free(m->luv[k]);
+        pl_free(m->luv);
+    }
+    pl_free(m->fuvl);
     pl_free(m->wire);
     pl_free(m->ea);
     pl_free(m->vsel);
@@ -48,6 +55,15 @@ void mesh_copy(mesh *dst, const mesh *src) {
     dst->nc = dst->capc = src->nc;
     DUP(int, cv, src->nc);
     DUP(double, cuv, src->nc * 2);
+    DUP(double, ccol, src->nc * 4);
+    DUP(uint32_t, fuvl, src->nf);
+    if (src->nuvl > 1) {
+        int k;
+        dst->nuvl = src->nuvl;
+        dst->luv = (double **)pl_realloc(NULL, sizeof(double *) * (size_t)src->nuvl);
+        dst->luv[0] = NULL;
+        for (k = 1; k < src->nuvl; k++) DUP(double, luv[k], src->nc * 2);
+    }
     dst->nw = dst->capw = src->nw;
     DUP(int, wire, src->nw * 2);
     dst->nea = dst->capea = src->nea;
@@ -95,14 +111,18 @@ int mesh_add_vert(mesh *m, v3 p) {
 }
 
 static int add_corners(mesh *m, const int *verts, int n) {
-    int start = m->nc;
+    int start = m->nc, k;
     int capc = m->capc;
     PL_RESERVE(int, m->cv, m->capc, m->nc + n);
     if (m->capc != capc) {
         m->cuv = (double *)pl_realloc(m->cuv, sizeof(double) * 2 * (size_t)m->capc);
+        m->ccol = (double *)pl_realloc(m->ccol, sizeof(double) * 4 * (size_t)m->capc);
+        for (k = 1; k < m->nuvl; k++) m->luv[k] = (double *)pl_realloc(m->luv[k], sizeof(double) * 2 * (size_t)m->capc);
     }
     memcpy(m->cv + start, verts, sizeof(int) * (size_t)n);
     memset(m->cuv + 2 * start, 0, sizeof(double) * 2 * (size_t)n);
+    memset(m->ccol + 4 * start, 0, sizeof(double) * 4 * (size_t)n);
+    for (k = 1; k < m->nuvl; k++) memset(m->luv[k] + 2 * start, 0, sizeof(double) * 2 * (size_t)n);
     m->nc += n;
     return start;
 }
@@ -129,13 +149,15 @@ int mesh_add_face(mesh *m, const int *verts, int n, int like) {
         m->fn = (int *)pl_realloc(m->fn, sizeof(int) * (size_t)m->capf);
         m->fmat = (int *)pl_realloc(m->fmat, sizeof(int) * (size_t)m->capf);
         m->fflags = (uint32_t *)pl_realloc(m->fflags, sizeof(uint32_t) * (size_t)m->capf);
+        m->fuvl = (uint32_t *)pl_realloc(m->fuvl, sizeof(uint32_t) * (size_t)m->capf);
         if (m->tagw) m->ftags = (uint64_t *)pl_realloc(m->ftags, sizeof(uint64_t) * (size_t)m->capf * (size_t)m->tagw);
     }
     m->fc[f] = add_corners(m, verts, n);
     m->fn[f] = n;
+    m->fuvl[f] = 0;
     if (like >= 0) {
         m->fmat[f] = m->fmat[like];
-        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_HAS_UV;
+        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_CORNER;
         if (m->tagw) memcpy(m->ftags + f * m->tagw, m->ftags + like * m->tagw, sizeof(uint64_t) * (size_t)m->tagw);
     } else {
         m->fmat[f] = 0;
@@ -159,8 +181,86 @@ void mesh_set_face_verts(mesh *m, int f, const int *verts, int n) {
         pl_free(tmp);
     }
     m->fn[f] = n;
-    m->fflags[f] &= ~(uint32_t)FF_HAS_UV;
+    m->fflags[f] &= ~(uint32_t)FF_CORNER;
+    m->fuvl[f] = 0;
     mesh_touch(m);
+}
+
+cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f) {
+    cattrs s;
+    int k;
+    s.has = m->fflags[f] & FF_CORNER;
+    s.layers = m->fuvl[f];
+    s.n = m->fn[f];
+    s.nuvl = m->nuvl;
+    s.uv = PL_NEW(A, double, 2 * s.n);
+    s.col = PL_NEW(A, double, 4 * s.n);
+    s.luv = PL_NEW(A, double, 2 * s.n * (s.nuvl > 1 ? s.nuvl : 1));
+    memcpy(s.uv, m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)s.n);
+    memcpy(s.col, m->ccol + 4 * m->fc[f], sizeof(double) * 4 * (size_t)s.n);
+    for (k = 1; k < s.nuvl; k++) memcpy(s.luv + 2 * s.n * k, m->luv[k] + 2 * m->fc[f], sizeof(double) * 2 * (size_t)s.n);
+    return s;
+}
+
+void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src) {
+    int k, j;
+    for (k = 0; k < m->fn[g]; k++) {
+        int sk = src ? src[k] : k, c = m->fc[g] + k;
+        for (j = 0; j < 2; j++) m->cuv[2 * c + j] = s->uv[2 * sk + j];
+        for (j = 0; j < 4; j++) m->ccol[4 * c + j] = s->col[4 * sk + j];
+        for (j = 1; j < s->nuvl && j < m->nuvl; j++) {
+            m->luv[j][2 * c] = s->luv[2 * s->n * j + 2 * sk];
+            m->luv[j][2 * c + 1] = s->luv[2 * s->n * j + 2 * sk + 1];
+        }
+    }
+    m->fflags[g] = (m->fflags[g] & ~(uint32_t)FF_CORNER) | s->has;
+    m->fuvl[g] = s->layers;
+}
+
+void mesh_swap_corners(mesh *m, int ca, int cb) {
+    int j;
+    for (j = 0; j < 2; j++) {
+        double t = m->cuv[2 * ca + j];
+        m->cuv[2 * ca + j] = m->cuv[2 * cb + j];
+        m->cuv[2 * cb + j] = t;
+    }
+    for (j = 0; j < 4; j++) {
+        double t = m->ccol[4 * ca + j];
+        m->ccol[4 * ca + j] = m->ccol[4 * cb + j];
+        m->ccol[4 * cb + j] = t;
+    }
+    for (j = 1; j < m->nuvl; j++) {
+        double t0 = m->luv[j][2 * ca], t1 = m->luv[j][2 * ca + 1];
+        m->luv[j][2 * ca] = m->luv[j][2 * cb];
+        m->luv[j][2 * ca + 1] = m->luv[j][2 * cb + 1];
+        m->luv[j][2 * cb] = t0;
+        m->luv[j][2 * cb + 1] = t1;
+    }
+}
+
+void mesh_ensure_uvl(mesh *m, int k) {
+    int j;
+    if (k < m->nuvl) return;
+    m->luv = (double **)pl_realloc(m->luv, sizeof(double *) * (size_t)(k + 1));
+    for (j = m->nuvl > 1 ? m->nuvl : 1; j <= k; j++) {
+        m->luv[j] = (double *)pl_realloc(NULL, sizeof(double) * 2 * (size_t)(m->capc > 0 ? m->capc : 1));
+        memset(m->luv[j], 0, sizeof(double) * 2 * (size_t)(m->capc > 0 ? m->capc : 1));
+    }
+    m->luv[0] = NULL;
+    m->nuvl = k + 1;
+}
+
+void mesh_swap_uvl(mesh *m, int k) {
+    double *t = m->cuv;
+    uint32_t bit = 1u << k;
+    int f;
+    m->cuv = m->luv[k];
+    m->luv[k] = t;
+    for (f = 0; f < m->nf; f++) {
+        int a = (m->fflags[f] & FF_HAS_UV) != 0, b = (m->fuvl[f] & bit) != 0;
+        m->fflags[f] = (m->fflags[f] & ~(uint32_t)FF_HAS_UV) | (b ? FF_HAS_UV : 0);
+        m->fuvl[f] = (m->fuvl[f] & ~bit) | (a ? bit : 0);
+    }
 }
 
 void mesh_add_wire(mesh *m, int a, int b) {
@@ -193,7 +293,8 @@ void mesh_face_set_tag(mesh *m, int f, int tag, int on) {
 void mesh_compact_corners(mesh *m) {
     int f, total = 0, k = 0;
     int *ncv;
-    double *nuv;
+    double *nuv, *ncol, *nluv[32];
+    int j;
     for (f = 0; f < m->nf; f++) total += m->fn[f];
     if (total == m->nc) {
         /* already compact only if faces are laid out in order */
@@ -209,16 +310,26 @@ void mesh_compact_corners(mesh *m) {
     }
     ncv = (int *)pl_realloc(NULL, sizeof(int) * (size_t)(total > 0 ? total : 1));
     nuv = (double *)pl_realloc(NULL, sizeof(double) * 2 * (size_t)(total > 0 ? total : 1));
+    ncol = (double *)pl_realloc(NULL, sizeof(double) * 4 * (size_t)(total > 0 ? total : 1));
+    for (j = 1; j < m->nuvl; j++) nluv[j] = (double *)pl_realloc(NULL, sizeof(double) * 2 * (size_t)(total > 0 ? total : 1));
     for (f = 0; f < m->nf; f++) {
         memcpy(ncv + k, m->cv + m->fc[f], sizeof(int) * (size_t)m->fn[f]);
         memcpy(nuv + 2 * k, m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)m->fn[f]);
+        memcpy(ncol + 4 * k, m->ccol + 4 * m->fc[f], sizeof(double) * 4 * (size_t)m->fn[f]);
+        for (j = 1; j < m->nuvl; j++) memcpy(nluv[j] + 2 * k, m->luv[j] + 2 * m->fc[f], sizeof(double) * 2 * (size_t)m->fn[f]);
         m->fc[f] = k;
         k += m->fn[f];
     }
     pl_free(m->cv);
     pl_free(m->cuv);
+    pl_free(m->ccol);
     m->cv = ncv;
     m->cuv = nuv;
+    m->ccol = ncol;
+    for (j = 1; j < m->nuvl; j++) {
+        pl_free(m->luv[j]);
+        m->luv[j] = nluv[j];
+    }
     m->nc = m->capc = total > 0 ? total : 1;
     m->nc = total;
     mesh_touch(m);

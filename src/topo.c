@@ -727,9 +727,9 @@ void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g) {
         int *nv = PL_NEW(A, int, n);
         for (k = 0; k < n; k++) nv[k] = map[mesh_fv(m, f, k)];
         nf = mesh_add_face(m, nv, n, f);
-        if (m->fflags[f] & FF_HAS_UV) {
-            memcpy(m->cuv + 2 * m->fc[nf], m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)n);
-            m->fflags[nf] |= FF_HAS_UV;
+        {
+            cattrs s = mesh_save_cattrs(m, A, f);
+            mesh_put_cattrs(m, nf, &s, NULL);
         }
     }
     /* edge flags of the copied edges: from the entries as they were before the copy */
@@ -753,16 +753,11 @@ void op_flip(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) {
         int f = fs.a[i], n = m->fn[f];
         int *v = m->cv + m->fc[f];
-        double *uv = m->cuv + 2 * m->fc[f];
         for (k = 1; k < n - k; k++) {
             int t = v[k];
-            double t0 = uv[2 * k], t1 = uv[2 * k + 1];
             v[k] = v[n - k];
             v[n - k] = t;
-            uv[2 * k] = uv[2 * (n - k)];
-            uv[2 * k + 1] = uv[2 * (n - k) + 1];
-            uv[2 * (n - k)] = t0;
-            uv[2 * (n - k) + 1] = t1;
+            mesh_swap_corners(m, m->fc[f] + k, m->fc[f] + n - k);
         }
     }
     mesh_touch(m);
@@ -777,28 +772,26 @@ void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g) {
     int i, t;
     memset(&out, 0, sizeof out);
     for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i], n = m->fn[f];
+        int f = fs.a[i], n = m->fn[f], k, nf;
         int *tri = PL_NEW(A, int, 3 * n), *vs = PL_NEW(A, int, n), nt;
+        cattrs s;
         if (n == 3) {
             iv_push(A, &out, f);
             continue;
         }
         memcpy(vs, mesh_fverts(m, f), sizeof(int) * (size_t)n);
+        s = mesh_save_cattrs(m, A, f);
         nt = triangulate_face(m, f, tri, A);
-        for (t = 1; t < nt; t++) {
-            int v3i[3];
-            v3i[0] = vs[tri[3 * t]];
-            v3i[1] = vs[tri[3 * t + 1]];
-            v3i[2] = vs[tri[3 * t + 2]];
-            iv_push(A, &out, mesh_add_face(m, v3i, 3, f));
-        }
-        {
-            int v3i[3];
-            v3i[0] = vs[tri[0]];
-            v3i[1] = vs[tri[1]];
-            v3i[2] = vs[tri[2]];
-            mesh_set_face_verts(m, f, v3i, 3);
-            iv_push(A, &out, f);
+        for (t = 1; t <= nt; t++) { /* T1 .. T(m-1) appended, then T0 into f */
+            int tt = t % nt, v3i[3];
+            for (k = 0; k < 3; k++) v3i[k] = vs[tri[3 * tt + k]];
+            if (tt) nf = mesh_add_face(m, v3i, 3, f);
+            else {
+                mesh_set_face_verts(m, f, v3i, 3);
+                nf = f;
+            }
+            mesh_put_cattrs(m, nf, &s, &tri[3 * tt]); /* each triangle keeps its corners' UVs and colors */
+            iv_push(A, &out, nf);
         }
     }
     pl_sort_ints_asc(A, out.a, out.n);
@@ -815,8 +808,8 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
     int nf0 = m->nf, f, k, *pairs = PL_NEW(A, int, 2 * nf0 + 2), np = 0;
     for (k = 0; k < vs.n; k++) in[vs.a[k]] = 1;
     for (f = 0; f < nf0; f++) {
-        int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0, uv = (m->fflags[f] & FF_HAS_UV) != 0, nf, j;
-        double *u = NULL;
+        int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0, nf, j, *src;
+        cattrs s;
         for (k = 0; k < n; k++)
             if (in[mesh_fv(m, f, k)]) {
                 if (cnt == 0) k1 = k;
@@ -826,26 +819,16 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
         if (cnt < 2) continue;
         if (cnt > 2) pl_fail(c, "topology", "a face has %d selected corners: connect splits a face between exactly two", cnt);
         if (k2 - k1 == 1 || (k1 == 0 && k2 == n - 1)) continue; /* already an edge */
-        if (uv) {
-            u = PL_NEW(A, double, 2 * n);
-            memcpy(u, m->cuv + 2 * m->fc[f], sizeof(double) * 2 * (size_t)n);
-        }
+        s = mesh_save_cattrs(m, A, f);
+        src = PL_NEW(A, int, n + 1);
         pairs[2 * np] = mesh_fv(m, f, k1);
         pairs[2 * np + 1] = mesh_fv(m, f, k2);
         np++;
         nf = mesh_split_face(m, A, f, k1, k2); /* f: corners k1 .. k2; nf: k2 .. k1 */
-        if (uv) {
-            for (j = 0; j < m->fn[f]; j++) {
-                m->cuv[2 * (m->fc[f] + j)] = u[2 * (k1 + j)];
-                m->cuv[2 * (m->fc[f] + j) + 1] = u[2 * (k1 + j) + 1];
-            }
-            for (j = 0; j < m->fn[nf]; j++) {
-                m->cuv[2 * (m->fc[nf] + j)] = u[2 * ((k2 + j) % n)];
-                m->cuv[2 * (m->fc[nf] + j) + 1] = u[2 * ((k2 + j) % n) + 1];
-            }
-            m->fflags[f] |= FF_HAS_UV;
-            m->fflags[nf] |= FF_HAS_UV;
-        }
+        for (j = 0; j < m->fn[f]; j++) src[j] = k1 + j;
+        mesh_put_cattrs(m, f, &s, src);
+        for (j = 0; j < m->fn[nf]; j++) src[j] = (k2 + j) % n;
+        mesh_put_cattrs(m, nf, &s, src);
     }
     if (!np) pl_fail(c, "topology", "no face has two selected corners that aren't neighbours");
     sel_edges(m, A, pairs, np);

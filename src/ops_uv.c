@@ -728,6 +728,13 @@ void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g) {
 /* Each selected face takes its UVs from its mirror image across the plane axis = at (a face on
  * the mirrored vertices), so both sides use the same region of the texture. Faces that are their
  * own mirror image keep their UVs. */
+/* uv.layer name (spec/operations.md): the layer UV operations write from now on, made if new. */
+void op_uv_layer(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *name = opt_str(c, "name", "");
+    if (!*name) pl_fail(c, "arguments", "a UV layer needs a name ('default' is the first one)");
+    c->uvl_active = pl_uv_layer(c, name, 1);
+}
+
 void op_uv_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.mirror");

@@ -36,22 +36,24 @@ uint32_t material_color(int index) {
     return pal[(index - 1) % (int)(sizeof pal / sizeof pal[0])];
 }
 
-/* A textured material's color, which multiplies its texels: linear, so encoded to sRGB as the
- * texels are. */
-static uint32_t texture_tint(const plob_material *mt) {
+/* A material's color as shown: linear, so encoded to sRGB (as Studio and glTF viewers do; for a
+ * textured material it multiplies the texels, which are sRGB too). */
+static uint32_t srgb_pack(const double *lin) { /* linear RGB to 0xRRGGBB, sRGB */
     uint32_t c = 0;
     int k;
     for (k = 0; k < 3; k++) {
-        double x = mt->color[k] <= 0.0031308 ? mt->color[k] * 12.92 : 1.055 * pow(mt->color[k], 1 / 2.4) - 0.055;
+        double x = lin[k] <= 0.0031308 ? lin[k] * 12.92 : 1.055 * pow(lin[k], 1 / 2.4) - 0.055;
         c = c << 8 | (uint32_t)(x * 255 + 0.5);
     }
     return c;
 }
 
+static uint32_t srgb_color(const plob_material *mt) { return srgb_pack(mt->color); }
+
 uint32_t face_base_color(const plob_result *r, int material) {
     plob_material mt = plob_result_material(r, material);
     if (!mt.defined) return material_color(material);
-    return ((uint32_t)(mt.color[0] * 255 + 0.5) << 16) | ((uint32_t)(mt.color[1] * 255 + 0.5) << 8) | (uint32_t)(mt.color[2] * 255 + 0.5);
+    return srgb_color(&mt);
 }
 
 /* Texture files of the last render: `plob watch` re-renders when one of them changes too (a new
@@ -135,6 +137,16 @@ static void add_object_tris(plob_result *r, int obj, int is_cur, const uint8_t *
             tr->flags = fflag[f];
             if (m.selection_kind == PLOB_FACE && m.face_selected[f]) tr->flags |= RN_SELECTED;
         }
+        if (m.face_flags[f] & PLOB_FACE_HAS_COLOR) { /* corner colors multiply the material's */
+            tr->flags |= RN_VCOLOR;
+            for (k = 0; k < 3; k++) tr->vcolor[k] = srgb_pack(t.colors + 4 * t.indices[3 * i + k]);
+        }
+        if (mt.animation == PLOB_ANIM_FRAMES && mt.frames[0].uv_layer > 0 && mt.frames[0].uv_layer < t.nuv_layers &&
+            (m.face_uv_layers[f] >> mt.frames[0].uv_layer & 1)) /* time 0: frame 0's UV layer */
+            for (k = 0; k < 3; k++) {
+                tr->uv[k][0] = t.layer_uvs[mt.frames[0].uv_layer][2 * t.indices[3 * i + k]];
+                tr->uv[k][1] = t.layer_uvs[mt.frames[0].uv_layer][2 * t.indices[3 * i + k] + 1];
+            }
         if (mt.animation == PLOB_ANIM_FRAMES) { /* time 0: frame 0's transform */
             const double *M = mt.frames[0].matrix;
             for (k = 0; k < 3; k++) {
@@ -148,7 +160,7 @@ static void add_object_tris(plob_result *r, int obj, int is_cur, const uint8_t *
             if (mt.animation == PLOB_ANIM_FRAMES && mt.frames[0].texture_index >= 0 && mt.frames[0].texture_index < ts->ntex) ti = mt.frames[0].texture_index;
             if (m.face_flags[f] & PLOB_FACE_HAS_UV) {
                 tr->flags |= RN_TEXTURED;
-                tr->color = texture_tint(&mt);
+                tr->color = srgb_color(&mt);
                 if (mt.alpha && !strcmp(mt.alpha, "add")) tr->flags |= RN_GLOW; /* additive: by its bright texels */
                 else if (material_see_through(&mt)) tr->flags |= RN_CUTOUT; /* 'blend' drawn as cutout too */
                 tr->tex = ti;
@@ -213,6 +225,10 @@ static void add_placed_model(plob_result *r, const double *M, scene_buf *sb) {
             o3->color = face_base_color(r, m.face_material[tr.tri_face[t]]);
             o3->face = sb->placed_face + tr.tri_face[t];
             o3->tex = -1;
+            if (m.face_flags[tr.tri_face[t]] & PLOB_FACE_HAS_COLOR) {
+                o3->flags |= RN_VCOLOR;
+                for (k = 0; k < 3; k++) o3->vcolor[k] = srgb_pack(tr.colors + 4 * tr.indices[3 * t + (d < 0 && k ? 3 - k : k)]);
+            }
         }
         sb->placed_face += m.nfaces;
     }

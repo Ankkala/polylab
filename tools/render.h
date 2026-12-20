@@ -34,6 +34,7 @@ enum {
     RN_CUTOUT = 32,    /* with RN_TEXTURED: texels with alpha below 0.5 are holes (alpha test) */
     RN_GLOW = 128,     /* with RN_TEXTURED: an additive material, drawn by its bright texels (dark ones are holes) */
     RN_OVERLAY = 64,   /* lines: on top of everything like selected ones, in their own color */
+    RN_VCOLOR = 256,   /* vcolor multiplies each corner's color (corner colors, as shown: sRGB) */
 };
 
 typedef struct rn_tri {
@@ -45,6 +46,7 @@ typedef struct rn_tri {
     int32_t tex;       /* RN_TEXTURED: index into rn_scene.textures */
     double uv[3][2];   /* RN_TEXTURED: per-corner texture coordinates, u right, v down, (0, 0) = the
                           image's top-left corner; outside 0..1 the texture repeats */
+    uint32_t vcolor[3]; /* RN_VCOLOR: 0xRRGGBB per corner, multiplying its color */
 } rn_tri;
 
 typedef struct rn_line {

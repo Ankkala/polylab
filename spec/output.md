@@ -6,7 +6,8 @@ The result of a run is the state described in [model.md](model.md): the non-empt
 in creation order, each with its export flag and mesh:
 
 - vertex positions;
-- faces with their corners, material, flags (smooth 1, has-UV 2, weighted 4), tags and corner UVs;
+- faces with their corners, material, flags (smooth 1, has-UV 2, weighted 4, has-color 8), tags,
+  corner UVs and corner colors;
 - loose edges;
 - edge attributes (sharp 1, seam 2, crease 4);
 - the material table with definitions;
@@ -66,7 +67,9 @@ Every face corner gets a normal:
 `plob_result_tris` (in the reference library) produces indexed triangles. Corners are visited in
 face order and corner order. A corner shares an output vertex with an earlier corner exactly when
 both have the same mesh vertex, the same normal bits, the same UV bits (UVs are (0, 0) for faces
-without UVs) and the same UV handedness. Otherwise it gets a new output vertex. Triangles are
+without UVs), the same UV handedness, the same color bits (white, (1, 1, 1, 1), for faces
+without colors) and, for every other UV layer, the same UV bits there ((0, 0) where the face has
+none). Each output vertex has its corner's color. Otherwise it gets a new output vertex. Triangles are
 listed face by face, in the triangulation order above.
 
 A face's **UV handedness** is the sign of `Σ (u_k·v_{k+1} − u_{k+1}·v_k)` over its corners k (the
@@ -126,6 +129,9 @@ u32  face count
                   str tag name, for each tag the face has, in tag-table order
                   u32 0xFFFFFFFF
                   if has-UV: f64 u, f64 v per corner
+                  if has-color: f64 r, f64 g, f64 b, f64 a per corner
+                  if it has UVs in other layers: u32 the layer bits (bit k for layer k),
+                    then per such layer k ascending: str layer name, f64 u, f64 v per corner
 u32  loose edge count
      per loose edge: u32 a, u32 b
 u32  edge attribute count
@@ -145,7 +151,7 @@ u32  material count
                                if scroll: f64 a, f64 b (UV units per second)
                                if frames: u32 count, then per frame: f64 duration,
                                           f64 a, b, c, d, e, f (UV units), str texture
-                                          name ("" if none)
+                                          name ("" if none), str UV layer name
                                str material file as written ("" if none)
                                if a file: str origin (as for textures),
                                           u32 param count, then per param given, in

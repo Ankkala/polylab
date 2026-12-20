@@ -32,12 +32,24 @@ is an error of this file (`arguments`), which the referencing step reports.
 seen from outside. A face also has:
 
 - a **material**: an index into the material table;
-- **flags**: *smooth* (shade smooth), *weighted* (smooth normals weighted by face area) and
-  *has-UV*;
+- **flags**: *smooth* (shade smooth), *weighted* (smooth normals weighted by face area),
+  *has-UV* and *has-color*;
 - a set of **tags**: indices into the tag table;
 - one UV pair (u, v) per corner, meaningful only while *has-UV* is set. UVs are normalized
   texture coordinates: u to the right, v **down**, (0, 0) at the image's top-left corner, so
   pixel x = u · width and y = v · height. Outside 0..1 the texture repeats.
+- one **color** (r, g, b, a) per corner, linear, meaningful only while *has-color* is set (white,
+  (1, 1, 1, 1), otherwise). Colors multiply the material's color (and texture), as glTF's
+  `COLOR_0` does. A corner's color is its face's at that vertex: painting a vertex paints its
+  corners on every face around it, painting a face paints all its corners (`paint`).
+
+- UVs in further **UV layers** (UV maps): the file has a table of layer names, the first being
+  `default` (the UVs above); `uv.layer` adds to it. A face has, per other layer k, a *has-UV(k)*
+  bit and one UV pair per corner, meaningful while the bit is set.
+
+**Corner attributes** are the UVs (of every layer) and the colors. They travel together: every rule in
+[operations.md](operations.md) that keeps, copies, swaps, splits or clears a face's UVs (or its
+*has-UV* flag) does the same with its colors (and *has-color*).
 
 **Loose edges**: an array of vertex pairs `(a, b)` with `a < b`. These are edges that belong to no
 face, such as a circle before it is filled.
@@ -121,9 +133,10 @@ Each reading lists elements in ascending order (edges in edge order).
 
 - New vertices and faces are **appended**, in the order each operation specifies.
 - A new face takes its attributes from a *template* face that the operation names: the material,
-  the *smooth* and *weighted* flags, and the tags. It never takes UVs. With no template it gets
+  the *smooth* and *weighted* flags, and the tags. It never takes UVs or colors. With no template it gets
   material `default`, flat shading and no tags.
-- Changing a face's corner list clears its *has-UV* flag, unless the operation says otherwise.
+- Changing a face's corner list clears its *has-UV* and *has-color* flags, unless the operation
+  says otherwise.
 - **Deletion** keeps the survivors in their relative order and renumbers them. Corner lists,
   loose edges, edge attributes and selected edges are remapped. Entries that refer to a deleted
   vertex are dropped.

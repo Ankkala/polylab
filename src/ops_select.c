@@ -149,24 +149,34 @@ static double elem_dist2(pl_ctx *c, int kind, int i, v3 p) {
     return point_face_dist2(c, p, i);
 }
 
-/* For each point, the nearest candidate (lowest index on ties) joins `out`. */
-static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value *pts, uint8_t *out) {
+/* For each point, the nearest candidate joins `out`: the lowest index on ties, or with all_ties
+ * every candidate as near as the nearest (2.18, NearestAll). */
+static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value *pts, uint8_t *out, int all_ties) {
+    pl_arena *A = &c->scratch;
+    pl_mark mk = pl_arena_mark(A);
+    double *d = PL_NEW(A, double, n + 1);
     int k, i;
     for (k = 0; k < pts->u.l->n; k++) {
         v3 p = av_vec3(&pts->u.l->items[k]);
         double best = -1;
         int bi = -1;
         for (i = 0; i < n; i++) {
-            double d;
             if (!cand[i]) continue;
-            d = elem_dist2(c, kind, i, p);
-            if (bi < 0 || d < best) {
-                best = d;
+            d[i] = elem_dist2(c, kind, i, p);
+            if (bi < 0 || d[i] < best) {
+                best = d[i];
                 bi = i;
             }
         }
-        if (bi >= 0) out[bi] = 1;
+        if (bi < 0) continue;
+        if (!all_ties) {
+            out[bi] = 1;
+            continue;
+        }
+        for (i = 0; i < n; i++)
+            if (cand[i] && d[i] <= best * (1 + 1e-9) + 1e-12) out[i] = 1;
     }
+    pl_arena_reset(A, mk);
 }
 
 /* ------------------------------------------------------------------ query selections */
@@ -233,7 +243,7 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     run_where(c, K_FACE, cand, m->nf);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
-        nearest(c, K_FACE, cand, m->nf, near, hit);
+        nearest(c, K_FACE, cand, m->nf, near, hit, 1);
         cand = hit;
     }
     commit(c, K_FACE, cand, "select.faces");
@@ -275,7 +285,7 @@ void op_select_edges(pl_ctx *c, const value *a, const uint8_t *g) {
     run_where(c, K_EDGE, cand, m->ne);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
-        nearest(c, K_EDGE, cand, m->ne, near, hit);
+        nearest(c, K_EDGE, cand, m->ne, near, hit, 1);
         cand = hit;
     }
     commit(c, K_EDGE, cand, "select.edges");
@@ -299,7 +309,7 @@ void op_select_verts(pl_ctx *c, const value *a, const uint8_t *g) {
     run_where(c, K_VERT, cand, m->nv);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nv + 1);
-        nearest(c, K_VERT, cand, m->nv, near, hit);
+        nearest(c, K_VERT, cand, m->nv, near, hit, 1);
         cand = hit;
     }
     commit(c, K_VERT, cand, "select.verts");
@@ -615,7 +625,7 @@ static void loop_or_ring(pl_ctx *c, int ring) {
     if (m->ne == 0) pl_fail(c, "selection", "the mesh has no edges");
     for (e = 0; e < m->ne; e++) all[e] = 1;
     pick = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
-    nearest(c, K_EDGE, all, m->ne, near, pick);
+    nearest(c, K_EDGE, all, m->ne, near, pick, 0);
     on = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
     for (k = 0; k < m->ne; k++)
         if (pick[k]) {

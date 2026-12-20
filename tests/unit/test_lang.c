@@ -436,6 +436,59 @@ static void test_uv_set_ngon(void) {
 }
 
 /* material.animate (spec/operations.md): frames kept as UV-unit matrices, pixels converted */
+/* range and map: a frame list built with them, and values checked through a material's frames */
+static void test_range_map(void) {
+    static const char *src = "plob3d 0.1\ntexture 't', size: [256, 256]\nmaterial.define 'm', texture: 't'\n"
+                             "let xs = map(range(2, 5), (x, i) => x * 10 + i)\n"
+                             "material.animate 'm', pixels: true, frames: map(range(len(xs) * 4), k => { duration: 0.08, offset: [0, 2 * k] })\n"
+                             "material.define 'n', texture: 't'\nmaterial.animate 'n', pixels: true, scroll: [xs[2], len(range(0))]\nadd.plane\n";
+    plob_program *p = plob_load(src, strlen(src), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+    plob_material m = plob_result_material(r, 1), n = plob_result_material(r, 2);
+    if (!plob_result_ok(r) || m.nframes != 12 || m.frames[11].matrix[5] != 22.0 / 256 || n.scroll[0] != 42.0 / 256 || n.scroll[1] != 0) {
+        printf("FAIL range/map: %s, %d frames\n", first_error_code(r), m.nframes);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    expect_error("range of fractions", "plob3d 0.1\nlet a = range(1.5)\nadd.plane\n", "type", 2);
+    expect_error("map of a number", "plob3d 0.1\nlet a = map(3, k => k)\nadd.plane\n", "type", 2);
+    expect_error("range too long", "plob3d 0.1\nlet a = range(100000)\nadd.plane\n", "type", 2);
+}
+
+/* UV layers: uv.layer writes another layer; a frame shows it; the default layer is untouched */
+static void test_uv_layers(void) {
+    static const char *src = "plob3d 0.1\ntexture 't', size: [64, 64]\nmaterial.define 'm', texture: 't'\n"
+                             "material.animate 'm', pixels: true, frames: [{ duration: 0.1 }, { duration: 0.1, uv: 'frame 1' }]\n"
+                             "add.plane\nmaterial 'm'\nuv.fit pixels: [0, 0, 32, 32]\nuv.layer 'frame 1'\nuv.fit pixels: [32, 32, 64, 64]\n"
+                             "uv.layer 'default'\nselect.none\n";
+    plob_program *p = plob_load(src, strlen(src), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+    plob_mesh m;
+    plob_tris t;
+    plob_material mt;
+    int ok, k;
+    plob_result_mesh(r, &m);
+    plob_result_tris(r, &t);
+    mt = plob_result_material(r, 1);
+    ok = plob_result_ok(r) && m.nuv_layers == 2 && !strcmp(m.uv_layer_names[1], "frame 1") && (m.face_uv_layers[0] & 2) &&
+         (m.face_flags[0] & PLOB_FACE_HAS_UV) && mt.nframes == 2 && mt.frames[0].uv_layer == 0 && mt.frames[1].uv_layer == 1 &&
+         t.nuv_layers == 2;
+    for (k = 0; ok && k < 4; k++) /* layer 0 on the page's first quarter, layer 1 on the last */
+        ok = m.corner_uvs[2 * k] <= 0.5 && m.corner_uvs[2 * k + 1] <= 0.5 && m.corner_uv_layers[1][2 * k] >= 0.5 &&
+             m.corner_uv_layers[1][2 * k + 1] >= 0.5;
+    for (k = 0; ok && k < t.nverts; k++) ok = t.layer_uvs[1][2 * k] >= 0.5 && t.layer_uvs[0][2 * k] <= 0.5;
+    if (!ok) {
+        printf("FAIL uv layers: %s\n", first_error_code(r));
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    expect_error("uv.layer without a name", "plob3d 0.1\nadd.plane\nuv.layer ''\n", "arguments", 3);
+    expect_error("frame uv not a name", "plob3d 0.1\ntexture 't', size: [8, 8]\nmaterial.define 'm', texture: 't'\n"
+                 "material.animate 'm', frames: [{ duration: 1, uv: 3 }]\n", "arguments", 4);
+}
+
 static void test_material_animate(void) {
     static const char *head = "plob3d 0.1\ntexture 'page', size: [256, 128]\ntexture 'b', size: [256, 128]\nmaterial.define 'm', texture: 'page'\n";
     static const struct {
@@ -583,7 +636,12 @@ int main(void) {
     test_tangents();
     test_uv_set_ngon();
     test_material_animate();
+    test_range_map();
+    test_uv_layers();
     test_models_using_models();
+    expect_ok("near: picks coincident vertices", "plob3d 0.1\nadd.plane\nduplicate\nflip\nselect.verts near: [[0.5, 0.5, 0]], expect: 2\n", 8, 2);
+    expect_error("paint out of range", "plob3d 0.1\nadd.plane\npaint [1.5, 0, 0]\n", "arguments", 3);
+    expect_error("paint alpha out of range", "plob3d 0.1\nadd.plane\npaint [1, 0, 0], alpha: -0.1\n", "arguments", 3);
     expect_error("connect, neighbours only", "plob3d 0.1\nadd.plane\nselect.verts where: v => v.y < 0, expect: 2\nconnect\n", "topology", 4);
     expect_error("connect, three corners", "plob3d 0.1\nadd.plane\nselect.verts where: v => v.y < 0 or v.x < 0, expect: 3\nconnect\n", "topology", 4);
     expect_ok("connect", "plob3d 0.1\nadd.circle segments: 6, fill: 'ngon'\nselect.verts where: v => abs(v.y) < 0.01, expect: 2\nconnect\n", 6, 2);

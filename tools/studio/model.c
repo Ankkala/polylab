@@ -406,6 +406,8 @@ static void snapshot_free(snapshot *s) {
     free(s->tnrm);
     free(s->tsel);
     free(s->tuv);
+    for (i = 1; i < s->nuvl && s->tuvl; i++) free(s->tuvl[i]);
+    free(s->tuvl);
     free(s->tcol);
     free(s->groups);
     for (i = 0; i < s->ntex; i++) {
@@ -476,6 +478,7 @@ static void texture_anim(plob_result *r, const plob_material *mt, const char *pa
         f->start = at;
         at += mt->frames[k].duration;
         memcpy(f->m, mt->frames[k].matrix, sizeof f->m);
+        f->layer = mt->frames[k].uv_layer;
         if (mt->frames[k].texture_index >= 0) {
             stex tmp;
             memset(&tmp, 0, sizeof tmp);
@@ -713,6 +716,11 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
     s->tnrm = (float *)xcalloc((size_t)s->ntv * 3 + 1, sizeof(float));
     s->tsel = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
     s->tuv = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
+    s->nuvl = t.nuv_layers;
+    if (s->nuvl > 1) {
+        s->tuvl = (float **)xcalloc((size_t)s->nuvl, sizeof(float *));
+        for (k = 1; k < s->nuvl; k++) s->tuvl[k] = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
+    }
     s->tcol = (unsigned char *)xcalloc((size_t)s->ntv * 4 + 1, 1);
     for (i = 0; i < t.ntris; i++) {
         int f = t.tri_face[i];
@@ -731,10 +739,17 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
                 s->tuv[2 * o] = (float)t.uvs[2 * v];
                 s->tuv[2 * o + 1] = (float)t.uvs[2 * v + 1];
             }
+            for (a = 1; a < s->nuvl; a++) { /* other UV layers; the default UVs where a face has none */
+                int has = f >= 0 && f < m.nfaces && (m.face_uv_layers[f] >> a & 1);
+                s->tuvl[a][2 * o] = has ? (float)t.layer_uvs[a][2 * v] : s->tuv[2 * o];
+                s->tuvl[a][2 * o + 1] = has ? (float)t.layer_uvs[a][2 * v + 1] : s->tuv[2 * o + 1];
+            }
             s->tsel[2 * o] = sel ? 1.0f : 0.0f;
             s->tcol[4 * o + 0] = c.r;
             s->tcol[4 * o + 1] = c.g;
             s->tcol[4 * o + 2] = c.b;
+            if (f >= 0 && f < m.nfaces && (m.face_flags[f] & PLOB_FACE_HAS_COLOR)) /* corner colors multiply, as shown */
+                for (a = 0; a < 3; a++) s->tcol[4 * o + a] = (unsigned char)(s->tcol[4 * o + a] * srgb_from_linear(t.colors[4 * v + a]) + 0.5f);
             s->tcol[4 * o + 3] = 255;
         }
     }

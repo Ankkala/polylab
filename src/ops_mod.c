@@ -36,13 +36,11 @@ static int copy_faces(mesh *m, pl_arena *A, const int *faces, int n, const int *
         int *vs = PL_NEW(A, int, fn);
         for (k = 0; k < fn; k++) vs[k] = vmap[mesh_fv(m, f, flip ? (fn - k) % fn : k)];
         nf = mesh_add_face(m, vs, fn, f);
-        if (m->fflags[f] & FF_HAS_UV) {
-            for (k = 0; k < fn; k++) {
-                int src = m->fc[f] + (flip ? (fn - k) % fn : k);
-                m->cuv[2 * (m->fc[nf] + k)] = m->cuv[2 * src];
-                m->cuv[2 * (m->fc[nf] + k) + 1] = m->cuv[2 * src + 1];
-            }
-            m->fflags[nf] |= FF_HAS_UV;
+        {
+            cattrs s = mesh_save_cattrs(m, A, f);
+            int *src = PL_NEW(A, int, fn);
+            for (k = 0; k < fn; k++) src[k] = flip ? (fn - k) % fn : k;
+            mesh_put_cattrs(m, nf, &s, src);
         }
     }
     return f0;
@@ -618,7 +616,7 @@ void op_bridge(pl_ctx *c, const value *a, const uint8_t *g) {
                     q[3] = vb[(j + best) % n];
                     f = mesh_add_face(m, q, 4, -1);
                     m->fmat[f] = lmat;
-                    m->fflags[f] = lflags & ~(uint32_t)FF_HAS_UV;
+                    m->fflags[f] = lflags & ~(uint32_t)FF_CORNER;
                     for (t = 0; t < tw; t++) m->ftags[f * m->tagw + t] = ltags[t];
                     iv_push(A, &made, f);
                 }

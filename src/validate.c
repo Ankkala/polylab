@@ -79,23 +79,35 @@ static int has_key(const uint64_t *keys, int n, uint64_t k) {
     return lo < n && keys[lo] == k;
 }
 
-static const char *describe(const char *code) {
-    if (!strcmp(code, "degenerate")) return "faces with fewer than 3 distinct vertices";
-    if (!strcmp(code, "zero-area")) return "faces with no area";
-    if (!strcmp(code, "non-manifold-edge")) return "edges shared by more than two faces";
-    if (!strcmp(code, "flipped")) return "edges whose two faces wind the same way (one of them is flipped)";
-    if (!strcmp(code, "duplicate-face")) return "faces on the same vertices as another face";
-    if (!strcmp(code, "non-planar")) return "non-planar faces (a quad folded more than 20 degrees, or an n-gon off its plane)";
-    if (!strcmp(code, "coincident")) return "unmerged vertices at the same place within one part (weld them)";
-    if (!strcmp(code, "inverted")) return "closed parts with inward-facing normals (flip them)";
-    if (!strcmp(code, "bowtie")) return "vertices joining separate fans of faces";
-    if (!strcmp(code, "wire")) return "loose edges (no faces)";
-    if (!strcmp(code, "loose-vert")) return "loose vertices (no edges)";
-    if (!strcmp(code, "boundary")) return "open boundary edges";
-    if (!strcmp(code, "ngon")) return "faces with more than 4 sides";
-    if (!strcmp(code, "pole")) return "vertices with 6 or more edges";
+/* What each code is about, for many elements and for one. */
+static const char *const DESCRIBE[][3] = {
+    {"degenerate", "faces with fewer than 3 distinct vertices", "face with fewer than 3 distinct vertices"},
+    {"zero-area", "faces with no area", "face with no area"},
+    {"non-manifold-edge", "edges shared by more than two faces", "edge shared by more than two faces"},
+    {"flipped", "edges whose two faces wind the same way (one of them is flipped)",
+     "edge whose two faces wind the same way (one of them is flipped)"},
+    {"duplicate-face", "faces on the same vertices as another face", "face on the same vertices as another face"},
+    {"non-planar", "non-planar faces (a quad folded more than 20 degrees, or an n-gon off its plane)",
+     "non-planar face (a quad folded more than 20 degrees, or an n-gon off its plane)"},
+    {"coincident", "unmerged vertices at the same place within one part (weld them)",
+     "unmerged vertex at the same place as another within one part (weld them)"},
+    {"inverted", "closed parts with inward-facing normals (flip them)", "closed part with inward-facing normals (flip it)"},
+    {"bowtie", "vertices joining separate fans of faces", "vertex joining separate fans of faces"},
+    {"wire", "loose edges (no faces)", "loose edge (no faces)"},
+    {"loose-vert", "loose vertices (no edges)", "loose vertex (no edges)"},
+    {"boundary", "open boundary edges", "open boundary edge"},
+    {"ngon", "faces with more than 4 sides", "face with more than 4 sides"},
+    {"pole", "vertices with 6 or more edges", "vertex with 6 or more edges"},
+};
+
+static const char *describe_n(const char *code, int one) {
+    int i;
+    for (i = 0; i < (int)(sizeof DESCRIBE / sizeof DESCRIBE[0]); i++)
+        if (!strcmp(code, DESCRIBE[i][0])) return DESCRIBE[i][one ? 2 : 1];
     return code;
 }
+
+static const char *describe(const char *code) { return describe_n(code, 0); }
 
 /* ------------------------------------------------------------------ checks */
 
@@ -364,13 +376,8 @@ static void report(pl_ctx *c, issues *is, int final) {
             const char *what = describe(x->code);
             int sev = x->sev;
             if (!strcmp(x->code, "boundary") && !c->expect_closed) sev = PLOB_INFO;
+            if (cnt == 1) what = describe_n(x->code, 1);
             d = pl_diag(c, sev, x->code, "%d %s%s", cnt, what, final && !c->step ? " in the finished model" : "");
-            if (cnt == 1) {
-                /* singular wording */
-                char buf[300];
-                snprintf(buf, sizeof buf, "1 of: %s", what);
-                d->message = pl_strndup(&c->keep, buf, strlen(buf));
-            }
             pl_diag_elems(c, d, x->kind, elems, cnt);
             if (final && !c->step) {
                 d->line = 0;

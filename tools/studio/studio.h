@@ -76,6 +76,7 @@ enum { STEX_OPAQUE, STEX_CUTOUT, STEX_BLEND, STEX_ADD };
 typedef struct sframe {  /* a frame of an animated material */
     double start;        /* seconds into the loop */
     double m[6];         /* UV transform: u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5 */
+    int layer;           /* the UV layer it shows (0: default) */
     char *path;          /* the frame's texture, or NULL for the entry's */
     int baked, key;
 } sframe;
@@ -118,6 +119,7 @@ typedef struct snapshot {
     int ntv;                    /* triangle soup: 3 * ntris vertices, grouped by texture */
     float *tpos, *tnrm, *tsel;  /* tsel: 2 per vertex, x = 1 on selected faces */
     float *tuv;                 /* 2 per vertex: texture coordinates (u right, v down) */
+    int nuvl; float **tuvl;     /* UV layers: tuvl[k] like tuv (k >= 1; a face without layer k has its default UVs) */
     unsigned char *tcol;        /* RGBA: the material color */
     int ngroups; sgroup *groups;
     int ntex; stex *texs;
@@ -216,6 +218,7 @@ typedef struct gpu_scene {
     int *group_tex;      /* texture cache slot per group, -1 untextured */
     int *group_alpha;    /* STEX_* per group */
     int **group_ftex;    /* an animated group's slot per frame (-1: the group's), else NULL */
+    int *group_layer;    /* the UV layer in a group's texcoord buffer */
 } gpu_scene;
 
 typedef struct vframe {        /* the camera as resolved for one frame */

@@ -11,6 +11,9 @@
  * BLEND with extras.plob_alpha = "add". A palette PNG whose texture
  * declares a transparent index (`key:`) is embedded re-encoded as RGBA with that index transparent.
  *
+ * Corner colors (paint) go to glTF as COLOR_0, which glTF multiplies into the base color; OBJ has
+ * no standard place for them and leaves them out.
+ *
  * Animated materials (material.animate) show time 0 in OBJ: frame 0's transform applied to the vt
  * and frame 0's texture. glTF gets frame 0's transform as KHR_texture_transform on the material's
  * textures, the animation as a looping glTF animation of KHR_animation_pointer channels (one per
@@ -212,8 +215,10 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
         for (i = 0; i < m.nfaces; i++) { /* vt per corner (v up in OBJ), at time 0 */
             plob_material mt = plob_result_material(r, m.face_material[i]);
             const double *a = uv_matrix0(&mt);
+            int l = mt.animation == PLOB_ANIM_FRAMES ? mt.frames[0].uv_layer : 0; /* frame 0's UV layer */
             for (k = 0; k < m.face_size[i]; k++) {
-                const double *uv = cuv + 2 * (m.face_start[i] + k);
+                const double *uv = l > 0 && l < m.nuv_layers && (m.face_uv_layers[i] >> l & 1) ? m.corner_uv_layers[l] + 2 * (m.face_start[i] + k)
+                                                                                              : cuv + 2 * (m.face_start[i] + k);
                 double u = uv[0], v = uv[1];
                 if (a) {
                     u = a[0] * uv[0] + a[1] * uv[1] + a[2];
@@ -422,10 +427,12 @@ static int uv_trs(const double *m, uvtrs *o) {
 }
 
 /* What an animated material's textureInfos carry: KHR_texture_transform with time 0's transform
- * when the whole animation is texture transforms (frames without shears, or a scroll). */
+ * when the whole animation is texture transforms (frames without shears, or a scroll), and
+ * texCoord: frame 0's UV layer. */
 typedef struct uvanim {
     int on;
     uvtrs t0;
+    int texcoord;
 } uvanim;
 
 static uvanim uv_anim_of(const plob_material *mt) {
@@ -436,6 +443,7 @@ static uvanim uv_anim_of(const plob_material *mt) {
     a.t0.scl[0] = a.t0.scl[1] = 1;
     if (mt->animation == PLOB_ANIM_SCROLL) a.on = mt->scroll[0] != 0 || mt->scroll[1] != 0;
     if (mt->animation != PLOB_ANIM_FRAMES) return a;
+    a.texcoord = mt->frames[0].uv_layer;
     a.on = uv_trs(mt->frames[0].matrix, &a.t0);
     for (i = 1; a.on && i < mt->nframes; i++) a.on = uv_trs(mt->frames[i].matrix, &t);
     if (!a.on) fprintf(stderr, "plob: material '%s': its UV animation has a shear, which glTF's texture transforms can't express; "
@@ -445,12 +453,19 @@ static uvanim uv_anim_of(const plob_material *mt) {
             fprintf(stderr, "plob: material '%s': glTF can't switch textures; its frames' textures are only in extras.plob_uv_animation\n", mt->name);
             break;
         }
+    for (i = 1; i < mt->nframes; i++)
+        if (mt->frames[i].uv_layer != mt->frames[0].uv_layer) {
+            fprintf(stderr, "plob: material '%s': glTF can't switch UV layers; its frames' layers (TEXCOORD_n) are only in "
+                            "extras.plob_uv_animation\n", mt->name);
+            break;
+        }
     return a;
 }
 
 /* {"index":N} with the material's texture transform */
 static void put_texinfo(glb *g, const char *key, int index, const uvanim *a) {
     putf(&g->mats, "\"%s\":{\"index\":%d", key, index);
+    if (a && a->texcoord > 0) putf(&g->mats, ",\"texCoord\":%d", a->texcoord);
     if (a && a->on) {
         putf(&g->mats, ",\"extensions\":{\"KHR_texture_transform\":{\"offset\":[%.9g,%.9g],\"rotation\":%.9g,\"scale\":[%.9g,%.9g]}}", a->t0.off[0] + 0.0,
              a->t0.off[1] + 0.0, a->t0.rot + 0.0, a->t0.scl[0], a->t0.scl[1]);
@@ -570,6 +585,7 @@ static void gl_extras(glb *g, plob_result *r, const char *model, const plob_mate
             for (k = 0; k < 6; k++) putf(&g->mats, "%s%.17g", k ? "," : "", f->matrix[k] + 0.0);
             putf(&g->mats, "]");
             if (f->texture_index >= 0 && (k = gl_texture(g, r, model, f->texture_index, imgmap)) >= 0) putf(&g->mats, ",\"texture\":%d", k);
+            if (f->uv_layer > 0) putf(&g->mats, ",\"uv\":%d", f->uv_layer); /* TEXCOORD_n */
             putf(&g->mats, "}");
         }
         putf(&g->mats, "]}");
@@ -729,7 +745,7 @@ static int gl_material(glb *g, plob_result *r, const char *model, int mat, int u
 static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *matmap, int *imgmap) {
     plob_mesh m;
     plob_tris t;
-    int i, mat, nprim = 0, pos_acc, nor_acc, uv_acc = -1, tan_acc = -1, any_uv = 0, pass;
+    int i, mat, nprim = 0, pos_acc, nor_acc, uv_acc = -1, tan_acc = -1, col_acc = -1, any_uv = 0, pass, l, layer_acc[32];
     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
     size_t off;
     plob_result_object_mesh(r, obj, &m);
@@ -781,6 +797,18 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
         putf(&g->acc, ",{\"bufferView\":%d,\"componentType\":5126,\"count\":%d,\"type\":\"VEC4\"}", add_view(g, off, g->bin.n - off, 34962), t.nverts);
         tan_acc = g->nacc++;
     }
+    for (l = 1; any_uv && l < t.nuv_layers && l < 32; l++) { /* the other UV layers: TEXCOORD_n */
+        off = g->bin.n;
+        for (i = 0; i < 2 * t.nverts; i++) put_f32(&g->bin, t.layer_uvs[l][i]);
+        putf(&g->acc, ",{\"bufferView\":%d,\"componentType\":5126,\"count\":%d,\"type\":\"VEC2\"}", add_view(g, off, g->bin.n - off, 34962), t.nverts);
+        layer_acc[l] = g->nacc++;
+    }
+    if (t.has_colors) { /* corner colors: glTF multiplies them into the base color */
+        off = g->bin.n;
+        for (i = 0; i < 4 * t.nverts; i++) put_f32(&g->bin, t.colors[i]);
+        putf(&g->acc, ",{\"bufferView\":%d,\"componentType\":5126,\"count\":%d,\"type\":\"VEC4\"}", add_view(g, off, g->bin.n - off, 34962), t.nverts);
+        col_acc = g->nacc++;
+    }
     putf(&g->meshes, "%s{\"name\":", g->nmesh ? "," : "");
     put_str(&g->meshes, plob_result_object(r, obj).name);
     putf(&g->meshes, ",\"primitives\":[");
@@ -802,7 +830,11 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
             ind = g->nacc++;
             gm = gl_material(g, r, model, mat, untex, matmap, imgmap); /* after: it may add images and accessors */
             putf(&g->meshes, "%s{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d", nprim ? "," : "", pos_acc, nor_acc);
-            if (uv_acc >= 0 && !pass) putf(&g->meshes, ",\"TEXCOORD_0\":%d,\"TANGENT\":%d", uv_acc, tan_acc);
+            if (uv_acc >= 0 && !pass) {
+                putf(&g->meshes, ",\"TEXCOORD_0\":%d,\"TANGENT\":%d", uv_acc, tan_acc);
+                for (l = 1; l < t.nuv_layers && l < 32; l++) putf(&g->meshes, ",\"TEXCOORD_%d\":%d", l, layer_acc[l]);
+            }
+            if (col_acc >= 0) putf(&g->meshes, ",\"COLOR_0\":%d", col_acc);
             putf(&g->meshes, "},\"indices\":%d,\"material\":%d}", ind, gm);
             nprim++;
         }

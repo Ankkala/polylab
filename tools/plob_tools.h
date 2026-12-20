@@ -14,7 +14,7 @@ void print_diag(FILE *o, const char *file, const plob_diag *d, const plob_progra
 
 #include <stdint.h>
 uint32_t material_color(int index);
-uint32_t face_base_color(const plob_result *r, int material);  /* material.define color, or material_color */
+uint32_t face_base_color(const plob_result *r, int material);  /* material.define color (as shown: sRGB), or material_color */
 
 int cmd_ops(int argc, char **argv);
 int cmd_render(int argc, char **argv);

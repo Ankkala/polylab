@@ -73,6 +73,8 @@ degrees.
 | `cross(a, b)` | 3-vectors: `[ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx]` |
 | `normalize(v)` | `v / length(v)`. A zero vector is an error. |
 | `dist(a, b)` | `length(a - b)` for 3-vectors |
+| `range(n)` `range(a, b)` | the whole numbers `a, a + 1, …` below `b` (`a` defaults to 0): `range(3)` is `[0, 1, 2]`; empty when `b <= a`. Arguments that aren't whole numbers, or more than 65536 numbers, are an error. |
+| `map(list, f)` | `[f(x0), f(x1), …]`, in order; with a function of two parameters, `f(x, i)` with i the index. `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })` is a frame list. |
 
 ## Predicates and element views
 

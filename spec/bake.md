@@ -148,6 +148,7 @@ stated.
 A source face whose material is animated (`material.animate`) is sampled at time 0: its UVs go
 through frame 0's transform (`u' = a·u + b·v + c`, `v' = d·u + e·v + f`, per corner, before
 anything below reads them), and frame 0's texture replaces the material's where it gives one.
+When frame 0 names a UV layer the face has UVs in, those UVs are the ones transformed.
 
 The surface record is (H, G, S, A, Em, R, M, O, Hm): point, unit geometric normal, shading normal,
 base color (linear), emission, roughness, metallic, opacity, material height. From source
@@ -162,6 +163,12 @@ triangle i at (u, v), with `w0 = 1 - u - v` and the face's UVs at the hit
 
 From the low surface: `H = P`, `G = gl`, `S = N`, A from the owner face's color and file texture
 at `(pu, pv)`, Em its emission, R and M its material's, `O = 1`, `Hm = 0`.
+
+**Corner colors.** For a face with *has-color* (model.md), the corner colors interpolated at the
+hit, `vc = c0 * w0 + c1 * u + c2 * v` per component (the owner triangle's corners at P's
+barycentrics for the low surface), then multiply the record: `A = A ⊙ vc.rgb`, `O = O * vc.a`,
+after everything else above and below (texture, material file). The one-bounce light of `lit`
+multiplies its albedo the same way. Faces without colors are left as they are.
 
 **Material files.** A source face with UVs whose material is a material file
 ([materials.md](materials.md)) takes its values from the file's channels instead: A = baseColor,

@@ -1,6 +1,7 @@
 plob3d 0.1
 # Conformance: connect splits a face between two selected corners, keeping its UVs (a quad along
-# its other diagonal, a hexagon across), and the new edges become the selection.
+# its other diagonal, a hexagon across), and the new edges become the selection; triangulate
+# keeps UVs too.
 texture 't', size: [64, 64]
 material.define 'm', texture: 't'
 add.plane size: [2, 1]
@@ -14,3 +15,7 @@ uv.planar
 select.verts where: v => v.y > 1.5 and abs(v.y - 2) < 0.01, expect: 2
 connect
 move [0, 0, 0.25]                               # the new edge, lifted into a ridge
+add.circle segments: 5, fill: 'ngon', at: [3, 0, 0]
+material 'm'
+uv.planar
+triangulate

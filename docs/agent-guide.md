@@ -91,9 +91,10 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `bridge` | two selected face regions (removed and tunnelled) or two edge loops |
 | `delete`, `dissolve`, `merge`, `weld`, `fill`, `gridFill`, `duplicate`, `flip` | |
 | `connect` | split each face between its two selected corners (select the two vertices): the way to pick which diagonal a quad is split along, keeping its UVs |
-| `subdivide cuts:`, `subsurf levels`, `solidify t`, `bisect z: 0, clear: 'inner'`, `spin`, `circularize` | |
+| `subdivide cuts:`, `subsurf levels`, `solidify t`, `bisect z: 0, clear: 'inner'`, `spin`, `circularize` | `solidify` is also the way to make a prism from a profile face (a side drawn as polygons): it keeps the face, adds a copy at the other side and the rim between them, all connected |
 | `twist`, `taper`, `bend` | deform the selection along an axis |
 | `material 'name'`, `material.define 'name', color: [r, g, b]` | |
+| `paint [r, g, b], alpha:` | corner colors (linear), multiplying the material's color and texture: with faces selected each face is one flat color; with vertices selected they are colored on every face around them, blending across. Painting comes after the topology, like UV mapping: operations that drop UVs drop colors. |
 | `tag 'name'`, `smooth angle: 35`, `flat`, `markSharp` | |
 | `marker 'name', at: [x, y, z], dir: '-y'` | attachment points for the game: turret pivots, muzzles, exhausts |
 | `expect closed: true, maxTris: 2000` | checks on the finished model |
@@ -141,7 +142,8 @@ object 'low'                                             # switch back
 | --- | --- |
 | `uv.fit pixels: [x0, y0, x1, y1]` | the selected faces, projected flat, fill that rectangle of the texture (`rect:` in 0..1 units; values past 1 repeat the texture). `rotate: 90`, `flip: 'u'` when the image is turned. The way to place a polygon on a texture page. |
 | `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its 3 to 16 corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data. |
-| `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, and optionally another `texture`. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. |
+| `uv.layer 'name'` | the UV layer (a UV map) the UV operations write from now on; `uv.layer 'default'` goes back. Other operations carry every layer. For flipbooks that move each corner on its own (an old game's animation lists the polygon's corners on the page per frame): one layer per frame, mapped with `uv.set`, and frames with `uv: 'name'`. |
+| `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, and optionally another `texture` and `uv` layer. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. Build frame lists with `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })`. |
 | `uv.box`, `uv.planar`, `uv.cylinder` | world-space projections, one repeat per `tile` meters: for tiling textures |
 | `uv.unwrap angle: 45, margin: 2` | cut the faces into flat charts and pack them without overlap: the layout for a bake |
 | `uv.mirror 'x'` | the selected faces take the UVs of their mirror images, so both halves share texels |

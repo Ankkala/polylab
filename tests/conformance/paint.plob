@@ -1,0 +1,39 @@
+plob3d 0.1
+# Conformance: corner colors. Faces painted flat, vertices painted on every face around them,
+# mirror editing painting the mirror images, and the colors carried like UVs by duplicate, flip,
+# connect, triangulate and mirror. An albedo bake of the painted front face multiplies its colors.
+symmetry 'x'
+add.cube size: [2, 1, 1]
+select.faces normal: '+z'
+paint [0.8, 0.1, 0.1]
+select.faces where: f => f.normal.x > 0.9
+paint [0.1, 0.6, 0.2], alpha: 0.5                # the -x side too, mirrored
+select.verts where: v => v.x > 0 and v.y < 0 and v.z < 0
+paint [0, 0, 1]                                  # and its twin at -x
+symmetry 'none'
+select.faces normal: '-y'
+tag 'front'
+select.verts tag: 'front', where: v => v.x * v.z > 0, expect: 2
+connect
+add.circle segments: 6, fill: 'ngon', at: [0, 3, 0]
+paint [1, 0.5, 0]
+select.verts where: v => v.y > 3.4
+paint [1, 1, 0]
+select.faces where: f => f.y > 2
+triangulate
+duplicate
+flip
+move [0, 0, -0.5]
+add.plane size: [1, 1], at: [3, 0, 0]
+select.verts where: v => v.x > 3
+paint [0.2, 0.2, 0.9]
+select.faces where: f => f.x > 2
+mirror 'x', selected: true
+texture 'out', size: [16, 16]
+material.define 'dst', texture: 'out'
+object 'low'
+add.plane size: [2, 1], rotate: [90, 0, 0], at: [0, -0.6, 0]
+material 'dst'
+uv.fit rect: [0, 0, 1, 1]
+bake 'out', from: 'main', map: 'albedo', padding: 0
+select.none

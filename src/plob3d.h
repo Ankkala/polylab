@@ -189,9 +189,14 @@ typedef struct plob_mesh {
     int nselected_edges;           /* when PLOB_EDGE: vertex pairs */
     const int *selected_edges;
     const double *corner_uvs;      /* 2 per corner, aligned with face_verts; valid for faces with PLOB_FACE_HAS_UV */
+    const double *corner_colors;   /* 4 per corner (linear RGBA); valid for faces with PLOB_FACE_HAS_COLOR (others are white) */
+    int nuv_layers;                /* UV layers: 1 + those made with uv.layer */
+    const char *const *uv_layer_names;   /* [0] is "default" (corner_uvs) */
+    double *const *corner_uv_layers;     /* [k], k >= 1: 2 per corner, valid where face_uv_layers has bit k; [0] unused */
+    const uint32_t *face_uv_layers;      /* per face: bit k when it has UVs in layer k (k >= 1) */
 } plob_mesh;
 
-enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2 };
+enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2, PLOB_FACE_HAS_COLOR = 8 };
 
 PLOB_API void plob_result_mesh(const plob_result *r, plob_mesh *out);
 PLOB_API void plob_result_object_mesh(const plob_result *r, int obj, plob_mesh *out);
@@ -219,6 +224,7 @@ typedef struct plob_uv_frame {
     double duration;           /* seconds */
     double matrix[6];          /* UV units: u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5 */
     int texture_index;         /* this frame's texture, or -1 for the material's */
+    int uv_layer;              /* the UV layer this frame shows (0, 'default', unless `uv:` names one) */
 } plob_uv_frame;
 enum { PLOB_ANIM_NONE = 0, PLOB_ANIM_SCROLL = 1, PLOB_ANIM_FRAMES = 2 };
 
@@ -284,6 +290,10 @@ typedef struct plob_tris {
     const double *positions;   /* 3 * nverts */
     const double *normals;     /* 3 * nverts, unit */
     const double *uvs;         /* 2 * nverts (zero where a face has no UVs) */
+    const double *colors;      /* 4 * nverts: linear RGBA corner colors (white where a face has none) */
+    int has_colors;            /* some face has PLOB_FACE_HAS_COLOR */
+    int nuv_layers;            /* as plob_mesh's (1 in plob_flat: the default layer only) */
+    const double *const *layer_uvs; /* [k]: 2 * nverts, layer k's UVs (zero where a face has none); [0] is uvs */
     const int *source_vert;    /* nverts: index into plob_mesh vertices */
     int ntris;
     const int *indices;        /* 3 * ntris, counter-clockwise from outside */

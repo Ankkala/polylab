@@ -1,10 +1,10 @@
 # PLOB3D 0.1 conformance: canonical result hashes (spec/output.md). Regenerate only for an
 # intended change of the format: plob hash tests/conformance/*.plob models/*.plob
-0efe980d352331f1  tests/conformance/animate.plob
+9e1abc6ac2dbe667  tests/conformance/animate.plob
 dc8681bd486d18e3  tests/conformance/bevel.plob
 1d65bd56a3213bc3  tests/conformance/bisect.plob
 b88b66850189e8ab  tests/conformance/bridge.plob
-668508b5bfb182a9  tests/conformance/connect.plob
+a78e21fab5f53c41  tests/conformance/connect.plob
 804cccee2a245748  tests/conformance/edit.plob
 46263bfbf0409e87  tests/conformance/extrude.plob
 77e37bbb633cc393  tests/conformance/filebake.plob
@@ -14,6 +14,7 @@ bbc13b096df97fa3  tests/conformance/loopcut.plob
 9d41690c97d46468  tests/conformance/matbake.plob
 5e1c35278da64476  tests/conformance/matfile.plob
 411658cc0357c6c7  tests/conformance/modifiers.plob
+6ce3de394728d601  tests/conformance/paint.plob
 8b3e925784419295  tests/conformance/primitives.plob
 92df97fc92110f83  tests/conformance/scene.plob
 853b3e0e491c1000  tests/conformance/select.plob
@@ -24,6 +25,7 @@ c2a0d42a0078dc26  tests/conformance/symmetry.plob
 7e7a9c773ae72493  tests/conformance/texturing.plob
 ad930b7aa8ef1185  tests/conformance/transform.plob
 73737577fffa7a1c  tests/conformance/uv.plob
+3267ede0643ea100  tests/conformance/uvlayers.plob
 62125aefb752ac6c  models/car.plob
 df61404dbbaa8e10  models/chair.plob
 433d312126187822  models/chest.plob

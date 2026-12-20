@@ -270,16 +270,11 @@ static void flip_moved_faces(pl_ctx *c, const ivec *vs) {
         for (k = 0; k < n && all; k++) all = on[mesh_fv(m, i, k)];
         if (all) {
             int *v = m->cv + m->fc[i];
-            double *uv = m->cuv + 2 * m->fc[i];
             for (k = 1; k < n - k; k++) {
                 int t = v[k];
-                double t0 = uv[2 * k], t1 = uv[2 * k + 1];
                 v[k] = v[n - k];
                 v[n - k] = t;
-                uv[2 * k] = uv[2 * (n - k)];
-                uv[2 * k + 1] = uv[2 * (n - k) + 1];
-                uv[2 * (n - k)] = t0;
-                uv[2 * (n - k) + 1] = t1;
+                mesh_swap_corners(m, m->fc[i] + k, m->fc[i] + n - k);
             }
         }
     }
