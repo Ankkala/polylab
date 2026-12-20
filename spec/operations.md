@@ -1871,12 +1871,15 @@ faces of L get it.
 | roughness | number | 0.8 | |
 | emit | [r, g, b] | (0, 0, 0) | |
 | texture | string (texture name) | none | |
-| alpha | one of `'opaque' \| 'cutout' \| 'blend'` | `'opaque'` | |
+| alpha | one of `'opaque' \| 'cutout' \| 'blend' \| 'add'` | `'opaque'` | |
 | from | path (a material file) | none | |
 | params | record | none | |
 
-`alpha` tells consumers how to treat the texture's alpha: ignore it, alpha-test it (sprite
-cards, fences), or blend. The material is looked up by name and appended if new (it may be defined before or after faces
+`alpha` tells consumers how to draw the material: opaque (the texture's alpha ignored),
+alpha-tested (`'cutout'`: sprite cards, fences), blended by the texture's alpha (`'blend'`), or
+**additive** (`'add'`: glows, lights, exhaust, effects): its color (the texture's times `color`) is
+added to what is behind it, unlit, so black adds nothing; it hides nothing and isn't hidden by
+itself (no depth writes). The material is looked up by name and appended if new (it may be defined before or after faces
 use it). Fails with `redefined` if it is already defined; with `arguments` if a color component
 is below 0 or above 1; with `arguments` if metallic or roughness is outside 0..1; with
 `unknown-texture` if texture names no texture declared by an earlier step. Otherwise its
@@ -1899,6 +1902,46 @@ in place of a texture's `tile:`. The step fails with:
   version than a material file loaded earlier in the run (one material version per run);
 - `material` when the file has errors, or gets one with a parameter set; the message gives the
   first, with its line in the material file.
+
+### material.animate
+
+`material.animate name, scroll:, frames:, pixels:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| name | string (material name) | | pos, req |
+| scroll | [u, v] per second | – | |
+| frames | list of records | – | |
+| pixels | boolean | false | |
+
+Animates a material's UVs, as a renderer applies it over time (like an animated texture
+transform in Blender's Mapping node, glTF's `KHR_texture_transform`, or a game's flipbook): at
+time t in seconds, every face with the material samples its textures at its UVs under a
+**transform**, and from a frame's **texture** where it gives one. The material must be defined
+by an earlier `material.define` (`arguments`) and not animated already (`redefined`); exactly
+one of `scroll` and `frames` is given (`arguments`).
+
+- **scroll** `[a, b]`: `u' = u + a·t`, `v' = v + b·t`. A texture that repeats scrolls without end.
+- **frames**: a looping flipbook. Each record has `duration` (seconds, above 0; `arguments`
+  otherwise) and either `matrix: [[a, b, c], [d, e, f]]` (`u' = a·u + b·v + c`,
+  `v' = d·u + e·v + f`) or any of `offset: [x, y]` (default (0, 0)), `scale` (a number or
+  [sx, sy], default 1) and `rotate` (degrees, default 0), which make the matrix
+  `a = cosd(r)·sx`, `b = sind(r)·sy`, `d = −sind(r)·sx`, `e = cosd(r)·sy`, `c = x`, `f = y`:
+  scale, then rotate the UVs counter-clockwise as the image is seen (v down), then offset
+  (`KHR_texture_transform`'s order and direction; the texture appears turned clockwise). Optionally `texture`, a declared texture (`unknown-texture`) shown during that
+  frame instead of the material's (not for a material made from a material file, which has no
+texture to replace: `arguments`). Other keys, or both `matrix` and offset/scale/rotate, are
+  `arguments`; 1 to 4096 frames. At time t the frame whose span holds `t mod (Σ durations)`
+  applies (frames in order, each span from the sum of the durations before it).
+- **pixels**: `scroll`, `offset`, `c` and `f` are in pixels of the material's texture (which
+  needs a declared size W × H: `arguments`), and the matrix maps pixel coordinates
+  (`x = u·W`, `y = v·H`) to pixel coordinates. The material keeps the transform in UV units:
+  `a' = a`, `b' = b·H / W`, `c' = c / W`, `d' = d·W / H`, `e' = e`, `f' = f / H`, scroll
+  `(a / W, b / H)`.
+
+Faces are usually UV-mapped as frame 0 shows them, with frame 0 the identity. Renders and bakes
+show **time 0**: frame 0's transform and texture (a scroll is the identity at 0). Time is the
+consumer's clock: an engine may run a material faster or slower (a tank's treads by its speed).
 
 ### tag, untag
 
@@ -2064,7 +2107,7 @@ polygon group on a region of a texture page.
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| at | list of 3 or 4 points | | req |
+| at | list of 3 to 16 points | | req |
 | pixels | list of [x, y] | – | |
 | uv | list of [u, v] | – | |
 | tol | number (m) | 0.001 | |
@@ -2093,6 +2136,13 @@ new topology: faces split differently than the reference still match it.
        outside it), t1 on ties. Then with `d = e + g * t`: `s = (h.x - f.x * t) / d.x` if
        `|d.x| >= |d.y|` (0 if d.x = 0), else `(h.y - f.y * t) / d.y`. The UV is
        `uv_0 + (uv_1 - uv_0) * s + (uv_3 - uv_0) * t + (uv_0 - uv_1 + uv_2 - uv_3) * (s * t)`.
+     - **5 or more corners (fan)**: the polygon is the fan of triangles (0, j, j + 1),
+       j = 1 .. n − 2, each mapped as a 3-corner reference (`det = cross(q_j, q_{j+1})`,
+       `b1 = cross(h, q_{j+1}) / det`, `b2 = cross(q_j, h) / det`; a triangle with det 0 is
+       skipped). In j order, a triangle's *inside* is `min(b1, b2, 1 − b1 − b2)`; the first
+       triangle whose inside is at least −1e−9 is used, else the one with the largest inside (the
+       first of equals). `uv = uv_0 + (uv_j − uv_0) * b1 + (uv_{j+1} − uv_0) * b2`. (This is how
+       a renderer that draws polygons as fans maps them, as older games' formats do.)
    - (`cross(a, b) = a.x * b.y - a.y * b.x`.) The face gets *has-UV*.
 
 ### uv.unwrap

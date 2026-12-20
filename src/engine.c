@@ -764,6 +764,11 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.alpha = md->defined && md->alpha ? md->alpha : "opaque";
     mt.texture = md->texture >= 0 ? r->c.textures[md->texture].name : NULL;
     mt.file = md->defined ? md->file : NULL;
+    mt.animation = md->defined ? md->anim : 0;
+    mt.scroll[0] = md->scroll[0];
+    mt.scroll[1] = md->scroll[1];
+    mt.nframes = md->nframes;
+    mt.frames = md->frames;
     mt.origin = md->defined ? md->origin : NULL;
     if (mt.file) {
         mt.tile[0] = md->tile[0];
@@ -1126,6 +1131,18 @@ const char *plob_result_hash(plob_result *r) {
         ph_f64(&h, md->emit.z);
         ph_str(&h, md->texture >= 0 ? c->textures[md->texture].name : "");
         ph_str(&h, md->alpha ? md->alpha : "opaque");
+        ph_u32(&h, (uint32_t)md->anim); /* material.animate */
+        if (md->anim == PLOB_ANIM_SCROLL) {
+            ph_f64(&h, md->scroll[0]);
+            ph_f64(&h, md->scroll[1]);
+        } else if (md->anim == PLOB_ANIM_FRAMES) {
+            ph_u32(&h, (uint32_t)md->nframes);
+            for (k = 0; k < md->nframes; k++) {
+                ph_f64(&h, md->frames[k].duration);
+                for (t = 0; t < 6; t++) ph_f64(&h, md->frames[k].matrix[t]);
+                ph_str(&h, md->frames[k].texture_index >= 0 ? c->textures[md->frames[k].texture_index].name : "");
+            }
+        }
         ph_str(&h, md->file ? md->file : "");
         if (md->file) {
             ph_str(&h, md->origin_path ? md->origin_path : "");

@@ -33,6 +33,7 @@ typedef struct options {
     int step;   /* -1: the default step */
     int w, h;
     double wait;
+    double time; /* screenshots: the time animated materials show (default 0) */
 } options;
 
 static int parse_args(int argc, char **argv, options *o) {
@@ -49,6 +50,7 @@ static int parse_args(int argc, char **argv, options *o) {
         else if (!strcmp(a, "--light") && i + 1 < argc) o->light = argv[++i];
         else if (!strcmp(a, "--try") && i + 1 < argc) o->tries = argv[++i];
         else if (!strcmp(a, "--wait") && i + 1 < argc) o->wait = atof(argv[++i]);
+        else if (!strcmp(a, "--time") && i + 1 < argc) o->time = atof(argv[++i]);
         else if (!strcmp(a, "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d", &o->w, &o->h) != 2 || o->w < 200 || o->h < 150) return 0;
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) return 0;
@@ -369,6 +371,7 @@ int main(int argc, char **argv) {
         vframe f;
         float ndpi = GetWindowScaleDPI().x;
         a.now = GetTime();
+        a.opt.time = opt.screenshot ? opt.time : a.now - t_start; /* animated materials; screenshots show --time (0) */
         if (fabsf(ndpi - dpi) > 0.01f) { /* moved to a screen with another scale */
             dpi = ndpi;
             a.opt.dpi = dpi;
@@ -405,7 +408,8 @@ int main(int argc, char **argv) {
         /* idle (no input, nothing moving or pending): draw less often; file changes and
          * finished steps still show within a fraction of a second */
         if (!opt.screenshot) {
-            int idle = a.now - a.last_input > 1.5 && !a.playing && a.now > a.toast_time + 2.5 && is_ready(&a) && !a.drag;
+            int idle = a.now - a.last_input > 1.5 && !a.playing && a.now > a.toast_time + 2.5 && is_ready(&a) && !a.drag &&
+                       !(a.opt.textures && a.shown && a.shown->animated);
             if (idle != was_idle) SetTargetFPS(idle ? 15 : 60);
             was_idle = idle;
         }

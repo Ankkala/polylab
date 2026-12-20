@@ -541,8 +541,10 @@ static Color tex_note(const stex *t, int slot, char *buf, size_t n) {
             return TH.warning;
         }
         if (tex_size(slot, &w, &h))
-            snprintf(buf, n, "%s  %d\xc3\x97%d%s%s", file, w, h, t->baked ? "  (baked)" : "",
-                     t->alpha == STEX_CUTOUT ? "  \xc2\xb7  cutout" : t->alpha == STEX_BLEND ? "  \xc2\xb7  blend" : "");
+            snprintf(buf, n, "%s  %d\xc3\x97%d%s%s%s", file, w, h, t->baked ? "  (baked)" : "",
+                     t->alpha == STEX_CUTOUT ? "  \xc2\xb7  cutout" : t->alpha == STEX_BLEND ? "  \xc2\xb7  blend"
+                                                                                   : t->alpha == STEX_ADD ? "  \xc2\xb7  additive" : "",
+                     t->anim == PLOB_ANIM_SCROLL ? "  \xc2\xb7  scrolls" : t->anim == PLOB_ANIM_FRAMES ? "  \xc2\xb7  animated" : "");
         else snprintf(buf, n, "%s", file);
         return TH.dim;
     case TEX_UNBAKED: snprintf(buf, n, "not baked yet (%s): run plob bake", file); return (Color){190, 194, 202, 255};

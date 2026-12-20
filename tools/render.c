@@ -243,7 +243,7 @@ typedef struct rmode {
     uint32_t tint;    /* M_TEX: blended over the shaded texel with weight tint_a (0..256) */
     int tint_a;
     int duo;          /* M_TEX: texel brightness in the tint colour (selected faces) */
-    int cut;          /* M_TEX: alpha test, texels with alpha below 128 are holes */
+    int cut;          /* M_TEX: 1 alpha test, texels with alpha below 128 are holes; 2 dark texels are (additive) */
 } rmode;
 
 static int64_t floordiv(int64_t a, int64_t b) { /* b > 0 */
@@ -568,7 +568,8 @@ static void raster_tri(rbuf *b, const rvert *a0, const rvert *a1, const rvert *a
                     if (dz > dp[x]) {
                         double iq = Q > 1e-300 ? 1.0 / Q : 0.0;
                         uint32_t tc = tex_fetch(m->tex, lev, nearest, m->cut, S * iq, T * iq), c;
-                        if (m->cut && (tc >> 24) < 128) goto next_tex_sample;
+                        if (m->cut == 1 && (tc >> 24) < 128) goto next_tex_sample;
+                        if (m->cut == 2 && ((tc >> 16) & 255) < 40 && ((tc >> 8) & 255) < 40 && (tc & 255) < 40) goto next_tex_sample;
                         tc &= 0xFFFFFFu;
                         if (m->duo) { /* duotone: 0.72 .. 0.97 of the tint by the texel's luma */
                             uint32_t lk = 184 + ((77 * ((tc >> 16) & 255) + 150 * ((tc >> 8) & 255) + 29 * (tc & 255)) >> 10);
@@ -1745,7 +1746,7 @@ static void render_view(vctx *V, const rn_view *view, rn_image *img, int x0, int
         unpack(T->color, base);
         mtex.tint_a = 0;
         mtex.duo = 0;
-        mtex.cut = (T->flags & RN_CUTOUT) != 0;
+        mtex.cut = (T->flags & RN_GLOW) ? 2 : (T->flags & RN_CUTOUT) ? 1 : 0;
         if (textured) {
             /* the texel times the shading, then a tint for the state the face is in; selected
              * faces show the texture's light and dark in the selection colour, so a selection

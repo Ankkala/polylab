@@ -273,6 +273,118 @@ void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     md->alpha = opt_str(c, "alpha", "opaque");
 }
 
+static const value *frame_field(const value *r, const char *name) {
+    int i;
+    for (i = 0; i < r->u.r->n; i++)
+        if (!strcmp(r->u.r->keys[i], name)) return &r->u.r->vals[i];
+    return NULL;
+}
+
+static int num2(const value *v, double *o) { /* a number (both) or [a, b] */
+    if (v->k == V_NUM) {
+        o[0] = o[1] = v->u.n;
+        return 1;
+    }
+    if (v->k == V_LIST && v->u.l->n == 2 && v->u.l->items[0].k == V_NUM && v->u.l->items[1].k == V_NUM) {
+        o[0] = v->u.l->items[0].u.n;
+        o[1] = v->u.l->items[1].u.n;
+        return 1;
+    }
+    return 0;
+}
+
+/* material.animate name, scroll: [u, v] | frames: [{ duration, offset, scale, rotate | matrix, texture }], pixels:
+ * (spec/operations.md). Frame transforms are kept in UV units: with pixels, given in pixel coordinates
+ * of the material's texture (x = u * width, y = v * height) and converted. */
+void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *name = opt_str(c, "name", "");
+    int mi = pl_material(c, name), i, k;
+    matdef *md = &c->matdefs[mi];
+    const value *sc = opt(c, "scroll"), *fr = opt(c, "frames");
+    int pixels = opt_bool(c, "pixels", 0);
+    double W = 1, H = 1;
+    if (!md->defined) pl_fail(c, "arguments", "material '%s' isn't defined yet: material.define it before animating it", name);
+    if (md->anim) pl_fail(c, "redefined", "material '%s' is already animated", name);
+    if (!sc == !fr) pl_fail(c, "arguments", "give scroll: or frames: (one of them)");
+    if (pixels) {
+        if (md->texture < 0 || !c->textures[md->texture].w)
+            pl_fail(c, "arguments", "pixels: needs material '%s' to have a texture with a declared size", name);
+        W = c->textures[md->texture].w;
+        H = c->textures[md->texture].h;
+    }
+    if (sc) {
+        md->anim = PLOB_ANIM_SCROLL;
+        md->scroll[0] = sc->u.l->items[0].u.n / W;
+        md->scroll[1] = sc->u.l->items[1].u.n / H;
+        return;
+    }
+    if (fr->k != V_LIST || fr->u.l->n < 1 || fr->u.l->n > 4096)
+        pl_fail(c, "arguments", "frames: is a list of 1 to 4096 records { duration:, offset:, scale:, rotate:, matrix:, texture: }");
+    md->frames = PL_NEW(&c->keep, plob_uv_frame, fr->u.l->n);
+    for (i = 0; i < fr->u.l->n; i++) {
+        const value *r = &fr->u.l->items[i], *v;
+        plob_uv_frame *f = &md->frames[i];
+        double L[4], t[2];
+        if (r->k != V_REC) pl_fail(c, "arguments", "frame %d is a record { duration:, ... }", i);
+        for (k = 0; k < r->u.r->n; k++) {
+            const char *key = r->u.r->keys[k];
+            if (strcmp(key, "duration") && strcmp(key, "offset") && strcmp(key, "scale") && strcmp(key, "rotate") && strcmp(key, "matrix") &&
+                strcmp(key, "texture"))
+                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, texture)", i, key);
+        }
+        v = frame_field(r, "duration");
+        if (!v || v->k != V_NUM || !(v->u.n > 0)) pl_fail(c, "arguments", "frame %d needs duration: (seconds, above 0)", i);
+        f->duration = v->u.n;
+        if ((v = frame_field(r, "matrix")) != NULL) {
+            const value *row;
+            if (frame_field(r, "offset") || frame_field(r, "scale") || frame_field(r, "rotate"))
+                pl_fail(c, "arguments", "frame %d: give matrix: or offset/scale/rotate, not both", i);
+            if (v->k != V_LIST || v->u.l->n != 2) pl_fail(c, "arguments", "frame %d: matrix is [[a, b, c], [d, e, f]]", i);
+            for (k = 0; k < 2; k++) {
+                row = &v->u.l->items[k];
+                if (row->k != V_LIST || row->u.l->n != 3 || row->u.l->items[0].k != V_NUM || row->u.l->items[1].k != V_NUM ||
+                    row->u.l->items[2].k != V_NUM)
+                    pl_fail(c, "arguments", "frame %d: matrix is [[a, b, c], [d, e, f]]", i);
+                L[2 * k] = row->u.l->items[0].u.n;
+                L[2 * k + 1] = row->u.l->items[1].u.n;
+                t[k] = row->u.l->items[2].u.n;
+            }
+        } else { /* offset + rotate(scale(uv)) */
+            double s[2] = {1, 1}, off[2] = {0, 0}, deg = 0, cs, sn;
+            if ((v = frame_field(r, "scale")) != NULL && !num2(v, s)) pl_fail(c, "arguments", "frame %d: scale is a number or [su, sv]", i);
+            if ((v = frame_field(r, "offset")) != NULL && !(v->k == V_LIST && num2(v, off))) pl_fail(c, "arguments", "frame %d: offset is [u, v]", i);
+            if ((v = frame_field(r, "rotate")) != NULL) {
+                if (v->k != V_NUM) pl_fail(c, "arguments", "frame %d: rotate is degrees", i);
+                deg = v->u.n;
+            }
+            cs = dm_cosd(deg);
+            sn = dm_sind(deg);
+            L[0] = cs * s[0]; /* KHR_texture_transform's rotation: counter-clockwise as the image is seen, v down */
+            L[1] = sn * s[1];
+            L[2] = -sn * s[0];
+            L[3] = cs * s[1];
+            t[0] = off[0];
+            t[1] = off[1];
+        }
+        /* to UV units: D^-1 (L (D uv) + t), D = diag(W, H) */
+        f->matrix[0] = L[0];
+        f->matrix[1] = L[1] * H / W;
+        f->matrix[2] = t[0] / W;
+        f->matrix[3] = L[2] * W / H;
+        f->matrix[4] = L[3];
+        f->matrix[5] = t[1] / H;
+        f->texture_index = -1;
+        if ((v = frame_field(r, "texture")) != NULL) {
+            if (v->k != V_STR) pl_fail(c, "arguments", "frame %d: texture is a texture's name", i);
+            if (md->file) pl_fail(c, "arguments", "frame %d: material '%s' is made from a material file, which has no texture to replace", i, name);
+            f->texture_index = pl_texture_find(c, v->u.s);
+            if (f->texture_index < 0) pl_fail(c, "unknown-texture", "frame %d: no texture '%s' has been declared", i, v->u.s);
+        }
+    }
+    md->nframes = fr->u.l->n;
+    md->anim = PLOB_ANIM_FRAMES;
+}
+
 void op_tag(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = need_faces(c, "tag");
     int t = pl_tag(c, opt_str(c, "name", ""), 1), i;

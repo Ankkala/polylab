@@ -48,7 +48,8 @@ with no flags has no entry. Entries are kept sorted by `(a, b)`.
 **Material table**: index 0 is `default`. A name gets the next index the first time an operation
 refers to it (`material`, `material.define`). Each entry may carry a definition: color,
 metallic, roughness, emission, a texture and an alpha mode; or a material file (path as written,
-the params given with their values, and the file's tile, see `material.define`).
+the params given with their values, and the file's tile, see `material.define`); and a UV
+animation (`material.animate`).
 
 **Texture table**: textures in order of declaration (`texture`). Each has a name, an optional
 file path (kept as written, relative to the model file; running never reads it, see

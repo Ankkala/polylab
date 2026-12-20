@@ -380,6 +380,13 @@ static int import_material(import_ctx *I, int mt) {
     if (!src->defined) return I->matmap[mt] = k;
     def = *src;
     def.texture = src->texture >= 0 ? import_texture(I, src->texture) : -1;
+    if (src->anim == PLOB_ANIM_FRAMES) { /* the frames' textures, in this run */
+        def.frames = PL_NEW(&c->keep, plob_uv_frame, src->nframes);
+        for (i = 0; i < src->nframes; i++) {
+            def.frames[i] = src->frames[i];
+            def.frames[i].texture_index = src->frames[i].texture_index >= 0 ? import_texture(I, src->frames[i].texture_index) : -1;
+        }
+    }
     def.mat_borrowed = src->mat != NULL;
     if (src->file) {
         def.origin = src->origin ? src->origin : I->rid;
@@ -390,7 +397,11 @@ static int import_material(import_ctx *I, int mt) {
         int same = same_v3(d->color, def.color) && d->metallic == def.metallic && d->roughness == def.roughness && same_v3(d->emit, def.emit) &&
                    d->texture == def.texture && !strcmp(d->alpha ? d->alpha : "opaque", def.alpha ? def.alpha : "opaque") &&
                    (d->file ? def.file && !strcmp(d->file, def.file) && d->origin && def.origin && !strcmp(d->origin, def.origin) : !def.file) &&
-                   d->nparams == def.nparams;
+                   d->nparams == def.nparams && d->anim == def.anim && d->scroll[0] == def.scroll[0] && d->scroll[1] == def.scroll[1] &&
+                   d->nframes == def.nframes;
+        for (i = 0; same && i < d->nframes; i++)
+            same = d->frames[i].duration == def.frames[i].duration && d->frames[i].texture_index == def.frames[i].texture_index &&
+                   !memcmp(d->frames[i].matrix, def.frames[i].matrix, sizeof def.frames[i].matrix);
         for (i = 0; same && i < d->nparams; i++)
             same = !strcmp(d->pnames[i], def.pnames[i]) && d->pncomp[i] == def.pncomp[i] && !memcmp(&d->pvals[3 * i], &def.pvals[3 * i], 3 * sizeof(double));
         if (!same) pl_fail(c, "redefined", "material '%s' is already defined differently here; prefix: renames an import's materials and textures", name);

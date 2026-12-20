@@ -129,6 +129,9 @@ texture 'page', file: 'page.png', size: [256, 256]      # an image next to the m
 texture 'wallTile', size: [128, 256], tile: [1, 2.4]     # no file: a bake target, 1 m x 2.4 m per repeat
 material.define 'hull', texture: 'page'                  # color defaults to white with a texture
 material.define 'mg', texture: 'page', alpha: 'cutout'   # see-through where the texture is
+material.define 'fire', texture: 'page', alpha: 'add'     # additive: adds its color, black adds nothing
+material.animate 'fire', pixels: true, frames: [         # a looping flipbook over the texture page
+    { duration: 0.1 }, { duration: 0.1, offset: [32, 0] }, { duration: 0.1, offset: [64, 0] }]
 object 'high', from: 'low', export: false                # a second mesh: here a copy to add detail to
 object 'low'                                             # switch back
 ```
@@ -136,7 +139,8 @@ object 'low'                                             # switch back
 | operation | |
 | --- | --- |
 | `uv.fit pixels: [x0, y0, x1, y1]` | the selected faces, projected flat, fill that rectangle of the texture (`rect:` in 0..1 units; values past 1 repeat the texture). `rotate: 90`, `flip: 'u'` when the image is turned. The way to place a polygon on a texture page. |
-| `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data. |
+| `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its 3 to 16 corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data. |
+| `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, and optionally another `texture`. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. |
 | `uv.box`, `uv.planar`, `uv.cylinder` | world-space projections, one repeat per `tile` meters: for tiling textures |
 | `uv.unwrap angle: 45, margin: 2` | cut the faces into flat charts and pack them without overlap: the layout for a bake |
 | `uv.mirror 'x'` | the selected faces take the UVs of their mirror images, so both halves share texels |
@@ -155,6 +159,11 @@ Recipes:
 - **Symmetry:** unwrap the right half (`where: f => f.x > -0.001`), then select the left half and
   `uv.mirror 'x'`. Bake with only the right half selected. Copies made after UVs exist (`mirror`,
   `array`, `duplicate`) keep their UVs and share the texels too.
+- **Animated textures** (a flickering light, an explosion, water): map the faces to frame 0's
+  region of the texture page, then `material.animate ... pixels: true` with one frame per image,
+  each `offset` the pixels from frame 0's region to that frame's. Frames of different sizes or
+  turned differently take `scale` / `rotate`, or the exact `matrix` (pixel to pixel) when you
+  have the corner mapping. A texture that flows (a conveyor, a river) is a `scroll`.
 - **Repeating tiles:** declare the tile texture with `tile:` and give each wall
   `uv.fit rect: [0, 0, N, 1]` to repeat it N times. Bake with one wall as the owner: the first repeat of
   its UVs owns the texels, later repeats only fill what it leaves.
@@ -182,7 +191,9 @@ These are the commands you check textured work with.
   textured material that have no UVs and images whose size differs from the declared `size:`.
   `--untextured` draws material colours only. Only the current object (the one the last step
   worked on) is drawn; `--all` adds the other exported objects.
-- **Cutouts.** Materials with `alpha: 'cutout'` drop texels with alpha below 0.5. A palette PNG
+- **Cutouts.** Materials with `alpha: 'cutout'` drop texels with alpha below 0.5 (`'blend'`
+  mixes by alpha; `'add'` adds the texture's color to what is behind, for glows and fire: `plob
+  render` approximates it by dropping dark texels, the Studio and engines add). A palette PNG
   that marks holes with a colour instead of transparency (old games' texture pages) declares the
   index: `texture 'page', file: 'page.png', key: 0`.
 - **`plob bake model.plob [--threads N] [-o DIR]`** runs every `bake` step in order and writes
@@ -195,8 +206,12 @@ These are the commands you check textured work with.
   thread count.
 - **`plob export model.plob -o model.glb`** writes the exported objects (not `export: false` ones)
   with UVs, their textures embedded and cutouts as alpha masks. `.obj` writes `vt` and an MTL whose
-  `map_Kd` points at the image files.
+  `map_Kd` points at the image files. Animated materials go to glTF as texture transforms and a
+  looping animation per material (`KHR_texture_transform`, `KHR_animation_pointer`), with the
+  whole animation in the material's `extras.plob_uv_animation` (texture switches and shears only
+  there); OBJ gets frame 0.
 - In **Polylab Studio**, `T` toggles textures and `O` shows or hides the other objects (ghosted).
+  Animated materials play.
   Textures reload when their files change, so a re-bake shows up by itself.
 
 ## Materials

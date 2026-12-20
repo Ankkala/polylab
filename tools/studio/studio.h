@@ -71,7 +71,14 @@ typedef struct smarker {
 
 /* A texture the shown object's faces use. File textures load from the path written in the model
  * (relative to it); a bake target from where `plob bake` writes it (out/bake/, tools/paths.c). */
-enum { STEX_OPAQUE, STEX_CUTOUT, STEX_BLEND };
+enum { STEX_OPAQUE, STEX_CUTOUT, STEX_BLEND, STEX_ADD };
+
+typedef struct sframe {  /* a frame of an animated material */
+    double start;        /* seconds into the loop */
+    double m[6];         /* UV transform: u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5 */
+    char *path;          /* the frame's texture, or NULL for the entry's */
+    int baked, key;
+} sframe;
 
 typedef struct stex {
     char name[64];
@@ -83,6 +90,11 @@ typedef struct stex {
     int w, h;            /* declared size, 0 if not declared */
     int nfaces;          /* faces that show it (they have UVs) */
     int nfaces_nouv;     /* faces with its material but without UVs (drawn untextured) */
+    int anim;            /* PLOB_ANIM_* (an animated material has an entry of its own) */
+    double scroll[2];    /* PLOB_ANIM_SCROLL: UV units per second */
+    int nframes;         /* PLOB_ANIM_FRAMES */
+    sframe *frames;
+    double period;       /* the frames' loop, seconds */
 } stex;
 
 /* A run of the triangle soup drawn with one texture: soup vertices first .. first + count - 1. */
@@ -109,6 +121,7 @@ typedef struct snapshot {
     unsigned char *tcol;        /* RGBA: the material color */
     int ngroups; sgroup *groups;
     int ntex; stex *texs;
+    int animated;               /* a texture entry is animated: keep drawing */
     /* objects: the shown one is the current object (what the step worked on); the others are
      * drawn ghosted */
     int nobjects, cur_object;   /* cur_object -1: the current object is empty */
@@ -185,6 +198,7 @@ typedef struct vcam {
 typedef struct vopts {
     int edges, wire, xray;
     int textures;        /* T: draw textures (else the material colors) */
+    double time;         /* seconds, for animated materials (0 in screenshots: what renders show) */
     int others;          /* O: draw the other objects, ghosted */
     float dpi;
 } vopts;
@@ -201,6 +215,7 @@ typedef struct gpu_scene {
     Mesh *group;         /* the surface, one mesh per texture group */
     int *group_tex;      /* texture cache slot per group, -1 untextured */
     int *group_alpha;    /* STEX_* per group */
+    int **group_ftex;    /* an animated group's slot per frame (-1: the group's), else NULL */
 } gpu_scene;
 
 typedef struct vframe {        /* the camera as resolved for one frame */

@@ -214,6 +214,14 @@ typedef struct plob_texture {
 PLOB_API int plob_result_texture_count(const plob_result *r);
 PLOB_API plob_texture plob_result_texture(const plob_result *r, int i);
 
+/* A frame of a material's UV animation (material.animate): a UV transform and a texture. */
+typedef struct plob_uv_frame {
+    double duration;           /* seconds */
+    double matrix[6];          /* UV units: u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5 */
+    int texture_index;         /* this frame's texture, or -1 for the material's */
+} plob_uv_frame;
+enum { PLOB_ANIM_NONE = 0, PLOB_ANIM_SCROLL = 1, PLOB_ANIM_FRAMES = 2 };
+
 /* Material properties (material.define); undefined materials get the defaults shown. */
 typedef struct plob_material {
     const char *name;
@@ -224,13 +232,21 @@ typedef struct plob_material {
     double emit[3];            /* emission color, default black */
     const char *texture;       /* texture name, or NULL */
     int texture_index;         /* index for plob_result_texture, or -1 */
-    const char *alpha;         /* "opaque" (default), "cutout" (alpha-tested), "blend" */
+    const char *alpha;         /* "opaque" (default), "cutout" (alpha-tested), "blend", "add" (additive: glows) */
     const char *file;          /* a material file (spec/materials.md) as written, or NULL. Its channels
                                 * are the material; the fields above keep their defaults, for
                                 * consumers that don't evaluate material files
                                 * (plob_result_material_file gives it) */
     double tile[2];            /* the material file's tile in meters (0 without a file) */
     const char *origin;        /* imported: the id of the model that defined it (file is relative to it) */
+    /* UV animation (material.animate): at time t (seconds, looping), the faces' UVs go through a
+     * transform. SCROLL: u' = u + scroll[0] * t, v' = v + scroll[1] * t. FRAMES: the frame whose
+     * span holds t modulo the sum of the durations, with its matrix and texture. Renders and bakes
+     * show time 0 (frame 0). */
+    int animation;             /* PLOB_ANIM_* */
+    double scroll[2];          /* UV units per second */
+    int nframes;
+    const plob_uv_frame *frames;
 } plob_material;
 PLOB_API int plob_result_material_count(const plob_result *r);
 PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_result_material_count */

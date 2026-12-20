@@ -91,6 +91,7 @@ PLOB_INTERNAL void op_taper(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_bend(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_material(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_material_define(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_tag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_untag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_smooth(pl_ctx *c, const value *a, const uint8_t *g);

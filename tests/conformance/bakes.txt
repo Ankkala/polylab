@@ -4,3 +4,4 @@
 48f78c6bc523bb42  models/house.plob
 888a374df6a966e5  tests/conformance/filebake.plob
 3cf2aa9d5f051b6a  tests/conformance/matbake.plob
+05b9b1c610d8247d  tests/conformance/animate.plob

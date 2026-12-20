@@ -145,6 +145,10 @@ stated.
    `d2 <= (c + r) * (c + r)`; smallest d2, equal d2: lowest i.
 3. Otherwise the **low surface** itself.
 
+A source face whose material is animated (`material.animate`) is sampled at time 0: its UVs go
+through frame 0's transform (`u' = a·u + b·v + c`, `v' = d·u + e·v + f`, per corner, before
+anything below reads them), and frame 0's texture replaces the material's where it gives one.
+
 The surface record is (H, G, S, A, Em, R, M, O, Hm): point, unit geometric normal, shading normal,
 base color (linear), emission, roughness, metallic, opacity, material height. From source
 triangle i at (u, v), with `w0 = 1 - u - v` and the face's UVs at the hit

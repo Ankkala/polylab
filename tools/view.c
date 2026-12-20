@@ -123,11 +123,21 @@ static void add_object_tris(plob_result *r, int obj, int is_cur, const uint8_t *
             tr->flags = fflag[f];
             if (m.selection_kind == PLOB_FACE && m.face_selected[f]) tr->flags |= RN_SELECTED;
         }
+        if (mt.animation == PLOB_ANIM_FRAMES) { /* time 0: frame 0's transform */
+            const double *M = mt.frames[0].matrix;
+            for (k = 0; k < 3; k++) {
+                double u = tr->uv[k][0], v = tr->uv[k][1];
+                tr->uv[k][0] = M[0] * u + M[1] * v + M[2];
+                tr->uv[k][1] = M[3] * u + M[4] * v + M[5];
+            }
+        }
         if (ts && texset_index(ts, r, mat) >= 0) {
             int ti = texset_index(ts, r, mat);
+            if (mt.animation == PLOB_ANIM_FRAMES && mt.frames[0].texture_index >= 0 && mt.frames[0].texture_index < ts->ntex) ti = mt.frames[0].texture_index;
             if (m.face_flags[f] & PLOB_FACE_HAS_UV) {
                 tr->flags |= RN_TEXTURED;
-                if (material_see_through(&mt)) tr->flags |= RN_CUTOUT; /* 'blend' drawn as cutout too */
+                if (mt.alpha && !strcmp(mt.alpha, "add")) tr->flags |= RN_GLOW; /* additive: by its bright texels */
+                else if (material_see_through(&mt)) tr->flags |= RN_CUTOUT; /* 'blend' drawn as cutout too */
                 tr->tex = ti;
                 sb->tex_used[ti] = 1;
                 if (tr->flags & RN_SELECTED) sb->textured_sel = 1;

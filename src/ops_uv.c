@@ -361,11 +361,11 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *at = opt(c, "at"), *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
     double tol = opt_num(c, "tol", 0.001);
     int n = at->u.l->n, i, k, j;
-    v3 P[4], nrm, s, t;
-    double q[4][2], ref_uv[4][2];
+    v3 P[16], nrm, s, t;
+    double q[16][2], ref_uv[16][2];
     if (!px == !uvv) pl_fail(c, "arguments", "give the UVs as pixels: or as uv: (one of them)");
     list = px ? px : uvv;
-    if (n != 3 && n != 4) pl_fail(c, "arguments", "uv.set takes a reference polygon of 3 or 4 corners");
+    if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.set takes a reference polygon of 3 to 16 corners");
     if (list->u.l->n != n) pl_fail(c, "arguments", "uv.set needs as many UVs (%d) as corners (%d)", list->u.l->n, n);
     if (!(tol >= 0)) pl_fail(c, "arguments", "tol can't be negative");
     for (j = 0; j < n; j++) P[j] = av_vec3(&at->u.l->items[j]);
@@ -411,6 +411,28 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
                     double b1 = cr2(h[0], h[1], q[2][0], q[2][1]) / det, b2 = cr2(q[1][0], q[1][1], h[0], h[1]) / det;
                     uvo[0] = ref_uv[0][0] + (ref_uv[1][0] - ref_uv[0][0]) * b1 + (ref_uv[2][0] - ref_uv[0][0]) * b2;
                     uvo[1] = ref_uv[0][1] + (ref_uv[1][1] - ref_uv[0][1]) * b1 + (ref_uv[2][1] - ref_uv[0][1]) * b2;
+                } else if (n > 4) {
+                    /* the fan triangles (0, j, j + 1), each mapped affinely: the first that contains h,
+                     * else the one it is least outside of */
+                    int best = 1, tri;
+                    double bestv = -1e300, b1 = 0, b2 = 0;
+                    for (tri = 1; tri + 1 < n; tri++) {
+                        double qa[2] = {q[tri][0], q[tri][1]}, qb[2] = {q[tri + 1][0], q[tri + 1][1]};
+                        double det = cr2(qa[0], qa[1], qb[0], qb[1]), c1, c2, worst;
+                        if (det == 0) continue;
+                        c1 = cr2(h[0], h[1], qb[0], qb[1]) / det;
+                        c2 = cr2(qa[0], qa[1], h[0], h[1]) / det;
+                        worst = dm_min(dm_min(c1, c2), 1 - c1 - c2);
+                        if (worst > bestv) {
+                            bestv = worst;
+                            best = tri;
+                            b1 = c1;
+                            b2 = c2;
+                        }
+                        if (worst >= -1e-9) break;
+                    }
+                    for (j = 0; j < 2; j++)
+                        uvo[j] = ref_uv[0][j] + (ref_uv[best][j] - ref_uv[0][j]) * b1 + (ref_uv[best + 1][j] - ref_uv[0][j]) * b2;
                 } else {
                     double e[2], ff[2], gg[2], sv, tv;
                     e[0] = q[1][0];

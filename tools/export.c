@@ -7,8 +7,16 @@
  * model's directory, baked ones from out/bake/, tools/paths.c); OBJ's MTL points at the files
  * with map_Kd. Faces of a textured
  * material that have no UVs get an untextured variant of the material. Materials with alpha
- * 'cutout' / 'blend' get glTF alphaMode MASK (cutoff 0.5) / BLEND. A palette PNG whose texture
- * declares a transparent index (`key:`) is embedded re-encoded as RGBA with that index transparent. */
+ * 'cutout' / 'blend' get glTF alphaMode MASK (cutoff 0.5) / BLEND; 'add' (additive, which glTF lacks)
+ * BLEND with extras.plob_alpha = "add". A palette PNG whose texture
+ * declares a transparent index (`key:`) is embedded re-encoded as RGBA with that index transparent.
+ *
+ * Animated materials (material.animate) show time 0 in OBJ: frame 0's transform applied to the vt
+ * and frame 0's texture. glTF gets frame 0's transform as KHR_texture_transform on the material's
+ * textures, the animation as a looping glTF animation of KHR_animation_pointer channels (one per
+ * material: stepped frames, a linear scroll over a period that loops seamlessly), and the whole
+ * animation in extras.plob_uv_animation, which also carries what glTF can't express (texture
+ * switches, shears), with frame textures as glTF texture indices. */
 #if !defined(_WIN32)
 #define _DEFAULT_SOURCE 1 /* realpath under -std=c11 */
 #define _DARWIN_C_SOURCE 1
@@ -16,6 +24,7 @@
 #include "plob_tools.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +48,12 @@ static void conv(const double *p, double *o) {
 }
 
 static int no_uv(const plob_mesh *m, int f) { return (m->face_flags[f] & PLOB_FACE_HAS_UV) ? 0 : 1; }
+
+/* Time 0 of an animated material: frame 0's UV transform (NULL for none) and its texture. */
+static const double *uv_matrix0(const plob_material *mt) { return mt->animation == PLOB_ANIM_FRAMES ? mt->frames[0].matrix : NULL; }
+static int texture0(const plob_material *mt) {
+    return mt->animation == PLOB_ANIM_FRAMES && mt->frames[0].texture_index >= 0 ? mt->frames[0].texture_index : mt->texture_index;
+}
 
 static void color_of(const plob_result *r, int mat, double *c) {
     uint32_t col = face_base_color(r, mat);
@@ -194,12 +209,20 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
                 conv(cn + 3 * (m.face_start[i] + k), n);
                 fprintf(f, "vn %.6f %.6f %.6f\n", n[0], n[1], n[2]);
             }
-        for (i = 0; i < m.nfaces; i++) /* vt per corner (v up in OBJ) */
+        for (i = 0; i < m.nfaces; i++) { /* vt per corner (v up in OBJ), at time 0 */
+            plob_material mt = plob_result_material(r, m.face_material[i]);
+            const double *a = uv_matrix0(&mt);
             for (k = 0; k < m.face_size[i]; k++) {
                 const double *uv = cuv + 2 * (m.face_start[i] + k);
-                fprintf(f, "vt %.9g %.9g\n", uv[0] + 0.0, 1.0 - uv[1] + 0.0);
+                double u = uv[0], v = uv[1];
+                if (a) {
+                    u = a[0] * uv[0] + a[1] * uv[1] + a[2];
+                    v = a[3] * uv[0] + a[4] * uv[1] + a[5];
+                }
+                fprintf(f, "vt %.9g %.9g\n", u + 0.0, 1.0 - v + 0.0);
                 nc++;
             }
+        }
         for (mat = 0; mat < m.nmaterials; mat++) {
             int pass;
             plob_material mt = plob_result_material(r, mat);
@@ -207,9 +230,9 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
                 int any = 0;
                 for (i = 0; i < m.nfaces; i++) any |= m.face_material[i] == mat && no_uv(&m, i) == pass;
                 if (!any) continue;
-                if (pass && (mt.texture_index >= 0 || mt.file)) fprintf(f, "usemtl %s.untextured\n", m.materials[mat]);
+                if (pass && (texture0(&mt) >= 0 || mt.file)) fprintf(f, "usemtl %s.untextured\n", m.materials[mat]);
                 else fprintf(f, "usemtl %s\n", m.materials[mat]);
-                used[2 * mat + (pass && (mt.texture_index >= 0 || mt.file))] = 1;
+                used[2 * mat + (pass && (texture0(&mt) >= 0 || mt.file))] = 1;
                 for (i = 0; i < m.nfaces; i++) {
                     if (m.face_material[i] != mat || no_uv(&m, i) != pass) continue;
                     fprintf(f, "f");
@@ -236,8 +259,8 @@ static int write_obj(plob_result *r, const char *model, const char *path) {
             if (!used[2 * mat + var]) continue;
             fprintf(fm, "newmtl %s%s\n", mt.name, var ? ".untextured" : "");
             if (mt.file && !var) obj_material_file(fm, r, mat, &mt, path, dir);
-            else if (mt.texture_index >= 0 && !var) {
-                plob_texture tx = plob_result_texture(r, mt.texture_index);
+            else if (texture0(&mt) >= 0 && !var) {
+                plob_texture tx = plob_result_texture(r, texture0(&mt));
                 char src[1200], rel[PATH_MAX];
                 if (!texture_source(model, &tx, src, sizeof src)) warn_texture(model, &tx, src);
                 relative_path(dir, src, rel, sizeof rel);
@@ -319,8 +342,8 @@ static void put_f32(buf *b, double x) {
 }
 
 typedef struct glb {
-    buf bin, views, acc, meshes, mats, images, textures;
-    int nview, nacc, nmesh, nmat, nimage;
+    buf bin, views, acc, meshes, mats, images, textures, anims;
+    int nview, nacc, nmesh, nmat, nimage, nanim, uses_tt, uses_ptr;
 } glb;
 
 /* A palette PNG (a texture's `key:` names a transparent palette index). */
@@ -378,19 +401,198 @@ static int embed_channels(glb *g, plob_mat_eval *e, int w, int h, const char *na
     return tex;
 }
 
+/* ---- animated materials (material.animate) */
+
+/* A UV matrix as KHR_texture_transform's offset, rotation (radians) and scale: u' = m0 u + m1 v + m2,
+ * v' = m3 u + m4 v + m5 with m0 = sx cos, m1 = sy sin, m3 = -sx sin, m4 = sy cos (the extension as
+ * Blender's importer and three.js read it). 0 when it has a shear (no such decomposition). */
+typedef struct uvtrs {
+    double off[2], rot, scl[2];
+} uvtrs;
+
+static int uv_trs(const double *m, uvtrs *o) {
+    double th = atan2(-m[3], m[0]), cs = cos(th), sn = sin(th), sx = hypot(m[0], m[3]), sy = m[4] * cs + m[1] * sn;
+    double e = fabs(sx * cs - m[0]) + fabs(sy * sn - m[1]) + fabs(-sx * sn - m[3]) + fabs(sy * cs - m[4]);
+    o->off[0] = m[2];
+    o->off[1] = m[5];
+    o->rot = th;
+    o->scl[0] = sx;
+    o->scl[1] = sy;
+    return e <= 1e-9 * (1 + fabs(m[0]) + fabs(m[1]) + fabs(m[3]) + fabs(m[4]));
+}
+
+/* What an animated material's textureInfos carry: KHR_texture_transform with time 0's transform
+ * when the whole animation is texture transforms (frames without shears, or a scroll). */
+typedef struct uvanim {
+    int on;
+    uvtrs t0;
+} uvanim;
+
+static uvanim uv_anim_of(const plob_material *mt) {
+    uvanim a;
+    int i;
+    uvtrs t;
+    memset(&a, 0, sizeof a);
+    a.t0.scl[0] = a.t0.scl[1] = 1;
+    if (mt->animation == PLOB_ANIM_SCROLL) a.on = mt->scroll[0] != 0 || mt->scroll[1] != 0;
+    if (mt->animation != PLOB_ANIM_FRAMES) return a;
+    a.on = uv_trs(mt->frames[0].matrix, &a.t0);
+    for (i = 1; a.on && i < mt->nframes; i++) a.on = uv_trs(mt->frames[i].matrix, &t);
+    if (!a.on) fprintf(stderr, "plob: material '%s': its UV animation has a shear, which glTF's texture transforms can't express; "
+                               "it is only in the material's extras.plob_uv_animation\n", mt->name);
+    for (i = 0; i < mt->nframes; i++)
+        if (mt->frames[i].texture_index >= 0) {
+            fprintf(stderr, "plob: material '%s': glTF can't switch textures; its frames' textures are only in extras.plob_uv_animation\n", mt->name);
+            break;
+        }
+    return a;
+}
+
+/* {"index":N} with the material's texture transform */
+static void put_texinfo(glb *g, const char *key, int index, const uvanim *a) {
+    putf(&g->mats, "\"%s\":{\"index\":%d", key, index);
+    if (a && a->on) {
+        putf(&g->mats, ",\"extensions\":{\"KHR_texture_transform\":{\"offset\":[%.9g,%.9g],\"rotation\":%.9g,\"scale\":[%.9g,%.9g]}}", a->t0.off[0] + 0.0,
+             a->t0.off[1] + 0.0, a->t0.rot + 0.0, a->t0.scl[0], a->t0.scl[1]);
+        g->uses_tt = 1;
+    }
+    putf(&g->mats, "}");
+}
+
+/* float data as an accessor (SCALAR or VEC2); with min and max for animation inputs */
+static int gl_floats(glb *g, const double *v, int count, int ncomp, int minmax) {
+    size_t off;
+    int i;
+    pad4(&g->bin, 0);
+    off = g->bin.n;
+    for (i = 0; i < count * ncomp; i++) put_f32(&g->bin, v[i]);
+    putf(&g->acc, "%s{\"bufferView\":%d,\"componentType\":5126,\"count\":%d,\"type\":\"%s\"", g->nacc ? "," : "", add_view(g, off, g->bin.n - off, 0), count,
+         ncomp == 1 ? "SCALAR" : "VEC2");
+    if (minmax) putf(&g->acc, ",\"min\":[%.9g],\"max\":[%.9g]", (double)(float)v[0], (double)(float)v[count - 1]); /* inputs increase */
+    putf(&g->acc, "}");
+    return g->nacc++;
+}
+
+/* The shortest time after which a scroll (a, b) has moved a whole number of textures along both
+ * axes, so the clip loops without a jump (at most 1000 periods of the faster axis). */
+static double scroll_period(const plob_material *mt) {
+    double fa = fabs(mt->scroll[0]), fb = fabs(mt->scroll[1]), big = fa > fb ? fa : fb, small = fa > fb ? fb : fa;
+    int k;
+    if (small == 0) return 1 / big;
+    for (k = 1; k <= 1000; k++) {
+        double j = k * small / big;
+        if (fabs(j - floor(j + 0.5)) < 1e-6) return k / big;
+    }
+    fprintf(stderr, "plob: material '%s': its scroll has no short seamless loop; the glTF animation jumps every %g s\n", mt->name, 1 / big);
+    return 1 / big;
+}
+
+/* The material's animation as a glTF animation: one sampler per property that changes (offset,
+ * rotation, scale), a channel per sampler and texture slot. */
+static void gl_uv_animation(glb *g, const plob_material *mt, int gmat, const char *const *slots, int nslots) {
+    static const char *prop[3] = {"offset", "rotation", "scale"};
+    int n = mt->animation == PLOB_ANIM_SCROLL ? 2 : mt->nframes + 1, i, p, s, vary[3] = {0, 0, 0}, in, out[3], ns = 0;
+    double *t = (double *)malloc(sizeof(double) * (size_t)n * 6), *val[3]; /* key times, then the values */
+    uvtrs f;
+    if (!t) return;
+    val[0] = t + n;     /* offsets, 2 per key */
+    val[1] = t + 3 * n; /* rotations */
+    val[2] = t + 4 * n; /* scales, 2 per key */
+    if (mt->animation == PLOB_ANIM_SCROLL) {
+        double P = scroll_period(mt);
+        t[0] = 0;
+        t[1] = P;
+        val[0][0] = val[0][1] = 0;
+        val[0][2] = mt->scroll[0] * P; /* whole textures when the loop is seamless */
+        val[0][3] = mt->scroll[1] * P;
+        vary[0] = 1;
+    } else {
+        double at = 0;
+        for (i = 0; i <= mt->nframes; i++) { /* frame 0 again at the end: the loop's length */
+            uv_trs(mt->frames[i % mt->nframes].matrix, &f);
+            t[i] = at;
+            if (i < mt->nframes) at += mt->frames[i].duration;
+            val[0][2 * i] = f.off[0];
+            val[0][2 * i + 1] = f.off[1];
+            val[1][i] = f.rot;
+            val[2][2 * i] = f.scl[0];
+            val[2][2 * i + 1] = f.scl[1];
+            if (i) {
+                vary[0] |= val[0][2 * i] != val[0][0] || val[0][2 * i + 1] != val[0][1];
+                vary[1] |= val[1][i] != val[1][0];
+                vary[2] |= val[2][2 * i] != val[2][0] || val[2][2 * i + 1] != val[2][1];
+            }
+        }
+    }
+    if (!vary[0] && !vary[1] && !vary[2]) {
+        free(t);
+        return;
+    }
+    in = gl_floats(g, t, n, 1, 1);
+    for (p = 0; p < 3; p++)
+        if (vary[p]) out[p] = gl_floats(g, val[p], n, p == 1 ? 1 : 2, 0);
+    putf(&g->anims, "%s{\"name\":", g->nanim ? "," : "");
+    put_str(&g->anims, mt->name);
+    putf(&g->anims, ",\"samplers\":[");
+    for (p = 0; p < 3; p++)
+        if (vary[p])
+            putf(&g->anims, "%s{\"input\":%d,\"interpolation\":\"%s\",\"output\":%d}", ns++ ? "," : "", in,
+                 mt->animation == PLOB_ANIM_SCROLL ? "LINEAR" : "STEP", out[p]);
+    putf(&g->anims, "],\"channels\":[");
+    for (s = 0, i = 0; s < nslots; s++)
+        for (p = 0, ns = 0; p < 3; p++)
+            if (vary[p])
+                putf(&g->anims, "%s{\"sampler\":%d,\"target\":{\"path\":\"pointer\",\"extensions\":{\"KHR_animation_pointer\":{\"pointer\":"
+                                "\"/materials/%d/%s/extensions/KHR_texture_transform/%s\"}}}}",
+                     i++ ? "," : "", ns++, gmat, slots[s], prop[p]);
+    putf(&g->anims, "]}");
+    g->nanim++;
+    g->uses_ptr = 1;
+    free(t);
+}
+
+static int gl_texture(glb *g, plob_result *r, const char *model, int ti, int *imgmap);
+
+/* extras: plob_alpha "add", and the material's whole UV animation (frame textures as glTF texture
+ * indices) */
+static void gl_extras(glb *g, plob_result *r, const char *model, const plob_material *mt, int add, int animated, int *imgmap) {
+    int i, k;
+    if (!add && !animated) return;
+    putf(&g->mats, ",\"extras\":{");
+    if (add) putf(&g->mats, "\"plob_alpha\":\"add\"%s", animated ? "," : "");
+    if (animated && mt->animation == PLOB_ANIM_SCROLL)
+        putf(&g->mats, "\"plob_uv_animation\":{\"scroll\":[%.17g,%.17g]}", mt->scroll[0], mt->scroll[1]);
+    else if (animated) {
+        putf(&g->mats, "\"plob_uv_animation\":{\"frames\":[");
+        for (i = 0; i < mt->nframes; i++) {
+            const plob_uv_frame *f = &mt->frames[i];
+            putf(&g->mats, "%s{\"duration\":%.17g,\"matrix\":[", i ? "," : "", f->duration);
+            for (k = 0; k < 6; k++) putf(&g->mats, "%s%.17g", k ? "," : "", f->matrix[k] + 0.0);
+            putf(&g->mats, "]");
+            if (f->texture_index >= 0 && (k = gl_texture(g, r, model, f->texture_index, imgmap)) >= 0) putf(&g->mats, ",\"texture\":%d", k);
+            putf(&g->mats, "}");
+        }
+        putf(&g->mats, "]}");
+    }
+    putf(&g->mats, "}");
+}
+
 /* A material file as a glTF PBR material: base color (with opacity as alpha when see-through),
  * a normal map, occlusion-roughness-metallic in one image, and emission when it has some. */
-static void gl_material_file(glb *g, plob_result *r, int mat, const plob_material *mt) {
+static void gl_material_file(glb *g, plob_result *r, const char *model, int mat, const plob_material *mt, int *imgmap) {
+    static const char *slot[5] = {"pbrMetallicRoughness/baseColorTexture", "pbrMetallicRoughness/metallicRoughnessTexture", "normalTexture",
+                                  "occlusionTexture", "emissiveTexture"};
     const plob_mat *m = plob_result_material_file(r, mat);
     plob_mat_info info = plob_mat_get_info(m);
     plob_host host = tools_host();
     plob_mat_eval *e;
-    int w = info.ref_width, h = info.ref_height, see = material_see_through(mt), base, nrm, orm, emi = -1;
+    int w = info.ref_width, h = info.ref_height, see = material_see_through(mt), base, nrm, orm, emi = -1, gmat = g->nmat;
     int cbase[4] = {PLOB_CH_BASECOLOR << 2, PLOB_CH_BASECOLOR << 2 | 1, PLOB_CH_BASECOLOR << 2 | 2, PLOB_CH_OPACITY << 2};
     int cnrm[3] = {PLOB_CH_NORMAL << 2, PLOB_CH_NORMAL << 2 | 1, PLOB_CH_NORMAL << 2 | 2};
     int corm[3] = {PLOB_CH_AO << 2, PLOB_CH_ROUGHNESS << 2, PLOB_CH_METALLIC << 2};
     int cemi[3] = {PLOB_CH_EMISSION << 2, PLOB_CH_EMISSION << 2 | 1, PLOB_CH_EMISSION << 2 | 2};
     char err[400], name[300];
+    uvanim a = uv_anim_of(mt);
     if (w > mat_cap || h > mat_cap) {
         double s = (double)mat_cap / (w > h ? w : h);
         w = (int)(w * s + 0.5);
@@ -416,86 +618,107 @@ static void gl_material_file(glb *g, plob_result *r, int mat, const plob_materia
         emi = embed_channels(g, e, w, h, name, cemi, 3);
     }
     plob_mat_end(e);
-    putf(&g->mats, ",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":%d},\"metallicRoughnessTexture\":{\"index\":%d},"
-                   "\"metallicFactor\":1,\"roughnessFactor\":1}", base, orm);
-    putf(&g->mats, ",\"normalTexture\":{\"index\":%d},\"occlusionTexture\":{\"index\":%d}", nrm, orm);
-    if (emi >= 0) putf(&g->mats, ",\"emissiveTexture\":{\"index\":%d},\"emissiveFactor\":[1,1,1]", emi);
+    putf(&g->mats, ",\"pbrMetallicRoughness\":{");
+    put_texinfo(g, "baseColorTexture", base, &a);
+    putf(&g->mats, ",");
+    put_texinfo(g, "metallicRoughnessTexture", orm, &a);
+    putf(&g->mats, ",\"metallicFactor\":1,\"roughnessFactor\":1},");
+    put_texinfo(g, "normalTexture", nrm, &a);
+    putf(&g->mats, ",");
+    put_texinfo(g, "occlusionTexture", orm, &a);
+    if (emi >= 0) {
+        putf(&g->mats, ",");
+        put_texinfo(g, "emissiveTexture", emi, &a);
+        putf(&g->mats, ",\"emissiveFactor\":[1,1,1]");
+    }
     if (see && !strcmp(mt->alpha, "cutout")) putf(&g->mats, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":0.5,\"doubleSided\":true");
     else if (see) putf(&g->mats, ",\"alphaMode\":\"BLEND\",\"doubleSided\":true");
+    gl_extras(g, r, model, mt, see && !strcmp(mt->alpha, "add"), mt->animation != PLOB_ANIM_NONE, imgmap);
+    if (a.on) gl_uv_animation(g, mt, gmat, slot, emi >= 0 ? 5 : 4);
 }
 
-/* glTF material for (material, textured variant); -1 entries are created on first use. */
+/* The glTF texture of a model texture, embedding its image on first use; -1 when it can't be. */
+static int gl_texture(glb *g, plob_result *r, const char *model, int ti, int *imgmap) {
+    if (imgmap[ti] == -1) { /* embed the image */
+        plob_texture tx = plob_result_texture(r, ti);
+        char src[1200];
+        size_t len = 0;
+        char *data = NULL;
+        imgmap[ti] = -2;
+        if (texture_source(model, &tx, src, sizeof src)) data = read_file(src, &len);
+        if (!data) warn_texture(model, &tx, src);
+        else if (len >= 8 && (!memcmp(data, "\x89PNG", 4) || ((unsigned char)data[0] == 0xFF && (unsigned char)data[1] == 0xD8))) {
+            size_t off;
+            int view;
+            if (tx.key >= 0 && data[0] == (char)0x89 && png_is_palette(data, len)) { /* the declared transparent index */
+                rn_rgba img;
+                uint8_t *png;
+                size_t plen;
+                char err[200];
+                if (rn_png_decode_ex((const uint8_t *)data, len, tx.key, &img, err, sizeof err) == 0 && rn_png_encode_rgba(&img, &png, &plen) == 0) {
+                    free(data);
+                    data = (char *)png;
+                    len = plen;
+                }
+                rn_rgba_free(&img);
+            }
+            pad4(&g->bin, 0);
+            off = g->bin.n;
+            put(&g->bin, data, len);
+            pad4(&g->bin, 0); /* the next accessor's data stays 4-byte aligned */
+            view = add_view(g, off, len, 0);
+            putf(&g->images, "%s{\"name\":", g->nimage ? "," : "");
+            put_str(&g->images, tx.name);
+            putf(&g->images, ",\"bufferView\":%d,\"mimeType\":\"%s\"}", view, data[0] == (char)0x89 ? "image/png" : "image/jpeg");
+            putf(&g->textures, "%s{\"sampler\":0,\"source\":%d}", g->nimage ? "," : "", g->nimage);
+            imgmap[ti] = g->nimage++;
+        } else fprintf(stderr, "plob: texture '%s': %s is not a PNG or JPEG; exported without it\n", tx.name, src);
+        free(data);
+    }
+    return imgmap[ti] >= 0 ? imgmap[ti] : -1;
+}
+
+/* glTF material for (material, textured variant); -1 entries are created on first use. An animated
+ * material shows time 0 (frame 0's texture) and animates in its textured variant. */
 static int gl_material(glb *g, plob_result *r, const char *model, int mat, int untextured, int *matmap, int *imgmap) {
+    static const char *slot[1] = {"pbrMetallicRoughness/baseColorTexture"};
     plob_material mt = plob_result_material(r, mat);
-    int key = 2 * mat + untextured, tex = -1;
+    int key = 2 * mat + untextured, tex = -1, ti = texture0(&mt), add = mt.alpha && !strcmp(mt.alpha, "add"), gmat = g->nmat;
     double c[3];
+    uvanim a;
     if (matmap[key] >= 0) return matmap[key];
     if (mt.file && !untextured) {
         putf(&g->mats, "%s{\"name\":", g->nmat ? "," : "");
         put_str(&g->mats, mt.name);
-        gl_material_file(g, r, mat, &mt);
+        gl_material_file(g, r, model, mat, &mt, imgmap);
         putf(&g->mats, "}");
         matmap[key] = g->nmat++;
         return matmap[key];
     }
     color_of(r, mat, c);
-    if (mt.texture_index >= 0 && !untextured) {
-        int ti = mt.texture_index;
-        if (imgmap[ti] == -1) { /* embed the image */
-            plob_texture tx = plob_result_texture(r, ti);
-            char src[1200];
-            size_t len = 0;
-            char *data = NULL;
-            imgmap[ti] = -2;
-            if (texture_source(model, &tx, src, sizeof src)) data = read_file(src, &len);
-            if (!data) warn_texture(model, &tx, src);
-            else if (len >= 8 && (!memcmp(data, "\x89PNG", 4) || ((unsigned char)data[0] == 0xFF && (unsigned char)data[1] == 0xD8))) {
-                size_t off;
-                int view;
-                if (tx.key >= 0 && data[0] == (char)0x89 && png_is_palette(data, len)) { /* the declared transparent index */
-                    rn_rgba img;
-                    uint8_t *png;
-                    size_t plen;
-                    char err[200];
-                    if (rn_png_decode_ex((const uint8_t *)data, len, tx.key, &img, err, sizeof err) == 0 &&
-                        rn_png_encode_rgba(&img, &png, &plen) == 0) {
-                        free(data);
-                        data = (char *)png;
-                        len = plen;
-                    }
-                    rn_rgba_free(&img);
-                }
-                pad4(&g->bin, 0);
-                off = g->bin.n;
-                put(&g->bin, data, len);
-                pad4(&g->bin, 0); /* the next accessor's data stays 4-byte aligned */
-                view = add_view(g, off, len, 0);
-                putf(&g->images, "%s{\"name\":", g->nimage ? "," : "");
-                put_str(&g->images, tx.name);
-                putf(&g->images, ",\"bufferView\":%d,\"mimeType\":\"%s\"}", view, data[0] == (char)0x89 ? "image/png" : "image/jpeg");
-                putf(&g->textures, "%s{\"sampler\":0,\"source\":%d}", g->nimage ? "," : "", g->nimage);
-                imgmap[ti] = g->nimage++;
-            } else fprintf(stderr, "plob: texture '%s': %s is not a PNG or JPEG; exported without it\n", tx.name, src);
-            free(data);
-        }
-        tex = imgmap[ti] >= 0 ? imgmap[ti] : -1;
-    }
+    if (ti >= 0 && !untextured) tex = gl_texture(g, r, model, ti, imgmap);
+    memset(&a, 0, sizeof a);
+    if (tex >= 0 && mt.animation) a = uv_anim_of(&mt);
     putf(&g->mats, "%s{\"name\":", g->nmat ? "," : "");
     {
         char name[600];
-        snprintf(name, sizeof name, "%s%s", mt.name, untextured && (mt.texture_index >= 0 || mt.file) ? ".untextured" : "");
+        snprintf(name, sizeof name, "%s%s", mt.name, untextured && (ti >= 0 || mt.file) ? ".untextured" : "");
         put_str(&g->mats, name);
     }
-    if (tex >= 0)
-        putf(&g->mats, ",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":%d},\"metallicFactor\":%.4f,\"roughnessFactor\":%.4f}", tex, mt.metallic,
-             mt.roughness);
-    else
+    if (tex >= 0) {
+        putf(&g->mats, ",\"pbrMetallicRoughness\":{");
+        put_texinfo(g, "baseColorTexture", tex, &a);
+        putf(&g->mats, ",\"metallicFactor\":%.4f,\"roughnessFactor\":%.4f}", mt.metallic, mt.roughness);
+    } else
         putf(&g->mats, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.4f,%.4f,%.4f,1],\"metallicFactor\":%.4f,\"roughnessFactor\":%.4f}", c[0], c[1], c[2],
              mt.metallic, mt.roughness);
     if (mt.emit[0] > 0 || mt.emit[1] > 0 || mt.emit[2] > 0) putf(&g->mats, ",\"emissiveFactor\":[%.4f,%.4f,%.4f]", mt.emit[0], mt.emit[1], mt.emit[2]);
     if (tex >= 0 && mt.alpha && !strcmp(mt.alpha, "cutout")) putf(&g->mats, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":0.5,\"doubleSided\":true");
-    else if (tex >= 0 && mt.alpha && !strcmp(mt.alpha, "blend")) putf(&g->mats, ",\"alphaMode\":\"BLEND\",\"doubleSided\":true");
+    else if ((tex >= 0 && mt.alpha && !strcmp(mt.alpha, "blend")) || add) /* glTF has no additive blending: blended, and marked for importers */
+        putf(&g->mats, ",\"alphaMode\":\"BLEND\",\"doubleSided\":true");
+    gl_extras(g, r, model, &mt, add, tex >= 0 && mt.animation != PLOB_ANIM_NONE, imgmap);
     putf(&g->mats, "}");
+    if (a.on) gl_uv_animation(g, &mt, gmat, slot, 1);
     matmap[key] = g->nmat++;
     return matmap[key];
 }
@@ -562,7 +785,7 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
     for (mat = 0; mat < m.nmaterials; mat++)
         for (pass = 0; pass < 2; pass++) { /* faces with UVs, then without */
             plob_material mt = plob_result_material(r, mat);
-            int cnt = 0, untex = pass && (mt.texture_index >= 0 || mt.file), gm;
+            int cnt = 0, untex = pass && (texture0(&mt) >= 0 || mt.file), gm, ind;
             off = g->bin.n;
             for (i = 0; i < t.ntris; i++) {
                 int f = t.tri_face[i];
@@ -574,10 +797,11 @@ static void gl_mesh(glb *g, plob_result *r, const char *model, int obj, int *mat
             }
             if (!cnt) continue;
             putf(&g->acc, ",{\"bufferView\":%d,\"componentType\":5125,\"count\":%d,\"type\":\"SCALAR\"}", add_view(g, off, g->bin.n - off, 34963), cnt);
-            gm = gl_material(g, r, model, mat, untex, matmap, imgmap);
+            ind = g->nacc++;
+            gm = gl_material(g, r, model, mat, untex, matmap, imgmap); /* after: it may add images and accessors */
             putf(&g->meshes, "%s{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d", nprim ? "," : "", pos_acc, nor_acc);
             if (uv_acc >= 0 && !pass) putf(&g->meshes, ",\"TEXCOORD_0\":%d,\"TANGENT\":%d", uv_acc, tan_acc);
-            putf(&g->meshes, "},\"indices\":%d,\"material\":%d}", g->nacc++, gm);
+            putf(&g->meshes, "},\"indices\":%d,\"material\":%d}", ind, gm);
             nprim++;
         }
     putf(&g->meshes, "]}");
@@ -753,6 +977,14 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
     putf(&js, "],\"materials\":[");
     if (g.mats.n) put(&js, g.mats.d, g.mats.n);
     putf(&js, "]");
+    if (g.nanim) {
+        putf(&js, ",\"animations\":[");
+        put(&js, g.anims.d, g.anims.n);
+        putf(&js, "]");
+    }
+    if (g.uses_tt || g.uses_ptr)
+        putf(&js, ",\"extensionsUsed\":[%s%s%s]", g.uses_tt ? "\"KHR_texture_transform\"" : "", g.uses_tt && g.uses_ptr ? "," : "",
+             g.uses_ptr ? "\"KHR_animation_pointer\"" : "");
     if (g.nimage) {
         putf(&js, ",\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}],\"images\":[");
         put(&js, g.images.d, g.images.n);
@@ -786,6 +1018,7 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
     free(g.mats.d);
     free(g.images.d);
     free(g.textures.d);
+    free(g.anims.d);
     free(js.d);
     free(out.d);
     for (k = 0; k < T.nn; k++) free(T.n[k].kids);
@@ -797,8 +1030,10 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
     free(T.n);
     free(T.m);
     if (i) return 1;
-    printf("wrote %s (%d object%s, %d instance%s, %d mesh%s, %d material%s, %d image%s)\n", path, nobjects, nobjects == 1 ? "" : "s", ninst,
+    printf("wrote %s (%d object%s, %d instance%s, %d mesh%s, %d material%s, %d image%s", path, nobjects, nobjects == 1 ? "" : "s", ninst,
            ninst == 1 ? "" : "s", g.nmesh, g.nmesh == 1 ? "" : "es", g.nmat, g.nmat == 1 ? "" : "s", g.nimage, g.nimage == 1 ? "" : "s");
+    if (g.nanim) printf(", %d animation%s", g.nanim, g.nanim == 1 ? "" : "s");
+    printf(")\n");
     return 0;
 }
 

@@ -140,7 +140,12 @@ u32  material count
      per material: str name, u32 defined (0 or 1)
                    if defined: f64 color r, g, b, f64 metallic, f64 roughness,
                                f64 emit r, g, b, str texture name ("" if none),
-                               str alpha ("opaque", "cutout" or "blend"),
+                               str alpha ("opaque", "cutout", "blend" or "add"),
+                               u32 animation (0 none, 1 scroll, 2 frames)
+                               if scroll: f64 a, f64 b (UV units per second)
+                               if frames: u32 count, then per frame: f64 duration,
+                                          f64 a, b, c, d, e, f (UV units), str texture
+                                          name ("" if none)
                                str material file as written ("" if none)
                                if a file: str origin (as for textures),
                                           u32 param count, then per param given, in

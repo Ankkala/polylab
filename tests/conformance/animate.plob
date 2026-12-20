@@ -1,0 +1,32 @@
+plob3d 0.1
+# Conformance: material animations (their frames pinned in the result) and a bake from an
+# animated material, which samples it at time 0: frame 0's transform (here half the texture
+# across) and frame 0's texture.
+texture 'colors', file: 'images/colors16.png', size: [16, 16]
+texture 'rough', file: 'images/rough.png', size: [16, 16], space: 'linear'
+texture 'out', size: [16, 16]
+material.define 'flip', texture: 'rough'
+material.animate 'flip', pixels: true, frames: [
+    { duration: 0.08, offset: [8, 0], texture: 'colors' },
+    { duration: 0.08, offset: [8, 0] },
+    { duration: 0.12, scale: [1, -1], rotate: 30, offset: [0, 16] }]
+material.define 'water', texture: 'rough'
+material.animate 'water', scroll: [0.1, 0.25]
+material.define 'dst', texture: 'out'
+
+object 'low'
+add.plane size: [1, 1]
+material 'dst'
+uv.fit rect: [0, 0, 1, 1]
+
+object 'high', from: 'low', export: false
+select.all
+material 'flip'
+uv.fit rect: [0, 0, 1, 1]
+add.plane size: [1, 1], at: [2, 0, 0]
+material 'water'
+uv.fit rect: [0, 0, 1, 1]
+
+object 'low'
+select.all
+bake 'out', from: 'high', map: 'albedo', supersample: 2, padding: 0

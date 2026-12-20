@@ -904,11 +904,27 @@ static int bk_fail(plob_baker *b, char *err, size_t errlen, const char *msg, con
     return 0;
 }
 
+/* A material's texture at time 0: an animated one's frame 0 texture, if it has one. */
+static int bk_texture_at0(const matdef *md) {
+    if (md->defined && md->anim == PLOB_ANIM_FRAMES && md->frames[0].texture_index >= 0) return md->frames[0].texture_index;
+    return md->texture;
+}
+
+/* UVs at time 0: frame 0's transform (an animated material's) */
+static void bk_uv_at0(const matdef *md, double *uv) {
+    if (md->defined && md->anim == PLOB_ANIM_FRAMES) {
+        const double *m = md->frames[0].matrix;
+        double u = uv[0], v = uv[1];
+        uv[0] = m[0] * u + m[1] * v + m[2];
+        uv[1] = m[3] * u + m[4] * v + m[5];
+    }
+}
+
 static void bk_material(const pl_ctx *c, const int *slot, int mat, v3 *color, v3 *emit, int *tex) {
     const matdef *md = &c->matdefs[mat];
     *color = md->defined ? md->color : V3(0.8, 0.8, 0.8);
     *emit = md->emit;
-    *tex = md->texture >= 0 ? slot[md->texture] : -1;
+    *tex = bk_texture_at0(md) >= 0 ? slot[bk_texture_at0(md)] : -1;
 }
 
 /* roughness, metallic, and whether its texture's alpha is the opacity */
@@ -938,11 +954,11 @@ static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, cons
     int f, t;
     for (t = 0; t < c->ntextures; t++) slot[t] = -1;
     for (f = 0; f < bk->high.nf; f++) {
-        t = c->matdefs[bk->high.fmat[f]].texture;
+        t = bk_texture_at0(&c->matdefs[bk->high.fmat[f]]);
         if (t >= 0 && c->textures[t].file && (bk->high.fflags[f] & FF_HAS_UV)) need[t] = 1;
     }
     for (f = 0; f < bk->nowners; f++) {
-        t = c->matdefs[bk->low.fmat[bk->owners[f]]].texture;
+        t = bk_texture_at0(&c->matdefs[bk->low.fmat[bk->owners[f]]]);
         if (t >= 0 && c->textures[t].file) need[t] = 1;
     }
     b->tex = PL_NEW(&b->A, bk_tex, c->ntextures + 1);
@@ -1030,6 +1046,7 @@ static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
                 if (k == 0) S->tw = rt.tangents[4 * cmap[ci] + 3];
                 S->uv[2 * k] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci] : 0;
                 S->uv[2 * k + 1] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci + 1] : 0;
+                if (m->fflags[f] & FF_HAS_UV) bk_uv_at0(&c->matdefs[m->fmat[f]], &S->uv[2 * k]);
                 if (first) {
                     lo[0] = hi[0] = p[k].x;
                     lo[1] = hi[1] = p[k].y;

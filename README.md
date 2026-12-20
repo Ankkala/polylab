@@ -35,7 +35,9 @@ every platform.
   levels, blends, warps, blurs, normal and AO from height. They evaluate to the same channel
   images on every platform ([`spec/materials.md`](spec/materials.md)). Models use them
   (`material.define 'brick', from: 'materials/red_brick.plobmat'`), at real-world scale, in
-  renders, exports (glTF PBR with tangents) and bakes.
+  renders, exports (glTF PBR with tangents) and bakes. Materials can be additive (`alpha: 'add'`)
+  and animated (`material.animate`: scrolling and flipbook UVs, exported to glTF as texture
+  transforms with an animation).
 - **Scenes** are models too: `instance 'crate_1', of: 'props/crate.plob', at: [2, 0, 0]` places a
   prop by reference (with params), `object 'x', import: '...'` copies one in to edit. glTF exports
   keep instances as nodes sharing meshes, ready for an engine's scene instances.

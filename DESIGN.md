@@ -179,6 +179,12 @@ library evaluates it on the CPU, so every consumer gets the same maps.
   engine agree on. Matching MikkTSpace bit for bit would tie the format to one implementation's
   details; instead the library defines per-vertex tangents (spec/output.md), bakes normal maps in
   that frame, and exports them as glTF `TANGENT`, which engines use as given.
+- **Animated textures are material data, not geometry.** `material.animate` gives a material a
+  UV scroll or a looping flipbook of affine UV transforms (with optional per-frame textures), the
+  model Blender's Mapping node and glTF's `KHR_texture_transform` use, so it exports as texture
+  transforms plus an animation instead of baked frames. Time belongs to the consumer: renders and
+  bakes show time 0, and an engine runs the clock (faster for a fast tank's treads). Exact
+  per-frame matrices cover what TRS can't (shears), and per-frame textures what glTF can't.
 
 ## Planned
 

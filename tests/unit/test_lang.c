@@ -170,6 +170,10 @@ static void test_material_files(void) {
         {"material version", "plob3d 0.1\nmaterial.define 'b', from: 'materials/m.plobmat'\n", "plobmat 9.9\ngraph 'm'\noutput roughness: 1\n",
          "version"},
         {"path from an expression", "plob3d 0.1\nlet f = 'materials/m.plobmat'\nmaterial.define 'b', from: f\n", NULL, "path"},
+        {"frame texture on a file material",
+         "plob3d 0.1\ntexture 't', size: [8, 8]\nmaterial.define 'b', from: 'materials/m.plobmat'\n"
+         "material.animate 'b', frames: [{ duration: 1, texture: 't' }]\n",
+         NULL, "arguments"},
     };
     plob_result *r;
     plob_program *p;
@@ -405,6 +409,92 @@ static void test_models_using_models(void) {
     plob_program_free(p);
 }
 
+/* uv.set with a hexagon: the corners get their UVs, inside points the fan triangles' (spec/operations.md) */
+static void test_uv_set_ngon(void) {
+    static const char *src =
+        "plob3d 0.1\nlet h = sqrt(3) / 2\nadd.circle segments: 6, radius: 1, fill: 'ngon'\npoke\nselect.all\n"
+        "uv.set at: [[1, 0, 0], [0.5, h, 0], [-0.5, h, 0], [-1, 0, 0], [-0.5, -h, 0], [0.5, -h, 0]], "
+        "uv: [[1, 0.5], [0.75, 0], [0.25, 0], [0, 0.5], [0.25, 1], [0.75, 1]]\n";
+    plob_program *p = plob_load(src, strlen(src), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+    plob_mesh m;
+    int f, k, center = 0, corners = 0;
+    plob_result_mesh(r, &m);
+    for (f = 0; f < m.nfaces; f++)
+        for (k = 0; k < m.face_size[f]; k++) {
+            int v = m.face_verts[m.face_start[f] + k];
+            const double *uv = m.corner_uvs + 2 * (m.face_start[f] + k), *pos = m.positions + 3 * v;
+            if (pos[0] == 0 && pos[1] == 0) center += uv[0] == 0.5 && uv[1] == 0.5;
+            else if (pos[0] == 1 && pos[1] == 0) corners += uv[0] == 1 && uv[1] == 0.5;
+        }
+    if (!plob_result_ok(r) || m.nfaces != 6 || center != 6 || corners != 2) {
+        printf("FAIL uv.set with a hexagon (%d faces, center %d, corner %d)\n", m.nfaces, center, corners);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
+/* material.animate (spec/operations.md): frames kept as UV-unit matrices, pixels converted */
+static void test_material_animate(void) {
+    static const char *head = "plob3d 0.1\ntexture 'page', size: [256, 128]\ntexture 'b', size: [256, 128]\nmaterial.define 'm', texture: 'page'\n";
+    static const struct {
+        const char *what, *src, *code;
+    } errs[] = {
+        {"undefined material", "material.animate 'x', scroll: [0, 1]\n", "arguments"},
+        {"scroll and frames", "material.animate 'm', scroll: [0, 1], frames: [{ duration: 1 }]\n", "arguments"},
+        {"neither", "material.animate 'm'\n", "arguments"},
+        {"no duration", "material.animate 'm', frames: [{ offset: [0, 1] }]\n", "arguments"},
+        {"zero duration", "material.animate 'm', frames: [{ duration: 0 }]\n", "arguments"},
+        {"unknown key", "material.animate 'm', frames: [{ duration: 1, ofset: [0, 1] }]\n", "arguments"},
+        {"matrix and offset", "material.animate 'm', frames: [{ duration: 1, offset: [0, 1], matrix: [[1, 0, 0], [0, 1, 0]] }]\n", "arguments"},
+        {"unknown texture", "material.animate 'm', frames: [{ duration: 1, texture: 'nope' }]\n", "unknown-texture"},
+        {"twice", "material.animate 'm', scroll: [0, 1]\nmaterial.animate 'm', scroll: [1, 0]\n", "redefined"},
+        {"pixels without a size", "material.define 'n', color: [1, 0, 0]\nmaterial.animate 'n', pixels: true, scroll: [0, 1]\n", "arguments"},
+    };
+    char src[1200];
+    plob_program *p;
+    plob_result *r;
+    plob_material mt;
+    int i;
+    for (i = 0; i < (int)(sizeof errs / sizeof errs[0]); i++) {
+        snprintf(src, sizeof src, "%s%s", head, errs[i].src);
+        p = plob_load(src, strlen(src), "t.plob");
+        r = plob_run(p, PLOB_ALL_STEPS);
+        if (strcmp(first_error_code(r), errs[i].code) != 0) {
+            printf("FAIL material.animate, %s: expected %s, got '%s'\n", errs[i].what, errs[i].code, first_error_code(r));
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    snprintf(src, sizeof src, "%smaterial.animate 'm', pixels: true, frames: [{ duration: 0.04 }, { duration: 0.04, offset: [0, 6] },\n"
+                              "    { duration: 0.04, scale: 2, rotate: 90 }, { duration: 0.1, matrix: [[1, 0, 10], [0, 1, 20]], texture: 'b' }]\n"
+                              "material.define 's', texture: 'b'\nmaterial.animate 's', pixels: true, scroll: [0, 64]\n",
+             head);
+    p = plob_load(src, strlen(src), "t.plob");
+    r = plob_run(p, PLOB_ALL_STEPS);
+    mt = plob_result_material(r, 1);
+    if (!plob_result_ok(r) || mt.animation != PLOB_ANIM_FRAMES || mt.nframes != 4) {
+        printf("FAIL material.animate: %s, %d frames\n", first_error_code(r), mt.nframes);
+        failures++;
+    } else {
+        const plob_uv_frame *f = mt.frames;
+        int ok = f[0].matrix[0] == 1 && f[0].matrix[4] == 1 && f[0].matrix[2] == 0 && f[0].texture_index == -1; /* identity */
+        ok = ok && f[1].matrix[5] == 6.0 / 128 && f[1].matrix[2] == 0;                                         /* 6 px down */
+        ok = ok && f[2].matrix[0] == 0 && f[2].matrix[1] == 1 && f[2].matrix[3] == -4 && f[2].matrix[4] == 0;  /* 90 deg x2 in px */
+        ok = ok && f[3].matrix[2] == 10.0 / 256 && f[3].matrix[5] == 20.0 / 128 && f[3].texture_index == 1 && f[3].duration == 0.1;
+        mt = plob_result_material(r, 2);
+        ok = ok && mt.animation == PLOB_ANIM_SCROLL && mt.scroll[0] == 0 && mt.scroll[1] == 0.5;
+        if (!ok) {
+            printf("FAIL material.animate: the frames' matrices\n");
+            failures++;
+        }
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 /* tangents (spec/output.md): along +u, perpendicular to the normal, w by the UV handedness */
 static void test_tangents(void) {
     static const char *const srcs[2] = {"plob3d 0.1\nadd.cube size: 1\nuv.box\n",
@@ -491,6 +581,8 @@ int main(void) {
     test_references();
     test_material_files();
     test_tangents();
+    test_uv_set_ngon();
+    test_material_animate();
     test_models_using_models();
     expect_error("absolute path", "plob3d 0.1\ntexture 't', file: '/tmp/t.png'\n", "path", 2);
     expect_error("backslash in a path", "plob3d 0.1\ntexture 't', file: 'a\\\\t.png'\n", "path", 2);

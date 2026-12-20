@@ -400,6 +400,7 @@ static void bounds_add(float *mn, float *mx, int *has, const double *p) {
 }
 
 static void snapshot_free(snapshot *s) {
+    int i, k;
     if (!s) return;
     free(s->tpos);
     free(s->tnrm);
@@ -407,6 +408,10 @@ static void snapshot_free(snapshot *s) {
     free(s->tuv);
     free(s->tcol);
     free(s->groups);
+    for (i = 0; i < s->ntex; i++) {
+        for (k = 0; k < s->texs[i].nframes; k++) free(s->texs[i].frames[k].path);
+        free(s->texs[i].frames);
+    }
     free(s->texs);
     free(s->ghost_tpos);
     free(s->ghost_tnrm);
@@ -434,15 +439,59 @@ void snapshot_release(snapshot *s) {
     if (s && --s->refs <= 0) snapshot_free(s);
 }
 
-/* A material's alpha mode: STEX_OPAQUE, STEX_CUTOUT or STEX_BLEND. */
+/* A material's alpha mode: STEX_OPAQUE, STEX_CUTOUT, STEX_BLEND or STEX_ADD. */
 static int alpha_mode(const plob_material *mt) {
     if (mt->alpha && !strcmp(mt->alpha, "cutout")) return STEX_CUTOUT;
     if (mt->alpha && !strcmp(mt->alpha, "blend")) return STEX_BLEND;
+    if (mt->alpha && !strcmp(mt->alpha, "add")) return STEX_ADD;
     return STEX_OPAQUE;
 }
 
+/* Where a texture's image is: e's name, file, path, key and size. */
+static void texture_where(plob_result *r, int ti, const char *path, stex *e) {
+    plob_texture tx = plob_result_texture(r, ti);
+    snprintf(e->name, sizeof e->name, "%s", tx.name ? tx.name : "");
+    e->baked = tx.baked || !tx.file;
+    snprintf(e->file, sizeof e->file, "%s", e->baked || !tx.file ? "" : tx.file);
+    if (e->baked && tx.origin) baked_texture_path(tx.origin, NULL, tx.origin_name, e->path, sizeof e->path);
+    else if (e->baked) baked_texture_path(path ? path : "", NULL, e->name, e->path, sizeof e->path);
+    else texture_file_path(tx.origin ? tx.origin : path ? path : "", tx.file, e->path, sizeof e->path);
+    e->key = tx.key;
+    e->w = tx.width;
+    e->h = tx.height;
+}
+
+/* An animated material's entry: its scroll or frames, with the frames' textures. */
+static void texture_anim(plob_result *r, const plob_material *mt, const char *path, stex *e) {
+    int k;
+    double at = 0;
+    e->anim = mt->animation;
+    e->scroll[0] = mt->scroll[0];
+    e->scroll[1] = mt->scroll[1];
+    if (mt->animation != PLOB_ANIM_FRAMES) return;
+    e->frames = (sframe *)xcalloc((size_t)mt->nframes, sizeof(sframe));
+    e->nframes = mt->nframes;
+    for (k = 0; k < mt->nframes; k++) {
+        sframe *f = &e->frames[k];
+        f->start = at;
+        at += mt->frames[k].duration;
+        memcpy(f->m, mt->frames[k].matrix, sizeof f->m);
+        if (mt->frames[k].texture_index >= 0) {
+            stex tmp;
+            memset(&tmp, 0, sizeof tmp);
+            texture_where(r, mt->frames[k].texture_index, path, &tmp);
+            f->path = (char *)xcalloc(strlen(tmp.path) + 1, 1);
+            strcpy(f->path, tmp.path);
+            f->baked = tmp.baked;
+            f->key = tmp.key;
+        }
+    }
+    e->period = at;
+}
+
 /* The textures the faces use, one entry per texture and alpha mode (a cutout material reads the
- * image's transparency, an opaque one ignores it); mtex[material] = entry or -1. */
+ * image's transparency, an opaque one ignores it), and one per animated material; mtex[material]
+ * = entry or -1. */
 static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, const char *path, int *mtex) {
     int *seen, ntex = plob_result_texture_count(r), i;
     uint8_t *used = (uint8_t *)xcalloc((size_t)m->nmaterials + 1, 1);
@@ -456,7 +505,7 @@ static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, c
         mtex[i] = -1;
         if (!used[i]) continue;
         mt = plob_result_material(r, i);
-        ti = mt.texture_index;
+        ti = mt.texture_index >= 0 || mt.animation != PLOB_ANIM_FRAMES ? mt.texture_index : mt.frames[0].texture_index;
         am = alpha_mode(&mt);
         if (mt.file) { /* a material file: its own slot, the file and the params the model set */
             const plob_mat *mf = plob_result_material_file(r, i);
@@ -479,23 +528,25 @@ static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, c
                     len += (size_t)snprintf(e->path + len, sizeof e->path - len, "%.17g%s", pp.value[c], c + 1 < pp.ncomp ? "," : ";");
             }
             e->key = -1;
+            texture_anim(r, &mt, path, e);
+            s->animated |= e->anim != PLOB_ANIM_NONE;
             mtex[i] = s->ntex++;
             continue;
         }
         if (ti < 0 || ti >= ntex) continue;
-        if (!seen[3 * ti + am]) {
-            plob_texture tx = plob_result_texture(r, ti);
+        if (mt.animation != PLOB_ANIM_NONE) { /* its own entry: the group gets the material's transform */
             stex *e = &s->texs[s->ntex];
             e->alpha = am;
-            snprintf(e->name, sizeof e->name, "%s", tx.name ? tx.name : "");
-            e->baked = tx.baked || !tx.file;
-            snprintf(e->file, sizeof e->file, "%s", e->baked || !tx.file ? "" : tx.file);
-            if (e->baked && tx.origin) baked_texture_path(tx.origin, NULL, tx.origin_name, e->path, sizeof e->path);
-            else if (e->baked) baked_texture_path(path ? path : "", NULL, e->name, e->path, sizeof e->path);
-            else texture_file_path(tx.origin ? tx.origin : path ? path : "", tx.file, e->path, sizeof e->path);
-            e->key = tx.key;
-            e->w = tx.width;
-            e->h = tx.height;
+            texture_where(r, ti, path, e);
+            texture_anim(r, &mt, path, e);
+            s->animated = 1;
+            mtex[i] = s->ntex++;
+            continue;
+        }
+        if (!seen[3 * ti + am]) {
+            stex *e = &s->texs[s->ntex];
+            e->alpha = am;
+            texture_where(r, ti, path, e);
             seen[3 * ti + am] = ++s->ntex;
         }
         mtex[i] = seen[3 * ti + am] - 1;

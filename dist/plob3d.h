@@ -224,6 +224,14 @@ typedef struct plob_texture {
 PLOB_API int plob_result_texture_count(const plob_result *r);
 PLOB_API plob_texture plob_result_texture(const plob_result *r, int i);
 
+/* A frame of a material's UV animation (material.animate): a UV transform and a texture. */
+typedef struct plob_uv_frame {
+    double duration;           /* seconds */
+    double matrix[6];          /* UV units: u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5 */
+    int texture_index;         /* this frame's texture, or -1 for the material's */
+} plob_uv_frame;
+enum { PLOB_ANIM_NONE = 0, PLOB_ANIM_SCROLL = 1, PLOB_ANIM_FRAMES = 2 };
+
 /* Material properties (material.define); undefined materials get the defaults shown. */
 typedef struct plob_material {
     const char *name;
@@ -234,13 +242,21 @@ typedef struct plob_material {
     double emit[3];            /* emission color, default black */
     const char *texture;       /* texture name, or NULL */
     int texture_index;         /* index for plob_result_texture, or -1 */
-    const char *alpha;         /* "opaque" (default), "cutout" (alpha-tested), "blend" */
+    const char *alpha;         /* "opaque" (default), "cutout" (alpha-tested), "blend", "add" (additive: glows) */
     const char *file;          /* a material file (spec/materials.md) as written, or NULL. Its channels
                                 * are the material; the fields above keep their defaults, for
                                 * consumers that don't evaluate material files
                                 * (plob_result_material_file gives it) */
     double tile[2];            /* the material file's tile in meters (0 without a file) */
     const char *origin;        /* imported: the id of the model that defined it (file is relative to it) */
+    /* UV animation (material.animate): at time t (seconds, looping), the faces' UVs go through a
+     * transform. SCROLL: u' = u + scroll[0] * t, v' = v + scroll[1] * t. FRAMES: the frame whose
+     * span holds t modulo the sum of the durations, with its matrix and texture. Renders and bakes
+     * show time 0 (frame 0). */
+    int animation;             /* PLOB_ANIM_* */
+    double scroll[2];          /* UV units per second */
+    int nframes;
+    const plob_uv_frame *frames;
 } plob_material;
 PLOB_API int plob_result_material_count(const plob_result *r);
 PLOB_API plob_material plob_result_material(const plob_result *r, int i); /* i < plob_result_material_count */
@@ -1061,6 +1077,11 @@ typedef struct matdef {
     int mat_borrowed;     /* mat belongs to an imported model's result */
     const char *origin;   /* the id of the file that defined it, NULL for this file */
     const char *origin_path; /* the import that brought it, as written in this file (hashed) */
+    /* material.animate */
+    int anim;             /* PLOB_ANIM_* */
+    double scroll[2];
+    int nframes;
+    plob_uv_frame *frames;
     double tile[2];
     int nparams;
     const char **pnames;
@@ -1418,6 +1439,7 @@ PLOB_INTERNAL void op_taper(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_bend(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_material(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_material_define(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_tag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_untag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_smooth(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5745,7 +5767,9 @@ static const opdef OPS[] = {
     {"material", op_material, 0, "assign a material to the selected faces", {{"name", T_STR, PR, 0}}},
     {"material.define", op_material_define, 0, "set a material's properties", {{"name", T_STR, PR, 0}, {"color", T_VEC3, 0, 0},
         {"metallic", T_NUM, 0, 0}, {"roughness", T_NUM, 0, 0}, {"emit", T_VEC3, 0, 0}, {"texture", T_STR, 0, 0},
-        {"alpha", T_ENUM, 0, "opaque|cutout|blend"}, {"from", T_PATH, 0, 0}, {"params", T_REC, 0, 0}}},
+        {"alpha", T_ENUM, 0, "opaque|cutout|blend|add"}, {"from", T_PATH, 0, 0}, {"params", T_REC, 0, 0}}},
+    {"material.animate", op_material_animate, 0, "animate a material's UVs: a scroll, or a looping flipbook of frames",
+        {{"name", T_STR, PR, 0}, {"scroll", T_VEC2, 0, 0}, {"frames", T_ANY, 0, 0}, {"pixels", T_BOOL, 0, 0}}},
     {"tag", op_tag, 0, "tag the selected faces", {{"name", T_STR, PR, 0}}},
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
@@ -6617,6 +6641,11 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.alpha = md->defined && md->alpha ? md->alpha : "opaque";
     mt.texture = md->texture >= 0 ? r->c.textures[md->texture].name : NULL;
     mt.file = md->defined ? md->file : NULL;
+    mt.animation = md->defined ? md->anim : 0;
+    mt.scroll[0] = md->scroll[0];
+    mt.scroll[1] = md->scroll[1];
+    mt.nframes = md->nframes;
+    mt.frames = md->frames;
     mt.origin = md->defined ? md->origin : NULL;
     if (mt.file) {
         mt.tile[0] = md->tile[0];
@@ -6979,6 +7008,18 @@ const char *plob_result_hash(plob_result *r) {
         ph_f64(&h, md->emit.z);
         ph_str(&h, md->texture >= 0 ? c->textures[md->texture].name : "");
         ph_str(&h, md->alpha ? md->alpha : "opaque");
+        ph_u32(&h, (uint32_t)md->anim); /* material.animate */
+        if (md->anim == PLOB_ANIM_SCROLL) {
+            ph_f64(&h, md->scroll[0]);
+            ph_f64(&h, md->scroll[1]);
+        } else if (md->anim == PLOB_ANIM_FRAMES) {
+            ph_u32(&h, (uint32_t)md->nframes);
+            for (k = 0; k < md->nframes; k++) {
+                ph_f64(&h, md->frames[k].duration);
+                for (t = 0; t < 6; t++) ph_f64(&h, md->frames[k].matrix[t]);
+                ph_str(&h, md->frames[k].texture_index >= 0 ? c->textures[md->frames[k].texture_index].name : "");
+            }
+        }
         ph_str(&h, md->file ? md->file : "");
         if (md->file) {
             ph_str(&h, md->origin_path ? md->origin_path : "");
@@ -9271,6 +9312,118 @@ void op_material_define(pl_ctx *c, const value *a, const uint8_t *g) {
     }
     md->texture = tx;
     md->alpha = opt_str(c, "alpha", "opaque");
+}
+
+static const value *frame_field(const value *r, const char *name) {
+    int i;
+    for (i = 0; i < r->u.r->n; i++)
+        if (!strcmp(r->u.r->keys[i], name)) return &r->u.r->vals[i];
+    return NULL;
+}
+
+static int num2(const value *v, double *o) { /* a number (both) or [a, b] */
+    if (v->k == V_NUM) {
+        o[0] = o[1] = v->u.n;
+        return 1;
+    }
+    if (v->k == V_LIST && v->u.l->n == 2 && v->u.l->items[0].k == V_NUM && v->u.l->items[1].k == V_NUM) {
+        o[0] = v->u.l->items[0].u.n;
+        o[1] = v->u.l->items[1].u.n;
+        return 1;
+    }
+    return 0;
+}
+
+/* material.animate name, scroll: [u, v] | frames: [{ duration, offset, scale, rotate | matrix, texture }], pixels:
+ * (spec/operations.md). Frame transforms are kept in UV units: with pixels, given in pixel coordinates
+ * of the material's texture (x = u * width, y = v * height) and converted. */
+void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *name = opt_str(c, "name", "");
+    int mi = pl_material(c, name), i, k;
+    matdef *md = &c->matdefs[mi];
+    const value *sc = opt(c, "scroll"), *fr = opt(c, "frames");
+    int pixels = opt_bool(c, "pixels", 0);
+    double W = 1, H = 1;
+    if (!md->defined) pl_fail(c, "arguments", "material '%s' isn't defined yet: material.define it before animating it", name);
+    if (md->anim) pl_fail(c, "redefined", "material '%s' is already animated", name);
+    if (!sc == !fr) pl_fail(c, "arguments", "give scroll: or frames: (one of them)");
+    if (pixels) {
+        if (md->texture < 0 || !c->textures[md->texture].w)
+            pl_fail(c, "arguments", "pixels: needs material '%s' to have a texture with a declared size", name);
+        W = c->textures[md->texture].w;
+        H = c->textures[md->texture].h;
+    }
+    if (sc) {
+        md->anim = PLOB_ANIM_SCROLL;
+        md->scroll[0] = sc->u.l->items[0].u.n / W;
+        md->scroll[1] = sc->u.l->items[1].u.n / H;
+        return;
+    }
+    if (fr->k != V_LIST || fr->u.l->n < 1 || fr->u.l->n > 4096)
+        pl_fail(c, "arguments", "frames: is a list of 1 to 4096 records { duration:, offset:, scale:, rotate:, matrix:, texture: }");
+    md->frames = PL_NEW(&c->keep, plob_uv_frame, fr->u.l->n);
+    for (i = 0; i < fr->u.l->n; i++) {
+        const value *r = &fr->u.l->items[i], *v;
+        plob_uv_frame *f = &md->frames[i];
+        double L[4], t[2];
+        if (r->k != V_REC) pl_fail(c, "arguments", "frame %d is a record { duration:, ... }", i);
+        for (k = 0; k < r->u.r->n; k++) {
+            const char *key = r->u.r->keys[k];
+            if (strcmp(key, "duration") && strcmp(key, "offset") && strcmp(key, "scale") && strcmp(key, "rotate") && strcmp(key, "matrix") &&
+                strcmp(key, "texture"))
+                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, texture)", i, key);
+        }
+        v = frame_field(r, "duration");
+        if (!v || v->k != V_NUM || !(v->u.n > 0)) pl_fail(c, "arguments", "frame %d needs duration: (seconds, above 0)", i);
+        f->duration = v->u.n;
+        if ((v = frame_field(r, "matrix")) != NULL) {
+            const value *row;
+            if (frame_field(r, "offset") || frame_field(r, "scale") || frame_field(r, "rotate"))
+                pl_fail(c, "arguments", "frame %d: give matrix: or offset/scale/rotate, not both", i);
+            if (v->k != V_LIST || v->u.l->n != 2) pl_fail(c, "arguments", "frame %d: matrix is [[a, b, c], [d, e, f]]", i);
+            for (k = 0; k < 2; k++) {
+                row = &v->u.l->items[k];
+                if (row->k != V_LIST || row->u.l->n != 3 || row->u.l->items[0].k != V_NUM || row->u.l->items[1].k != V_NUM ||
+                    row->u.l->items[2].k != V_NUM)
+                    pl_fail(c, "arguments", "frame %d: matrix is [[a, b, c], [d, e, f]]", i);
+                L[2 * k] = row->u.l->items[0].u.n;
+                L[2 * k + 1] = row->u.l->items[1].u.n;
+                t[k] = row->u.l->items[2].u.n;
+            }
+        } else { /* offset + rotate(scale(uv)) */
+            double s[2] = {1, 1}, off[2] = {0, 0}, deg = 0, cs, sn;
+            if ((v = frame_field(r, "scale")) != NULL && !num2(v, s)) pl_fail(c, "arguments", "frame %d: scale is a number or [su, sv]", i);
+            if ((v = frame_field(r, "offset")) != NULL && !(v->k == V_LIST && num2(v, off))) pl_fail(c, "arguments", "frame %d: offset is [u, v]", i);
+            if ((v = frame_field(r, "rotate")) != NULL) {
+                if (v->k != V_NUM) pl_fail(c, "arguments", "frame %d: rotate is degrees", i);
+                deg = v->u.n;
+            }
+            cs = dm_cosd(deg);
+            sn = dm_sind(deg);
+            L[0] = cs * s[0]; /* KHR_texture_transform's rotation: counter-clockwise as the image is seen, v down */
+            L[1] = sn * s[1];
+            L[2] = -sn * s[0];
+            L[3] = cs * s[1];
+            t[0] = off[0];
+            t[1] = off[1];
+        }
+        /* to UV units: D^-1 (L (D uv) + t), D = diag(W, H) */
+        f->matrix[0] = L[0];
+        f->matrix[1] = L[1] * H / W;
+        f->matrix[2] = t[0] / W;
+        f->matrix[3] = L[2] * W / H;
+        f->matrix[4] = L[3];
+        f->matrix[5] = t[1] / H;
+        f->texture_index = -1;
+        if ((v = frame_field(r, "texture")) != NULL) {
+            if (v->k != V_STR) pl_fail(c, "arguments", "frame %d: texture is a texture's name", i);
+            if (md->file) pl_fail(c, "arguments", "frame %d: material '%s' is made from a material file, which has no texture to replace", i, name);
+            f->texture_index = pl_texture_find(c, v->u.s);
+            if (f->texture_index < 0) pl_fail(c, "unknown-texture", "frame %d: no texture '%s' has been declared", i, v->u.s);
+        }
+    }
+    md->nframes = fr->u.l->n;
+    md->anim = PLOB_ANIM_FRAMES;
 }
 
 void op_tag(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -13252,11 +13405,11 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *at = opt(c, "at"), *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
     double tol = opt_num(c, "tol", 0.001);
     int n = at->u.l->n, i, k, j;
-    v3 P[4], nrm, s, t;
-    double q[4][2], ref_uv[4][2];
+    v3 P[16], nrm, s, t;
+    double q[16][2], ref_uv[16][2];
     if (!px == !uvv) pl_fail(c, "arguments", "give the UVs as pixels: or as uv: (one of them)");
     list = px ? px : uvv;
-    if (n != 3 && n != 4) pl_fail(c, "arguments", "uv.set takes a reference polygon of 3 or 4 corners");
+    if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.set takes a reference polygon of 3 to 16 corners");
     if (list->u.l->n != n) pl_fail(c, "arguments", "uv.set needs as many UVs (%d) as corners (%d)", list->u.l->n, n);
     if (!(tol >= 0)) pl_fail(c, "arguments", "tol can't be negative");
     for (j = 0; j < n; j++) P[j] = av_vec3(&at->u.l->items[j]);
@@ -13302,6 +13455,28 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
                     double b1 = cr2(h[0], h[1], q[2][0], q[2][1]) / det, b2 = cr2(q[1][0], q[1][1], h[0], h[1]) / det;
                     uvo[0] = ref_uv[0][0] + (ref_uv[1][0] - ref_uv[0][0]) * b1 + (ref_uv[2][0] - ref_uv[0][0]) * b2;
                     uvo[1] = ref_uv[0][1] + (ref_uv[1][1] - ref_uv[0][1]) * b1 + (ref_uv[2][1] - ref_uv[0][1]) * b2;
+                } else if (n > 4) {
+                    /* the fan triangles (0, j, j + 1), each mapped affinely: the first that contains h,
+                     * else the one it is least outside of */
+                    int best = 1, tri;
+                    double bestv = -1e300, b1 = 0, b2 = 0;
+                    for (tri = 1; tri + 1 < n; tri++) {
+                        double qa[2] = {q[tri][0], q[tri][1]}, qb[2] = {q[tri + 1][0], q[tri + 1][1]};
+                        double det = cr2(qa[0], qa[1], qb[0], qb[1]), c1, c2, worst;
+                        if (det == 0) continue;
+                        c1 = cr2(h[0], h[1], qb[0], qb[1]) / det;
+                        c2 = cr2(qa[0], qa[1], h[0], h[1]) / det;
+                        worst = dm_min(dm_min(c1, c2), 1 - c1 - c2);
+                        if (worst > bestv) {
+                            bestv = worst;
+                            best = tri;
+                            b1 = c1;
+                            b2 = c2;
+                        }
+                        if (worst >= -1e-9) break;
+                    }
+                    for (j = 0; j < 2; j++)
+                        uvo[j] = ref_uv[0][j] + (ref_uv[best][j] - ref_uv[0][j]) * b1 + (ref_uv[best + 1][j] - ref_uv[0][j]) * b2;
                 } else {
                     double e[2], ff[2], gg[2], sv, tv;
                     e[0] = q[1][0];
@@ -14864,11 +15039,27 @@ static int bk_fail(plob_baker *b, char *err, size_t errlen, const char *msg, con
     return 0;
 }
 
+/* A material's texture at time 0: an animated one's frame 0 texture, if it has one. */
+static int bk_texture_at0(const matdef *md) {
+    if (md->defined && md->anim == PLOB_ANIM_FRAMES && md->frames[0].texture_index >= 0) return md->frames[0].texture_index;
+    return md->texture;
+}
+
+/* UVs at time 0: frame 0's transform (an animated material's) */
+static void bk_uv_at0(const matdef *md, double *uv) {
+    if (md->defined && md->anim == PLOB_ANIM_FRAMES) {
+        const double *m = md->frames[0].matrix;
+        double u = uv[0], v = uv[1];
+        uv[0] = m[0] * u + m[1] * v + m[2];
+        uv[1] = m[3] * u + m[4] * v + m[5];
+    }
+}
+
 static void bk_material(const pl_ctx *c, const int *slot, int mat, v3 *color, v3 *emit, int *tex) {
     const matdef *md = &c->matdefs[mat];
     *color = md->defined ? md->color : V3(0.8, 0.8, 0.8);
     *emit = md->emit;
-    *tex = md->texture >= 0 ? slot[md->texture] : -1;
+    *tex = bk_texture_at0(md) >= 0 ? slot[bk_texture_at0(md)] : -1;
 }
 
 /* roughness, metallic, and whether its texture's alpha is the opacity */
@@ -14898,11 +15089,11 @@ static int bk_load_textures(plob_baker *b, plob_result *r, const pl_ctx *c, cons
     int f, t;
     for (t = 0; t < c->ntextures; t++) slot[t] = -1;
     for (f = 0; f < bk->high.nf; f++) {
-        t = c->matdefs[bk->high.fmat[f]].texture;
+        t = bk_texture_at0(&c->matdefs[bk->high.fmat[f]]);
         if (t >= 0 && c->textures[t].file && (bk->high.fflags[f] & FF_HAS_UV)) need[t] = 1;
     }
     for (f = 0; f < bk->nowners; f++) {
-        t = c->matdefs[bk->low.fmat[bk->owners[f]]].texture;
+        t = bk_texture_at0(&c->matdefs[bk->low.fmat[bk->owners[f]]]);
         if (t >= 0 && c->textures[t].file) need[t] = 1;
     }
     b->tex = PL_NEW(&b->A, bk_tex, c->ntextures + 1);
@@ -14990,6 +15181,7 @@ static int bk_prepare_source(plob_baker *b, const pl_ctx *c, pl_bake *bk, const 
                 if (k == 0) S->tw = rt.tangents[4 * cmap[ci] + 3];
                 S->uv[2 * k] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci] : 0;
                 S->uv[2 * k + 1] = (m->fflags[f] & FF_HAS_UV) ? m->cuv[2 * ci + 1] : 0;
+                if (m->fflags[f] & FF_HAS_UV) bk_uv_at0(&c->matdefs[m->fmat[f]], &S->uv[2 * k]);
                 if (first) {
                     lo[0] = hi[0] = p[k].x;
                     lo[1] = hi[1] = p[k].y;
@@ -18544,6 +18736,13 @@ static int import_material(import_ctx *I, int mt) {
     if (!src->defined) return I->matmap[mt] = k;
     def = *src;
     def.texture = src->texture >= 0 ? import_texture(I, src->texture) : -1;
+    if (src->anim == PLOB_ANIM_FRAMES) { /* the frames' textures, in this run */
+        def.frames = PL_NEW(&c->keep, plob_uv_frame, src->nframes);
+        for (i = 0; i < src->nframes; i++) {
+            def.frames[i] = src->frames[i];
+            def.frames[i].texture_index = src->frames[i].texture_index >= 0 ? import_texture(I, src->frames[i].texture_index) : -1;
+        }
+    }
     def.mat_borrowed = src->mat != NULL;
     if (src->file) {
         def.origin = src->origin ? src->origin : I->rid;
@@ -18554,7 +18753,11 @@ static int import_material(import_ctx *I, int mt) {
         int same = same_v3(d->color, def.color) && d->metallic == def.metallic && d->roughness == def.roughness && same_v3(d->emit, def.emit) &&
                    d->texture == def.texture && !strcmp(d->alpha ? d->alpha : "opaque", def.alpha ? def.alpha : "opaque") &&
                    (d->file ? def.file && !strcmp(d->file, def.file) && d->origin && def.origin && !strcmp(d->origin, def.origin) : !def.file) &&
-                   d->nparams == def.nparams;
+                   d->nparams == def.nparams && d->anim == def.anim && d->scroll[0] == def.scroll[0] && d->scroll[1] == def.scroll[1] &&
+                   d->nframes == def.nframes;
+        for (i = 0; same && i < d->nframes; i++)
+            same = d->frames[i].duration == def.frames[i].duration && d->frames[i].texture_index == def.frames[i].texture_index &&
+                   !memcmp(d->frames[i].matrix, def.frames[i].matrix, sizeof def.frames[i].matrix);
         for (i = 0; same && i < d->nparams; i++)
             same = !strcmp(d->pnames[i], def.pnames[i]) && d->pncomp[i] == def.pncomp[i] && !memcmp(&d->pvals[3 * i], &def.pvals[3 * i], 3 * sizeof(double));
         if (!same) pl_fail(c, "redefined", "material '%s' is already defined differently here; prefix: renames an import's materials and textures", name);
