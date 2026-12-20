@@ -1037,6 +1037,10 @@ It also covers the UV operations (section 10) except `uv.mirror`. After one has 
 So mapping one side maps the other side's faces with the same texels, mirrored, as `uv.mirror`
 would.
 
+It covers the face and edge attributes too: `material`, `paint`, `smooth`, `flat`, `markSharp`,
+`markSeam` and `crease` change the mirror images of what they change the same way (see each).
+Tags don't follow it: a tag names a part (a left wing is not a right wing).
+
 ### move
 
 `move offset, falloff:, curve:`
@@ -1878,7 +1882,8 @@ None of these operations changes the selection or exposes groups.
 | name | string | | pos, req |
 
 L = need faces. The material is looked up by name and appended to the material table if new; the
-faces of L get it.
+faces of L get it. While mirror editing is on (6.2), the mirror face (2.23) of each face of L, if
+it has one, gets it too.
 
 ### material.define
 
@@ -2014,7 +2019,8 @@ painting vertices colors them on every face around them, blending across the fac
 | weighted (smooth) | boolean | false | |
 
 The **shaded faces**: every face when count is 0, else need faces (so a selection that covers
-no whole face fails with `selection`).
+no whole face fails with `selection`). While mirror editing is on (6.2), the mirror faces (2.23)
+of those faces are shaded faces too.
 
 - `flat` clears *smooth* and *weighted* on the shaded faces.
 - `smooth` sets *smooth* on the shaded faces, and sets *weighted* if weighted is true, else clears
@@ -2031,7 +2037,9 @@ no whole face fails with `selection`).
 | on | boolean | true | pos |
 
 Fail with `selection` if SelEdges is empty. Each edge of SelEdges gets (on true) or loses (on
-false) the *sharp*, *seam* or *crease* attribute respectively.
+false) the *sharp*, *seam* or *crease* attribute respectively. While mirror editing is on (6.2),
+so does its mirror edge: the edge between the mirror twins (2.22) of its two vertices, when both
+have one and that edge exists.
 
 ## 10. UVs
 

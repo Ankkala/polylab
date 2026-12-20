@@ -21,7 +21,7 @@ bbc13b096df97fa3  tests/conformance/loopcut.plob
 f59d368aef62c74c  tests/conformance/shading.plob
 0e8dd2e2526bf0c1  tests/conformance/spin.plob
 4e01cae54a71c9ee  tests/conformance/subdivide.plob
-c2a0d42a0078dc26  tests/conformance/symmetry.plob
+a5d546b663dddb84  tests/conformance/symmetry.plob
 7e7a9c773ae72493  tests/conformance/texturing.plob
 ad930b7aa8ef1185  tests/conformance/transform.plob
 73737577fffa7a1c  tests/conformance/uv.plob

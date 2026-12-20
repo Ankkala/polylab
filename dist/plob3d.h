@@ -9479,8 +9479,39 @@ void op_cursor_to_selected(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ attributes */
 
+/* Mirror editing (spec 6.2) covers the face and edge attributes: with it on, these give the faces
+ * fs and their mirror faces, ascending (fs itself when it's off), and the mirror twins of the
+ * vertices (NULL when it's off). */
+static int *mirror_twins(pl_ctx *c) {
+    mesh *m = &c->m;
+    int *twin;
+    if (c->sym_axis < 0) return NULL;
+    twin = PL_NEW(&c->scratch, int, m->nv + 1);
+    mesh_adj(m);
+    pl_mirror_twins(c, c->sym_axis, c->sym_at, twin);
+    return twin;
+}
+
+static ivec with_mirror_faces(pl_ctx *c, ivec fs) {
+    mesh *m = &c->m;
+    int *twin = mirror_twins(c), i;
+    uint8_t *on;
+    ivec out;
+    if (!twin) return fs;
+    on = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
+    for (i = 0; i < fs.n; i++) {
+        int h = pl_mirror_face(m, twin, fs.a[i]);
+        on[fs.a[i]] = 1;
+        if (h >= 0) on[h] = 1;
+    }
+    memset(&out, 0, sizeof out);
+    for (i = 0; i < m->nf; i++)
+        if (on[i]) iv_push(&c->scratch, &out, i);
+    return out;
+}
+
 void op_material(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = need_faces(c, "material");
+    ivec fs = with_mirror_faces(c, need_faces(c, "material"));
     int mat = pl_material(c, opt_str(c, "name", "default")), i;
     for (i = 0; i < fs.n; i++) c->m.fmat[fs.a[i]] = mat;
 }
@@ -9762,21 +9793,17 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
     pl_arena *A = &c->scratch;
     v3 col = opt_vec3(c, "color", V3(1, 1, 1));
     double rgba[4];
-    int i, k, *twin = NULL;
+    int i, k, *twin;
     rgba[0] = col.x;
     rgba[1] = col.y;
     rgba[2] = col.z;
     rgba[3] = opt_num(c, "alpha", 1);
     for (k = 0; k < 4; k++)
         if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
-    if (c->sym_axis >= 0) {
-        twin = PL_NEW(A, int, m->nv + 1);
-        mesh_adj(m);
-        pl_mirror_twins(c, c->sym_axis, c->sym_at, twin);
-    }
     if (sel_count(m) > 0 && m->selkind != K_FACE) { /* vertices: their corners, on every face */
         ivec vs = need_verts(c, "paint");
         uint8_t *on = PL_NEW(A, uint8_t, m->nv + 1);
+        twin = mirror_twins(c);
         for (i = 0; i < vs.n; i++) {
             on[vs.a[i]] = 1;
             if (twin && twin[vs.a[i]] >= 0) on[twin[vs.a[i]]] = 1;
@@ -9785,25 +9812,16 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
             for (k = 0; k < m->fn[i]; k++)
                 if (on[mesh_fv(m, i, k)]) paint_corner(m, i, k, rgba);
     } else { /* faces: all their corners (every face when nothing is selected) */
-        ivec fs = shading_faces(c, "paint");
-        uint8_t *on = PL_NEW(A, uint8_t, m->nf + 1);
-        for (i = 0; i < fs.n; i++) {
-            on[fs.a[i]] = 1;
-            if (twin) {
-                int h = pl_mirror_face(m, twin, fs.a[i]);
-                if (h >= 0) on[h] = 1;
-            }
-        }
-        for (i = 0; i < m->nf; i++)
-            if (on[i])
-                for (k = 0; k < m->fn[i]; k++) paint_corner(m, i, k, rgba);
+        ivec fs = with_mirror_faces(c, shading_faces(c, "paint"));
+        for (i = 0; i < fs.n; i++)
+            for (k = 0; k < m->fn[fs.a[i]]; k++) paint_corner(m, fs.a[i], k, rgba);
     }
     mesh_touch(m);
 }
 
 void op_smooth(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
-    ivec fs = shading_faces(c, "smooth");
+    ivec fs = with_mirror_faces(c, shading_faces(c, "smooth"));
     const value *ang = opt(c, "angle");
     int weighted = opt_bool(c, "weighted", 0), i, e;
     uint8_t *in = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
@@ -9836,19 +9854,25 @@ void op_smooth(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 void op_flat(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = shading_faces(c, "flat");
+    ivec fs = with_mirror_faces(c, shading_faces(c, "flat"));
     int i;
     for (i = 0; i < fs.n; i++) c->m.fflags[fs.a[i]] &= ~(uint32_t)(FF_SMOOTH | FF_WEIGHTED);
 }
 
+/* markSharp, markSeam, crease: the selected edges, and with mirror editing their mirror edges (the
+ * edges between the twins of their ends). */
 static void mark_edges(pl_ctx *c, uint32_t flag, const char *what) {
     mesh *m = &c->m;
     ivec es = sel_edge_list(m, &c->scratch);
-    int on = opt_bool(c, "on", 1), i;
+    int on = opt_bool(c, "on", 1), i, *twin;
+    uint32_t set = on ? flag : 0, clear = on ? 0 : flag;
     if (es.n == 0) pl_fail(c, "selection", "%s needs selected edges (or faces, whose edges are used)", what);
+    twin = mirror_twins(c);
     for (i = 0; i < es.n; i++) {
-        int e = es.a[i];
-        mesh_set_edge_flags(m, m->ev[2 * e], m->ev[2 * e + 1], on ? flag : 0, on ? 0 : flag);
+        int a0 = m->ev[2 * es.a[i]], b0 = m->ev[2 * es.a[i] + 1];
+        mesh_set_edge_flags(m, a0, b0, set, clear);
+        if (twin && twin[a0] >= 0 && twin[b0] >= 0 && mesh_edge(m, twin[a0], twin[b0]) >= 0)
+            mesh_set_edge_flags(m, twin[a0], twin[b0], set, clear);
     }
 }
 

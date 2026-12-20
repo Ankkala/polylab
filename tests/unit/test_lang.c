@@ -1150,6 +1150,56 @@ int main(void) {
         plob_result_free(r);
         plob_program_free(p);
     }
+    {
+        /* mirror editing assigns materials too: the +x face's goes on the -x face; off, it doesn't */
+        const char *src = "plob3d 0.1\nadd.cube\nsymmetry 'x'\nselect.faces normal: '+x', expect: 1\nmaterial 'side'\n"
+                          "symmetry 'none'\nselect.faces normal: '+y', expect: 1\nmaterial 'back'\n";
+        plob_program *p;
+        plob_result *r = run(src, &p);
+        plob_mesh m;
+        int f, side = 0, back = 0;
+        plob_result_mesh(r, &m);
+        for (f = 0; f < m.nfaces; f++) {
+            const char *name = m.face_material[f] >= 0 ? m.materials[m.face_material[f]] : "";
+            side += strcmp(name, "side") == 0;
+            back += strcmp(name, "back") == 0;
+        }
+        if (!plob_result_ok(r) || side != 2 || back != 1) {
+            printf("FAIL symmetry assigns materials: %d faces 'side' (want 2), %d 'back' (want 1)\n", side, back);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    {
+        /* and shading and edge marks: smoothing the +x face smooths the -x face; a seam on an edge
+         * of the +x face marks its mirror edge */
+        const char *src = "plob3d 0.1\nadd.cube\nsymmetry 'x'\nselect.faces normal: '+x', expect: 1\nsmooth\n"
+                          "select.edges where: e => e.a.x > 0.4 and e.b.x > 0.4 and e.a.z > 0.4 and e.b.z > 0.4, expect: 1\n"
+                          "markSeam true\n";
+        plob_program *p;
+        plob_result *r = run(src, &p);
+        plob_mesh m;
+        int f, k, smooth = 0, seams = 0, seam_left = 0;
+        plob_result_mesh(r, &m);
+        for (f = 0; f < m.nfaces; f++) {
+            smooth += (m.face_flags[f] & PLOB_FACE_SMOOTH) != 0;
+            for (k = 0; k < m.face_size[f]; k++) { /* each edge is seen from its two faces */
+                int a0 = m.face_verts[m.face_start[f] + k], b0 = m.face_verts[m.face_start[f] + (k + 1) % m.face_size[f]];
+                if (plob_result_edge_flags(r, a0, b0) & PLOB_EDGE_SEAM) {
+                    seams++;
+                    if (m.positions[3 * a0] < 0 && m.positions[3 * b0] < 0) seam_left++;
+                }
+            }
+        }
+        if (!plob_result_ok(r) || smooth != 2 || seams != 4 || seam_left != 2) {
+            printf("FAIL symmetry shades and marks: %d smooth faces (want 2), %d seam sides (want 4), %d on the left (want 2)\n",
+                   smooth, seams, seam_left);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
     expect_warning("symmetric UV mapping on an asymmetric mesh",
                    "plob3d 0.1\nadd.cube at: [0.3, 0, 0]\nsymmetry 'x'\nselect.faces normal: '+x'\nuv.planar\n", "asymmetric");
     expect_warning("symmetry on an asymmetric mesh",

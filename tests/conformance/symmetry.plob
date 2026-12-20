@@ -29,6 +29,10 @@ select.faces tag: 'body', where: f => f.x > 0.01
 uv.unwrap
 select.faces tag: 'body', where: f => f.x > 0.01 and f.normal.z > 0.5
 uv.move [0.25, 0]
+# and materials, shading and edge marks: the left top follows the right top
+material 'top'
+smooth angle: 30
+markSeam
 # a second part, symmetric about its own plane x = 3
 add.cube size: [1, 1, 1], divisions: [2, 1, 1], at: [3, 0, 0], tag: 'post'
 symmetry 'x', at: 3

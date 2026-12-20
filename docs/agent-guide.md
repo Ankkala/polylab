@@ -85,7 +85,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `bevel w, segments:, angle:` | selected edges (a face selection uses all its edges). `angle: 30` bevels only edges sharper than 30°, the usual chamfer for a whole part. |
 | `move [x,y,z]`, `scale s \| [sx,sy,sz]`, `rotate axis, deg` | `pivot: 'median' \| 'bounds' \| 'origin' \| 'individual' \| 'cursor' \| [x,y,z]`. `falloff: r` gives proportional editing. |
 | `align z: 0` | snap coordinates, e.g. flatten feet onto the floor |
-| `symmetry 'x'` ... `symmetry 'none'` | mirror editing on and off. While on, transforms (`move`, `scale`, `rotate`, `align`, `push`, `twist`, ...) of one side of a symmetric model also move the other side, mirrored across x = 0 (`at:` moves the plane), and UV mapping (`uv.set`, `uv.fit`, `uv.unwrap`, ...) of one side maps the other side's faces with the same texels, mirrored. Vertices on the plane stay on it. Renders show the plane in cyan. |
+| `symmetry 'x'` ... `symmetry 'none'` | mirror editing on and off. While on, transforms (`move`, `scale`, `rotate`, `align`, `push`, `twist`, ...) of one side of a symmetric model also move the other side, mirrored across x = 0 (`at:` moves the plane), and UV mapping (`uv.set`, `uv.fit`, `uv.unwrap`, ...) of one side maps the other side's faces with the same texels, mirrored; `material`, `paint`, `smooth`/`flat` and the edge marks (`markSharp`, `markSeam`, `crease`) do the same to the other side. Tags don't mirror. Vertices on the plane stay on it. Renders show the plane in cyan. |
 | `mirror 'x'` | everything, or `selected: true` for the selected parts. Vertices on the plane are shared. |
 | `array count:, offset:, rotate: { axis:, degrees:, pivot: }` | copies of the selected faces |
 | `bridge` | two selected face regions (removed and tunnelled) or two edge loops |
@@ -117,9 +117,10 @@ render shows the six, instead of silently extruding the wrong faces later.
   ```
 
   It maps UVs the same way: with it on, map the right side and the left side shares those
-  texels, mirrored. Turn it off (`symmetry 'none'`) before asymmetric edits, or to map the two
-  sides differently (a texture that must read the right way round on both sides). Unlike modeling a half and
-  mirroring it, it adds no edges along the center line.
+  texels, mirrored; `material`, `paint`, shading and edge marks apply to both sides alike. Turn
+  it off (`symmetry 'none'`) before asymmetric edits, or to map or paint the two sides
+  differently (a texture that must read the right way round on both sides, one side lit darker).
+  Unlike modeling a half and mirroring it, it adds no edges along the center line.
 - **Bevel last**, with `angle: 30` on a whole tagged part. Bevels multiply the face count and
   make later selections harder.
 - **Name the intent in comments** above each block. People read the file as a recipe.
