@@ -6678,6 +6678,7 @@ void plob_result_free(plob_result *r) {
         }
     }
     pl_free(c->objs);
+    pl_free(c->uvls);
     pl_free(c->textures);
     pl_free(c->bakes);
     pl_free(c->mats);
@@ -8429,7 +8430,7 @@ void mesh_remap_verts(mesh *m, pl_arena *A, const int *target) {
     {
         int n = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
+        if (n > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
         m->nea = 0;
         for (i = 0; i < n; i++) {
             int a = target[old[i].a], b = target[old[i].b];
@@ -8934,7 +8935,7 @@ void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g) {
     {
         int n0 = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n0 + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
+        if (n0 > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
         for (i = 0; i < n0; i++) {
             int ea = old[i].a, eb = old[i].b;
             if (ea >= nv0 || eb >= nv0 || map[ea] < 0 || map[eb] < 0) continue;
@@ -11938,7 +11939,7 @@ static void subsurf_once(pl_ctx *c, const uint8_t *fin) {
     {
         int n0 = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n0 + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
+        if (n0 > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
         for (i = 0; i < n0; i++) {
             int ed = mesh_edge(m, old[i].a, old[i].b);
             if (ed < 0 || ed >= ne || eid[ed] < 0) continue;
@@ -12059,7 +12060,7 @@ static int copy_faces(mesh *m, pl_arena *A, const int *faces, int n, const int *
 static void copy_edge_flags(mesh *m, pl_arena *A, const int *vmap, int nvmap) {
     int n = m->nea, i;
     edge_attr *old = PL_NEW(A, edge_attr, n + 1);
-    memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
+    if (n > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
     for (i = 0; i < n; i++) {
         if (old[i].a >= nvmap || old[i].b >= nvmap) continue;
         if (vmap[old[i].a] < 0 || vmap[old[i].b] < 0) continue;
@@ -13392,7 +13393,7 @@ void op_bevel(pl_ctx *c, const value *a, const uint8_t *g) {
     {
         int n = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
+        if (n > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
         for (i = 0; i < n; i++) {
             int s1 = imap_get(&B.slide, okey(old[i].a, old[i].b), -1), s2 = imap_get(&B.slide, okey(old[i].b, old[i].a), -1);
             int a0 = s1 >= 0 ? s1 : old[i].a, b0 = s2 >= 0 ? s2 : old[i].b;

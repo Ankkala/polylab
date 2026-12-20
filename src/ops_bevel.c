@@ -539,7 +539,7 @@ void op_bevel(pl_ctx *c, const value *a, const uint8_t *g) {
     {
         int n = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
+        if (n > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
         for (i = 0; i < n; i++) {
             int s1 = imap_get(&B.slide, okey(old[i].a, old[i].b), -1), s2 = imap_get(&B.slide, okey(old[i].b, old[i].a), -1);
             int a0 = s1 >= 0 ? s1 : old[i].a, b0 = s2 >= 0 ? s2 : old[i].b;

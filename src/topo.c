@@ -231,7 +231,7 @@ void mesh_remap_verts(mesh *m, pl_arena *A, const int *target) {
     {
         int n = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
+        if (n > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
         m->nea = 0;
         for (i = 0; i < n; i++) {
             int a = target[old[i].a], b = target[old[i].b];
@@ -736,7 +736,7 @@ void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g) {
     {
         int n0 = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n0 + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
+        if (n0 > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
         for (i = 0; i < n0; i++) {
             int ea = old[i].a, eb = old[i].b;
             if (ea >= nv0 || eb >= nv0 || map[ea] < 0 || map[eb] < 0) continue;

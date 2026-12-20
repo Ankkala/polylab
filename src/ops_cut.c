@@ -640,7 +640,7 @@ static void subsurf_once(pl_ctx *c, const uint8_t *fin) {
     {
         int n0 = m->nea;
         edge_attr *old = PL_NEW(A, edge_attr, n0 + 1);
-        memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
+        if (n0 > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
         for (i = 0; i < n0; i++) {
             int ed = mesh_edge(m, old[i].a, old[i].b);
             if (ed < 0 || ed >= ne || eid[ed] < 0) continue;

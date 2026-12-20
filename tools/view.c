@@ -1,6 +1,9 @@
 /* plob render / plob watch: turn a result into a renderer scene and draw the contact sheet.
  * The current object (what the shown step worked on) is drawn with its selection; --all adds the
  * other exported objects. Textured faces show their textures (textures.c finds the files). */
+#if !defined(_WIN32)
+#define _DEFAULT_SOURCE 1 /* nanosleep under -std=c11 */
+#endif
 #include "plob_tools.h"
 #include "render.h"
 

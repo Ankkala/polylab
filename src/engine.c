@@ -625,6 +625,7 @@ void plob_result_free(plob_result *r) {
         }
     }
     pl_free(c->objs);
+    pl_free(c->uvls);
     pl_free(c->textures);
     pl_free(c->bakes);
     pl_free(c->mats);

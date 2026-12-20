@@ -49,7 +49,7 @@ static int copy_faces(mesh *m, pl_arena *A, const int *faces, int n, const int *
 static void copy_edge_flags(mesh *m, pl_arena *A, const int *vmap, int nvmap) {
     int n = m->nea, i;
     edge_attr *old = PL_NEW(A, edge_attr, n + 1);
-    memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
+    if (n > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n);
     for (i = 0; i < n; i++) {
         if (old[i].a >= nvmap || old[i].b >= nvmap) continue;
         if (vmap[old[i].a] < 0 || vmap[old[i].b] < 0) continue;
