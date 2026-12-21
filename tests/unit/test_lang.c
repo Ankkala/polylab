@@ -435,6 +435,46 @@ static void test_uv_set_ngon(void) {
     plob_program_free(p);
 }
 
+/* mirror and uv.mirror without at: mirror editing's plane on the same axis, else 0 */
+static void test_mirror_plane(void) {
+    static const struct {
+        const char *src;
+        double maxx; /* the mesh's largest x after mirror */
+    } cases[] = {
+        {"add.cube size: 1, at: [-1, 0, 0]\nmirror 'x', selected: true\n", 1.5},
+        {"symmetry 'x', at: 0.5\nadd.cube size: 1, at: [-1, 0, 0]\nmirror 'x', selected: true\n", 2.5},
+        {"symmetry 'x', at: 0.5\nadd.cube size: 1, at: [-1, 0, 0]\nmirror 'x', at: 0, selected: true\n", 1.5},
+        {"symmetry 'y', at: 0.5\nadd.cube size: 1, at: [-1, 0, 0]\nmirror 'x', selected: true\n", 1.5},
+    };
+    static const char *grid = "plob3d 0.1\nadd.grid size: 1, divisions: [2, 1], at: [0.5, 0, 0]\nuv.unwrap\nselect.faces where: f => f.x < 0.5\n";
+    char src[400];
+    int i, v;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        plob_program *p;
+        plob_result *r;
+        plob_mesh m;
+        double maxx = -1e9;
+        snprintf(src, sizeof src, "plob3d 0.1\n%s", cases[i].src);
+        r = run(src, &p);
+        plob_result_mesh(r, &m);
+        for (v = 0; v < m.nverts; v++)
+            if (m.positions[3 * v] > maxx) maxx = m.positions[3 * v];
+        if (!plob_result_ok(r) || m.nfaces != 12 || maxx != cases[i].maxx) {
+            printf("FAIL mirror's plane, case %d: %d faces, largest x %g, expected %g\n", i, m.nfaces, maxx, cases[i].maxx);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    /* the grid's halves mirror each other across x = 0.5, not 0 */
+    snprintf(src, sizeof src, "%ssymmetry 'x', at: 0.5\nuv.mirror 'x'\n", grid);
+    expect_ok("uv.mirror across the mirror editing plane", src, 6, 2);
+    snprintf(src, sizeof src, "%suv.mirror 'x'\n", grid);
+    expect_error("uv.mirror across x = 0", src, "topology", 5);
+    snprintf(src, sizeof src, "%ssymmetry 'x', at: 0.5\nuv.mirror 'x', at: 0\n", grid);
+    expect_error("uv.mirror with at: 0", src, "topology", 6);
+}
+
 /* material.animate (spec/operations.md): frames kept as UV-unit matrices, pixels converted */
 /* range and map: a frame list built with them, and values checked through a material's frames */
 static void test_range_map(void) {
@@ -674,6 +714,7 @@ int main(void) {
     test_material_files();
     test_tangents();
     test_uv_set_ngon();
+    test_mirror_plane();
     test_material_animate();
     test_range_map();
     test_uv_layers();

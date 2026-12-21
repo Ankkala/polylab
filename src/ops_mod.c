@@ -64,7 +64,7 @@ void op_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
     int axis = opt(c, "axis") ? av_axis(opt(c, "axis")) : 0, i, k;
-    double at = opt_num(c, "at", 0), merge = opt_num(c, "merge", 0.001);
+    double at = opt_num(c, "at", c->sym_axis == axis ? c->sym_at : 0), merge = opt_num(c, "merge", 0.001); /* the mirror editing plane's, on its axis */
     int sel = opt_bool(c, "selected", 0);
     ivec fs = part_faces(c, 1);
     int nv0 = m->nv, nw0 = m->nw, f0;

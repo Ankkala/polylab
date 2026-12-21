@@ -796,7 +796,7 @@ void op_uv_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.mirror");
     int axis = opt(c, "axis") ? av_axis(opt(c, "axis")) : 0, i, k, missing = 0;
-    double at = opt_num(c, "at", 0);
+    double at = opt_num(c, "at", c->sym_axis == axis ? c->sym_at : 0); /* the mirror editing plane's, on its axis */
     int *mir = PL_NEW(&c->scratch, int, m->nv + 1);
     ivec bad;
     memset(&bad, 0, sizeof bad);

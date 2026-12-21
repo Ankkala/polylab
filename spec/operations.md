@@ -1776,9 +1776,12 @@ Then CleanLoose. The selection becomes the new faces. No groups.
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | axis | axis | `'x'` | pos |
-| at | number | 0 | |
+| at | number | the plane's (below) | |
 | merge | number | 0.001 | |
 | selected | boolean | false | |
+
+Without `at`, the plane is mirror editing's (`symmetry`) when it is on across the same axis, else
+`axis = 0`.
 
 L: with selected, the faces of the touched parts (2.19; every face when count is 0); otherwise
 every face. Fails with `arguments` if merge < 0. The **used** vertices are those of L's faces,
@@ -2389,7 +2392,7 @@ each face's own UVs, so select both sides.
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | axis | axis | `'x'` | pos |
-| at | number | 0 | |
+| at | number | the plane's (as `mirror`) | |
 
 Each face of L takes the UVs of its **mirror image**, so both halves of a symmetric model use
 the same region of the texture (and a bake only needs to render one half).
