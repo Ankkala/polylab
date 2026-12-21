@@ -1,0 +1,23 @@
+plob3d 0.1
+# Conformance: material.animate frames given as outlines (each frame's corners on the texture):
+# each frame's transform is the affine map carrying frame 0's outline onto its own, from frame
+# 0's point 0 and the pair spanning the most area with it. A square turned a little further each
+# frame (in pixels, its points at whole pixels), and a triangle moved and stretched (in UVs).
+texture 't', size: [64, 32]
+material.define 'blade', texture: 't'
+material.animate 'blade', pixels: true, frames: [
+    { duration: 0.04, outline: [[6, 20], [31, -5], [55, 19], [30, 44]] },
+    { duration: 0.04, outline: [[6, 19], [32, -5], [55, 20], [29, 44]] },
+    { duration: 0.08, outline: [[7, 16], [35, -4], [54, 23], [26, 43]] },
+    { duration: 0.12, outline: [[9, 13], [38, -3], [52, 26], [23, 42]] }]
+material.define 'spark', texture: 't'
+material.animate 'spark', frames: [
+    { duration: 0.1, outline: [[0.5, 0], [0.25, 0.5], [0.75, 0.5]] },
+    { duration: 0.1, outline: [[0.5, 0.25], [0.25, 0.5], [0.75, 0.5]] },
+    { duration: 0.2, outline: [[0.6, 0], [0.35, 0.75], [0.85, 0.75]] }]
+add.plane size: [2, 2]
+material 'blade'
+uv.set at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[6, 20], [31, -5], [55, 19], [30, 44]]
+add.plane size: [1, 1], at: [2, 0, 0]
+material 'spark'
+uv.fit rect: [0.25, 0, 0.75, 0.5]

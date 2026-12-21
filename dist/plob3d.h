@@ -9877,16 +9877,54 @@ static int num2(const value *v, double *o) { /* a number (both) or [a, b] */
     return 0;
 }
 
-/* material.animate name, scroll: [u, v] | frames: [{ duration, offset, scale, rotate | matrix, texture }], pixels:
- * (spec/operations.md). Frame transforms are kept in UV units: with pixels, given in pixel coordinates
+/* A frame's outline: 3 or more points [x, y], into a scratch array of 2n numbers. */
+static int frame_outline(pl_ctx *c, const value *v, int i, double **out) {
+    int n, k;
+    double *p;
+    if (v->k != V_LIST || v->u.l->n < 3) pl_fail(c, "arguments", "frame %d: outline is a list of 3 or more points [x, y]", i);
+    n = v->u.l->n;
+    p = PL_NEW(&c->scratch, double, 2 * n);
+    for (k = 0; k < n; k++)
+        if (v->u.l->items[k].k != V_LIST || !num2(&v->u.l->items[k], p + 2 * k))
+            pl_fail(c, "arguments", "frame %d: outline is a list of 3 or more points [x, y]", i);
+    *out = p;
+    return n;
+}
+
+/* The affine map (L, t) carrying outline o onto q (n points each), from o's points 0, bi and bj;
+ * every point of o must land on q's (spec/operations.md, material.animate). */
+static void outline_map(pl_ctx *c, int fi, const double *o, const double *q, int n, int bi, int bj, double *L, double *t) {
+    double e1x = o[2 * bi] - o[0], e1y = o[2 * bi + 1] - o[1], e2x = o[2 * bj] - o[0], e2y = o[2 * bj + 1] - o[1];
+    double f1x = q[2 * bi] - q[0], f1y = q[2 * bi + 1] - q[1], f2x = q[2 * bj] - q[0], f2y = q[2 * bj + 1] - q[1];
+    double det = e1x * e2y - e2x * e1y, x, y;
+    int k;
+    L[0] = (f1x * e2y - f2x * e1y) / det;
+    L[1] = (f2x * e1x - f1x * e2x) / det;
+    L[2] = (f1y * e2y - f2y * e1y) / det;
+    L[3] = (f2y * e1x - f1y * e2x) / det;
+    t[0] = q[0] - (L[0] * o[0] + L[1] * o[1]);
+    t[1] = q[1] - (L[2] * o[0] + L[3] * o[1]);
+    for (k = 0; k < n; k++) {
+        x = L[0] * o[2 * k] + L[1] * o[2 * k + 1] + t[0];
+        y = L[2] * o[2 * k] + L[3] * o[2 * k + 1] + t[1];
+        if (dm_abs(x - q[2 * k]) > 1e-6 || dm_abs(y - q[2 * k + 1]) > 1e-6)
+            pl_fail(c, "arguments",
+                    "frame %d: its outline isn't an affine image of frame 0's (point %d lands %g, %g off): give such frames a UV layer each "
+                    "(uv.flipbook)",
+                    fi, k, x - q[2 * k], y - q[2 * k + 1]);
+    }
+}
+
+/* material.animate name, scroll: [u, v] | frames: [{ duration, offset, scale, rotate | matrix | outline, texture, uv }],
+ * pixels: (spec/operations.md). Frame transforms are kept in UV units: with pixels, given in pixel coordinates
  * of the material's texture (x = u * width, y = v * height) and converted. */
 void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
     const char *name = opt_str(c, "name", "");
     int mi = pl_material(c, name), i, k;
     matdef *md = &c->matdefs[mi];
     const value *sc = opt(c, "scroll"), *fr = opt(c, "frames");
-    int pixels = opt_bool(c, "pixels", 0);
-    double W = 1, H = 1;
+    int pixels = opt_bool(c, "pixels", 0), n0 = 0, bi = 0, bj = 0;
+    double W = 1, H = 1, *o0 = NULL;
     if (!md->defined) pl_fail(c, "arguments", "material '%s' isn't defined yet: material.define it before animating it", name);
     if (md->anim) pl_fail(c, "redefined", "material '%s' is already animated", name);
     if (!sc == !fr) pl_fail(c, "arguments", "give scroll: or frames: (one of them)");
@@ -9903,7 +9941,23 @@ void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
         return;
     }
     if (fr->k != V_LIST || fr->u.l->n < 1 || fr->u.l->n > 4096)
-        pl_fail(c, "arguments", "frames: is a list of 1 to 4096 records { duration:, offset:, scale:, rotate:, matrix:, texture: }");
+        pl_fail(c, "arguments", "frames: is a list of 1 to 4096 records { duration:, offset:, scale:, rotate:, matrix:, outline:, texture: }");
+    if (fr->u.l->items[0].k == V_REC && frame_field(&fr->u.l->items[0], "outline")) {
+        /* frame 0's outline, and the pair of its points spanning the most area with its point 0 */
+        double best = 0, ar;
+        int i2, j2;
+        n0 = frame_outline(c, frame_field(&fr->u.l->items[0], "outline"), 0, &o0);
+        for (i2 = 1; i2 < n0; i2++)
+            for (j2 = i2 + 1; j2 < n0; j2++) {
+                ar = dm_abs((o0[2 * i2] - o0[0]) * (o0[2 * j2 + 1] - o0[1]) - (o0[2 * j2] - o0[0]) * (o0[2 * i2 + 1] - o0[1]));
+                if (ar > best) {
+                    best = ar;
+                    bi = i2;
+                    bj = j2;
+                }
+            }
+        if (!(best > 0)) pl_fail(c, "arguments", "frame 0: its outline has no area, so there is no map from it");
+    }
     md->frames = PL_NEW(&c->keep, plob_uv_frame, fr->u.l->n);
     for (i = 0; i < fr->u.l->n; i++) {
         const value *r = &fr->u.l->items[i], *v;
@@ -9913,13 +9967,21 @@ void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g) {
         for (k = 0; k < r->u.r->n; k++) {
             const char *key = r->u.r->keys[k];
             if (strcmp(key, "duration") && strcmp(key, "offset") && strcmp(key, "scale") && strcmp(key, "rotate") && strcmp(key, "matrix") &&
-                strcmp(key, "texture") && strcmp(key, "uv"))
-                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, texture, uv)", i, key);
+                strcmp(key, "outline") && strcmp(key, "texture") && strcmp(key, "uv"))
+                pl_fail(c, "arguments", "frame %d has no '%s' (duration, offset, scale, rotate, matrix, outline, texture, uv)", i, key);
         }
+        if (!frame_field(r, "outline") != !o0)
+            pl_fail(c, "arguments", "frame %d: give every frame an outline: or none (the others are mapped from frame 0's)", i);
         v = frame_field(r, "duration");
         if (!v || v->k != V_NUM || !(v->u.n > 0)) pl_fail(c, "arguments", "frame %d needs duration: (seconds, above 0)", i);
         f->duration = v->u.n;
-        if ((v = frame_field(r, "matrix")) != NULL) {
+        if ((v = frame_field(r, "outline")) != NULL) {
+            double *q;
+            if (frame_field(r, "matrix") || frame_field(r, "offset") || frame_field(r, "scale") || frame_field(r, "rotate"))
+                pl_fail(c, "arguments", "frame %d: give one of outline:, matrix: and offset/scale/rotate", i);
+            if (frame_outline(c, v, i, &q) != n0) pl_fail(c, "arguments", "frame %d: its outline has another number of points than frame 0's", i);
+            outline_map(c, i, o0, q, n0, bi, bj, L, t);
+        } else if ((v = frame_field(r, "matrix")) != NULL) {
             const value *row;
             if (frame_field(r, "offset") || frame_field(r, "scale") || frame_field(r, "rotate"))
                 pl_fail(c, "arguments", "frame %d: give matrix: or offset/scale/rotate, not both", i);

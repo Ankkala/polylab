@@ -504,6 +504,20 @@ static void test_material_animate(void) {
         {"unknown texture", "material.animate 'm', frames: [{ duration: 1, texture: 'nope' }]\n", "unknown-texture"},
         {"twice", "material.animate 'm', scroll: [0, 1]\nmaterial.animate 'm', scroll: [1, 0]\n", "redefined"},
         {"pixels without a size", "material.define 'n', color: [1, 0, 0]\nmaterial.animate 'n', pixels: true, scroll: [0, 1]\n", "arguments"},
+        {"outline and matrix", "material.animate 'm', frames: [{ duration: 1, outline: [[0, 0], [1, 0], [0, 1]], matrix: [[1, 0, 0], [0, 1, 0]] }]\n",
+         "arguments"},
+        {"outline on frame 0 only", "material.animate 'm', frames: [{ duration: 1, outline: [[0, 0], [1, 0], [0, 1]] }, { duration: 1 }]\n",
+         "arguments"},
+        {"outline on a later frame only", "material.animate 'm', frames: [{ duration: 1 }, { duration: 1, outline: [[0, 0], [1, 0], [0, 1]] }]\n",
+         "arguments"},
+        {"outline of two points", "material.animate 'm', frames: [{ duration: 1, outline: [[0, 0], [1, 0]] }]\n", "arguments"},
+        {"outline without area", "material.animate 'm', frames: [{ duration: 1, outline: [[0, 0], [1, 1], [2, 2]] }]\n", "arguments"},
+        {"outlines of other sizes",
+         "material.animate 'm', frames: [{ duration: 1, outline: [[0, 0], [1, 0], [0, 1]] }, { duration: 1, outline: [[0, 0], [1, 0], [1, 1], [0, 1]] }]\n",
+         "arguments"},
+        {"outline not an affine image",
+         "material.animate 'm', frames: [{ duration: 1, outline: [[0, 0], [2, 0], [2, 2], [0, 2]] }, { duration: 1, outline: [[0, 0], [2, 0], [3, 3], [0, 2]] }]\n",
+         "arguments"},
     };
     char src[1200];
     plob_program *p;
@@ -541,6 +555,31 @@ static void test_material_animate(void) {
         ok = ok && mt.animation == PLOB_ANIM_SCROLL && mt.scroll[0] == 0 && mt.scroll[1] == 0.5;
         if (!ok) {
             printf("FAIL material.animate: the frames' matrices\n");
+            failures++;
+        }
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    /* outlines: a 20 px square turned a quarter round its middle (pixel to pixel u' = 50 - v, v' = u + 10), then moved */
+    snprintf(src, sizeof src, "%smaterial.animate 'm', pixels: true, frames: [{ duration: 0.1, outline: [[10, 20], [30, 20], [30, 40], [10, 40]] },\n"
+                              "    { duration: 0.1, outline: [[30, 20], [30, 40], [10, 40], [10, 20]] }, { duration: 0.1, outline: [[15, 25], [35, 25], [35, 45], [15, 45]] }]\n",
+             head);
+    p = plob_load(src, strlen(src), "t.plob");
+    r = plob_run(p, PLOB_ALL_STEPS);
+    mt = plob_result_material(r, 1);
+    if (!plob_result_ok(r) || mt.animation != PLOB_ANIM_FRAMES || mt.nframes != 3) {
+        printf("FAIL material.animate outlines: %s, %d frames\n", first_error_code(r), mt.nframes);
+        failures++;
+    } else {
+        const plob_uv_frame *f = mt.frames;
+        int ok = f[0].matrix[0] == 1 && f[0].matrix[1] == 0 && f[0].matrix[2] == 0 && f[0].matrix[3] == 0 && f[0].matrix[4] == 1 &&
+                 f[0].matrix[5] == 0; /* identity */
+        ok = ok && f[1].matrix[0] == 0 && f[1].matrix[1] == -0.5 && f[1].matrix[2] == 50.0 / 256 && f[1].matrix[3] == 2 &&
+             f[1].matrix[4] == 0 && f[1].matrix[5] == 10.0 / 128;
+        ok = ok && f[2].matrix[0] == 1 && f[2].matrix[1] == 0 && f[2].matrix[2] == 5.0 / 256 && f[2].matrix[3] == 0 &&
+             f[2].matrix[4] == 1 && f[2].matrix[5] == 5.0 / 128;
+        if (!ok) {
+            printf("FAIL material.animate: the outlines' matrices\n");
             failures++;
         }
     }

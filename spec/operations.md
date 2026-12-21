@@ -2021,10 +2021,24 @@ texture to replace: `arguments`). Optionally `uv`, a UV layer's name (made if ne
   `uv.layer`; not a name: `arguments`): during that frame each face shows its UVs in that layer
   (its default UVs where it has none there), under the frame's transform. A game's flipbook that
   gives every frame the polygon's corners on the page is one layer per frame, each mapped with
-  `uv.set`. Other keys, or both `matrix` and offset/scale/rotate, are
-  `arguments`; 1 to 4096 frames. At time t the frame whose span holds `t mod (Σ durations)`
+  `uv.set`. Other keys, or more than one of `matrix`, `outline` and offset/scale/rotate, are
+  `arguments`; 1 to 4096 frames.
+- **outline** `[[x, y], ...]`, instead of a frame's matrix: the frame's polygon on the texture, as
+  a game's flipbook gives it, for outlines that are affine images of each other (a quad moved,
+  turned or scaled on the page: one transform per frame, where `uv.flipbook` makes a layer per
+  frame). Then every frame has an outline (`arguments` otherwise), of 3 or more points [x, y] and
+  as many as frame 0's (`arguments`), and the faces are mapped as frame 0's outline o shows them.
+  Of o's points 0, i and j (i < j), the pair i, j whose triangle has the largest area
+  `|e1x·e2y − e2x·e1y|` (e1 = o_i − o_0, e2 = o_j − o_0; the first such pair, i then j ascending)
+  is used; with no area above 0, `arguments`. A frame's matrix carries o onto its outline q: with
+  `det = e1x·e2y − e2x·e1y`, f1 = q_i − q_0 and f2 = q_j − q_0, `a = (f1x·e2y − f2x·e1y) / det`,
+  `b = (f2x·e1x − f1x·e2x) / det`, `d = (f1y·e2y − f2y·e1y) / det`,
+  `e = (f2y·e1x − f1y·e2x) / det`, `c = q0x − (a·o0x + b·o0y)`, `f = q0y − (d·o0x + e·o0y)`
+  (frame 0's is the identity). Every point of o must land within 1e-6 of q's (each coordinate,
+  `a·x + b·y + c` and `d·x + e·y + f`, in the outline's units); else `arguments`: such frames need
+  a layer each. At time t the frame whose span holds `t mod (Σ durations)`
   applies (frames in order, each span from the sum of the durations before it).
-- **pixels**: `scroll`, `offset`, `c` and `f` are in pixels of the material's texture (which
+- **pixels**: `scroll`, `offset`, `c`, `f` and outlines are in pixels of the material's texture (which
   needs a declared size W × H: `arguments`), and the matrix maps pixel coordinates
   (`x = u·W`, `y = v·H`) to pixel coordinates. The material keeps the transform in UV units:
   `a' = a`, `b' = b·H / W`, `c' = c / W`, `d' = d·W / H`, `e' = e`, `f' = f / H`, scroll

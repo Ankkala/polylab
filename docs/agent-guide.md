@@ -147,7 +147,7 @@ object 'low'                                             # switch back
 | `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its 3 to 16 corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data. |
 | `uv.layer 'name'` | the UV layer (a UV map) the UV operations write from now on; `uv.layer 'default'` goes back. Other operations carry every layer. For flipbooks that move each corner on its own (an old game's animation lists the polygon's corners on the page per frame): one layer per frame, and frames with `uv: 'name'`. |
 | `uv.flipbook 'f', pixels: [outline0, outline1, ...]` | such a flipbook's layers at once: map the faces as frame 0 shows them, and each corner, found in outline0 by its UV, takes the same point of each later outline into layers `f1`, `f2`, ... (select every face that shows the flipbook, both sides) |
-| `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, and optionally another `texture` and `uv` layer. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. Build frame lists with `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })`. |
+| `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, or each an `outline` (the frame's polygon on the page: the map from frame 0's outline is the frame; for a quad turned on the page, say), and optionally another `texture` and `uv` layer. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. Build frame lists with `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })`. |
 | `uv.box`, `uv.planar`, `uv.cylinder` | world-space projections, one repeat per `tile` meters: for tiling textures |
 | `uv.unwrap angle: 45, margin: 2` | cut the faces into flat charts and pack them without overlap: the layout for a bake |
 | `uv.mirror 'x'` | the selected faces take the UVs of their mirror images, so both halves share texels |
@@ -169,8 +169,11 @@ Recipes:
 - **Animated textures** (a flickering light, an explosion, water): map the faces to frame 0's
   region of the texture page, then `material.animate ... pixels: true` with one frame per image,
   each `offset` the pixels from frame 0's region to that frame's. Frames of different sizes or
-  turned differently take `scale` / `rotate`, or the exact `matrix` (pixel to pixel) when you
-  have the corner mapping. A texture that flows (a conveyor, a river) is a `scroll`.
+  turned differently take `scale` / `rotate`, or the exact `matrix` (pixel to pixel). When you
+  have each frame's corners on the page (an old game's flipbook), give each frame its `outline`
+  if the outlines are one shape moved, turned or scaled (the map from frame 0's is computed),
+  else make a UV layer per frame with `uv.flipbook`. A texture that flows (a conveyor, a river)
+  is a `scroll`.
 - **Repeating tiles:** declare the tile texture with `tile:` and give each wall
   `uv.fit rect: [0, 0, N, 1]` to repeat it N times. Bake with one wall as the owner: the first repeat of
   its UVs owns the texels, later repeats only fill what it leaves.
