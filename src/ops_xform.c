@@ -57,14 +57,15 @@ static int mirrors_face(const mesh *m, int f, int J, const int *island, const in
 }
 
 /* spec/operations.md 2.22: separately modeled parts often touch, leaving coincident vertices of
- * different parts; a vertex's twin is looked for in its own part first, then in the part that
- * mirrors its part (one with a candidate for every vertex of it), then anywhere. */
+ * different parts; a vertex's twin is looked for in its own part when the part is its own mirror
+ * image, else in the part that mirrors it (one with a candidate for every vertex of it), then in
+ * its own part, then anywhere. */
 void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
     int *order = PL_NEW(A, int, m->nv + 1), *start = PL_NEW(A, int, m->nv + 2), *island, *mirror, *lowface, ni, i, k;
     ivec cand, *parts;
-    uint8_t *begun;
+    uint8_t *begun, *self;
     memset(&cand, 0, sizeof cand);
     ni = mesh_islands(m, A, &island);
     for (i = 0; i < m->nv; i++) order[i] = i;
@@ -111,6 +112,9 @@ void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin) {
      * plate's underside, not with the mirrored plate at the same place */
     mirror = PL_NEW(A, int, ni + 1);
     lowface = PL_NEW(A, int, ni + 1);
+    self = PL_NEW(A, uint8_t, ni + 1);
+    for (i = 0; i < ni; i++)
+        for (k = 0; k < parts[i].n; k++) self[i] |= parts[i].a[k] == i;
     for (i = 0; i < ni; i++) lowface[i] = -1;
     for (i = 0; i < m->nf; i++)
         if (lowface[island[mesh_fv(m, i, 0)]] < 0) lowface[island[mesh_fv(m, i, 0)]] = i;
@@ -136,7 +140,8 @@ void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin) {
             if (in_own < 0 && island[v] == I) in_own = v;
             if (in_mirror < 0 && mirror[I] >= 0 && island[v] == mirror[I]) in_mirror = v;
         }
-        twin[i] = in_own >= 0 ? in_own : in_mirror >= 0 ? in_mirror : best;
+        if (in_own >= 0 && self[I]) twin[i] = in_own; /* a part that is its own mirror image */
+        else twin[i] = in_mirror >= 0 ? in_mirror : in_own >= 0 ? in_own : best;
     }
 }
 
@@ -229,9 +234,9 @@ void pl_symmetry_end(pl_ctx *c, pl_symmetry *s) {
             iv_push(&c->scratch, &alone, i);
             continue;
         }
-        if (t == i) { /* on the plane: stays on it */
+        if (t == i || dm_abs(v3_comp(s->before[i], s->axis) - s->at) <= 1e-6) { /* on the plane: stays on it */
             v3_setcomp(&m->co[i], s->axis, v3_comp(s->before[i], s->axis));
-            continue;
+            if (t == i) continue;
         }
         if (moved[t] || set[t]) continue;
         p = m->co[i];

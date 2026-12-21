@@ -475,6 +475,34 @@ static void test_mirror_plane(void) {
     expect_error("uv.mirror with at: 0", src, "topology", 6);
 }
 
+/* Mirror twins (spec/operations.md 2.22): two mirrored parts meeting at a corner on the plane, each
+ * its own vertex there, are each other's mirror side at that corner too */
+static void test_parts_meeting_on_plane(void) {
+    static const char *parts = "plob3d 0.1\ntexture 't', size: [8, 8]\nmaterial.define 'm', texture: 't'\nsymmetry 'x'\n"
+                               "add.plane size: [1, 1], at: [-0.7, 0, 0]\nmirror 'x', selected: true\n"
+                               "select.verts where: v => v.x < 0 and v.x > -0.5 and v.y > 0, expect: 1\nalign x: 0\n"
+                               "select.all\nmaterial 'm'\nselect.faces where: f => f.x < 0, expect: 1\n";
+    char src[900];
+    plob_program *p;
+    plob_result *r;
+    plob_mesh m;
+    int v, at = 0;
+    snprintf(src, sizeof src, "%suv.set at: [[-1.2, -0.5, 0], [-0.2, -0.5, 0], [0, 0.5, 0], [-1.2, 0.5, 0]], pixels: [[0, 0], [8, 0], [8, 8], [0, 8]]\n",
+             parts);
+    expect_no_warning("uv.set of a part meeting its mirror image on the plane", src, "asymmetric");
+    /* moving the right part moves the left one, the corners on the plane together */
+    snprintf(src, sizeof src, "%smove [0, 0.2, 0]\n", parts);
+    r = run(src, &p);
+    plob_result_mesh(r, &m);
+    for (v = 0; v < m.nverts; v++) at += m.positions[3 * v] == 0 && m.positions[3 * v + 1] == 0.7;
+    if (!plob_result_ok(r) || at != 2) {
+        printf("FAIL a part meeting its mirror image on the plane: %d corners at (0, 0.7), expected 2\n", at);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 /* material.animate (spec/operations.md): frames kept as UV-unit matrices, pixels converted */
 /* range and map: a frame list built with them, and values checked through a material's frames */
 static void test_range_map(void) {
@@ -715,6 +743,7 @@ int main(void) {
     test_tangents();
     test_uv_set_ngon();
     test_mirror_plane();
+    test_parts_meeting_on_plane();
     test_material_animate();
     test_range_map();
     test_uv_layers();

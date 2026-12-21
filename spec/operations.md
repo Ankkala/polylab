@@ -338,14 +338,15 @@ within 1e-6 (each coordinate) of the point `P(v)` with coordinate a replaced by
 that hold a candidate of every vertex of I, the lowest-numbered one holding a face that mirrors
 I's lowest-index face f (as many corners as f, each corner of f with a candidate among them, and a
 normal whose dot product with f's normal, coordinate a negated, is positive), else the
-lowest-numbered of them; none if there are none. The twin is the
-lowest-index candidate in v's island, else the lowest-index candidate in the mirror island of v's
-island, else the lowest-index candidate, else v has none. (Parts modeled separately often touch,
-leaving coincident vertices of different parts: looking in v's own part first keeps each part's
-twins in that part, and looking next in the part that is its mirror image pairs a part with its
-mirrored copy rather than with a third part it touches; the face's direction pairs a two-sided
-plate's underside with the mirrored plate's underside, at the same place as the mirrored plate.) A
-vertex that is its own twin lies on the plane.
+lowest-numbered of them; none if there are none. An island is **its own mirror image** when it
+holds a candidate of every vertex of it. The twin is the lowest-index candidate in v's island when
+that island is its own mirror image; else the lowest-index candidate in the mirror island of v's
+island, else in v's island; else the lowest-index candidate; else v has none. (Parts modeled
+separately often touch, leaving coincident vertices of different parts: a part that is its own
+mirror image keeps its twins in itself, and a part that isn't pairs with its mirrored copy rather
+than with a third part it touches, even at the vertices where the two meet on the plane; the face's
+direction pairs a two-sided plate's underside with the mirrored plate's underside, at the same
+place as the mirrored plate.) A vertex that is its own twin lies on the plane.
 
 ### 2.23 Mirror face
 
@@ -1024,10 +1025,12 @@ works. This covers the operations that only move vertices (`move`, `scale`, `rot
    or none.
 2. The operation runs as usual. A vertex is **moved** when its position differs from before.
 3. For each moved vertex v, ascending, with twin t:
-   - t is v (on the plane): coordinate a of `P(v)` is set back to its value before the
-     operation, so v stays on the plane;
+   - v on the plane (t is v, or v was within 1e-6 of the plane before the operation): coordinate
+     a of `P(v)` is set back to its value before the operation, so v stays on the plane; if t is
+     v, nothing more;
    - t is another vertex, not moved, and not set by an earlier v: `P(t)` becomes `P(v)` with
-     coordinate a replaced by `c + (c - P(v).a)`;
+     coordinate a replaced by `c + (c - P(v).a)` (for v on the plane, where v is: two parts
+     meeting on the plane move together);
    - otherwise nothing (no twin, or the operation moved both).
 4. If moved vertices have no twin, the warning `asymmetric` lists them: they moved alone.
 
