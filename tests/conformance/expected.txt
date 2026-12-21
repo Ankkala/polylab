@@ -13,7 +13,7 @@ dd86d65d906c2329  tests/conformance/language.plob
 bbc13b096df97fa3  tests/conformance/loopcut.plob
 9d41690c97d46468  tests/conformance/matbake.plob
 5e1c35278da64476  tests/conformance/matfile.plob
-a6f4e4269cb407ab  tests/conformance/mirrortwins.plob
+7952eab8efa27bc4  tests/conformance/mirrortwins.plob
 411658cc0357c6c7  tests/conformance/modifiers.plob
 6ce3de394728d601  tests/conformance/paint.plob
 8b3e925784419295  tests/conformance/primitives.plob

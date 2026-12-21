@@ -1,7 +1,9 @@
 plob3d 0.1
 # Conformance: mirror twins across separate parts. A vertex's twin is in its own part, then in the
 # part that is its part's mirror image, before any other part at the same place: the plates lying
-# on the box find each other's corners, not the box's corners under their outer ones.
+# on the box find each other's corners, not the box's corners under their outer ones. Two-sided,
+# each plate's underside is a part at the same place as the plate: an underside pairs with the
+# mirrored plate's underside, which faces the same way, not with the mirrored plate.
 texture 't', size: [64, 64]
 material.define 'm', texture: 't'
 add.cube size: [3, 2, 1]
@@ -13,3 +15,11 @@ material 'm'
 uv.set at: [[-1.5, -1, 0.5], [-0.5, -1, 0.5], [-0.5, 1, 0.5], [-1.5, 1, 0.5]], pixels: [[0, 0], [16, 0], [16, 64], [0, 64]]
 select.verts tag: 'plate', where: v => v.x < -1 and v.y > 0, expect: 1
 move [0, 0.25, 0]                                  # the left plate's corner follows, not the box's
+select.tagged 'plate', expect: 2
+duplicate
+flip                                               # the plates' undersides
+tag 'under'
+material.define 'n', color: [1, 0.5, 0]
+select.faces tag: 'under', where: f => f.x < 0, expect: 1
+material 'n'
+select.faces where: f => f.material == 'n' and f.normal.z < 0, expect: 2

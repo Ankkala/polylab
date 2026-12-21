@@ -34,13 +34,35 @@ static void find_candidates(pl_arena *A, const mesh *m, const int *order, int n,
         }
 }
 
+/* Whether island J holds a face mirroring face f: as many corners, each corner of f with a candidate
+ * among them, facing the mirrored way (spec/operations.md 2.22). */
+static int mirrors_face(const mesh *m, int f, int J, const int *island, const int *start, const ivec *cand, int axis) {
+    int n = m->fn[f], v0 = mesh_fv(m, f, 0), k, j, c, q;
+    v3 nf = mesh_face_normal(m, f);
+    v3_setcomp(&nf, axis, -v3_comp(nf, axis));
+    for (k = start[v0]; k < start[v0 + 1]; k++) {
+        int w = cand->a[k];
+        if (island[w] != J) continue;
+        for (j = m->vf_off[w]; j < m->vf_off[w + 1]; j++) {
+            int g = m->vf[j], all = m->fn[g] == n;
+            for (c = 1; c < n && all; c++) {
+                int v = mesh_fv(m, f, c), hit = 0;
+                for (q = start[v]; q < start[v + 1] && !hit; q++) hit = mesh_face_corner(m, g, cand->a[q]) >= 0;
+                all = hit;
+            }
+            if (all && v3_dot(mesh_face_normal(m, g), nf) > 0) return 1;
+        }
+    }
+    return 0;
+}
+
 /* spec/operations.md 2.22: separately modeled parts often touch, leaving coincident vertices of
  * different parts; a vertex's twin is looked for in its own part first, then in the part that
  * mirrors its part (one with a candidate for every vertex of it), then anywhere. */
 void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    int *order = PL_NEW(A, int, m->nv + 1), *start = PL_NEW(A, int, m->nv + 2), *island, *mirror, ni, i, k;
+    int *order = PL_NEW(A, int, m->nv + 1), *start = PL_NEW(A, int, m->nv + 2), *island, *mirror, *lowface, ni, i, k;
     ivec cand, *parts;
     uint8_t *begun;
     memset(&cand, 0, sizeof cand);
@@ -84,14 +106,27 @@ void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin) {
         }
         parts[I].n = n;
     }
+    /* of those, the one facing the way the island's mirror image would (its lowest face's mirror
+     * among its faces), else the lowest-numbered: a plate's underside pairs with the mirrored
+     * plate's underside, not with the mirrored plate at the same place */
     mirror = PL_NEW(A, int, ni + 1);
+    lowface = PL_NEW(A, int, ni + 1);
+    for (i = 0; i < ni; i++) lowface[i] = -1;
+    for (i = 0; i < m->nf; i++)
+        if (lowface[island[mesh_fv(m, i, 0)]] < 0) lowface[island[mesh_fv(m, i, 0)]] = i;
     for (i = 0; i < ni; i++) {
+        int first = -1;
         mirror[i] = -1;
-        for (k = 0; k < parts[i].n; k++)
-            if (parts[i].a[k] != i) {
-                mirror[i] = parts[i].a[k];
+        for (k = 0; k < parts[i].n; k++) {
+            int J = parts[i].a[k];
+            if (J == i) continue;
+            if (first < 0) first = J;
+            if (lowface[i] >= 0 && mirrors_face(m, lowface[i], J, island, start, &cand, axis)) {
+                mirror[i] = J;
                 break;
             }
+        }
+        if (mirror[i] < 0) mirror[i] = first;
     }
     for (i = 0; i < m->nv; i++) {
         int I = island[i], best = -1, in_own = -1, in_mirror = -1;
