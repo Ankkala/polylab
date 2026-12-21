@@ -2198,8 +2198,11 @@ double dm_fmod(double x, double y)
     return dmi_double(sx | (mx >> (1 - ex))); /* subnormal; the shifted-out bits are zero */
 }
 
-double dm_min(double a, double b) { return (a <= b) ? a : b; }
-double dm_max(double a, double b) { return (a >= b) ? a : b; }
+/* In the form the SSE min and max instructions have (the second operand when the two are equal),
+ * that operand a: a compiler that makes `a <= b ? a : b` one of them may take it for min(a, b) and
+ * return b for -0.0 and 0.0 (MSVC 19.52 does, under /fp:precise). */
+double dm_min(double a, double b) { return (b < a) ? b : a; }
+double dm_max(double a, double b) { return (b > a) ? b : a; }
 
 /* ---- Trigonometry in degrees ------------------------------------------------------------------ */
 

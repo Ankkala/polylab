@@ -1,0 +1,4 @@
+# Text files are LF everywhere: material files' and models' content hashes (spec/files.md) are of
+# their bytes, so a checkout that turned them CRLF would change the build hashes the tests pin.
+* text=auto eol=lf
+*.png binary
