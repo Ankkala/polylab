@@ -6001,7 +6001,7 @@ static const opdef OPS[] = {
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
         {"rect", T_RECT, 0, 0}, {"turn", T_BOOL, 0, 0}}},
     {"uv.flipbook", op_uv_flipbook, 0, "map a flipbook's frames, given as the corners' outlines on the texture, into UV layers",
-        {{"name", T_STR, PR, 0}, {"pixels", T_OUTLINES, 0, 0}, {"uv", T_OUTLINES, 0, 0}}},
+        {{"name", T_STR, POS, 0}, {"layers", T_STRS, 0, 0}, {"pixels", T_OUTLINES, 0, 0}, {"uv", T_OUTLINES, 0, 0}}},
     {"uv.layer", op_uv_layer, 0, "make a UV layer (a UV map) the one UV operations write", {{"name", T_STR, PR, 0}}},
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
@@ -14549,15 +14549,17 @@ void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g) {
  * own mirror image keep their UVs. */
 /* uv.flipbook name (spec/operations.md): a flipbook that lists each frame's outline (the polygon's
  * corners on the texture, as an old game's animation does). Each corner finds its UV in the first
- * outline and takes the same point of every later one, into layers name1, name2, ... */
+ * outline and takes the same point of every later one, into layers name1, name2, ... or the ones
+ * layers: names. */
 void op_uv_flipbook(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.flipbook");
     const char *name = opt_str(c, "name", "");
-    const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
+    const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *names = opt(c, "layers"), *list;
     int nfr, npt, i, k, j, *layer;
     if (!px == !uvv) pl_fail(c, "arguments", "give the outlines as pixels: or as uv: (one of them)");
-    if (!*name) pl_fail(c, "arguments", "uv.flipbook needs a name for its layers");
+    if (!opt(c, "name") == !names) pl_fail(c, "arguments", "give a name (layers name1, name2, ...) or layers: [names] (one of them)");
+    if (opt(c, "name") && !*name) pl_fail(c, "arguments", "uv.flipbook needs a name for its layers");
     list = px ? px : uvv;
     nfr = list->u.l->n;
     npt = list->u.l->items[0].u.l->n;
@@ -14565,10 +14567,16 @@ void op_uv_flipbook(pl_ctx *c, const value *a, const uint8_t *g) {
     for (k = 1; k < nfr; k++)
         if (list->u.l->items[k].u.l->n != npt)
             pl_fail(c, "arguments", "uv.flipbook: outline %d has %d points, the first %d", k, list->u.l->items[k].u.l->n, npt);
+    if (names && names->u.l->n != nfr - 1)
+        pl_fail(c, "arguments", "uv.flipbook: layers: names %d layers for %d outlines after the first", names->u.l->n, nfr - 1);
     layer = PL_NEW(&c->scratch, int, nfr);
     for (k = 1; k < nfr; k++) {
         char buf[96];
-        snprintf(buf, sizeof buf, "%.80s%d", name, k);
+        if (names) {
+            if (!*names->u.l->items[k - 1].u.s) pl_fail(c, "arguments", "uv.flipbook: layer %d has an empty name", k);
+            snprintf(buf, sizeof buf, "%s", names->u.l->items[k - 1].u.s);
+        } else
+            snprintf(buf, sizeof buf, "%.80s%d", name, k);
         layer[k] = pl_uv_layer(c, buf, 1);
         if (layer[k] == (c->uvl_swapped ? c->uvl_swapped : 0))
             pl_fail(c, "arguments", "uv.flipbook would write layer '%s', the one it reads (switch with uv.layer)", buf);

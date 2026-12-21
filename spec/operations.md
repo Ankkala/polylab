@@ -2363,11 +2363,12 @@ go back. Other operations carry every layer, as they carry the UVs (model.md, co
 
 ### uv.flipbook
 
-`uv.flipbook name, pixels:, uv:`
+`uv.flipbook name, layers:, pixels:, uv:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| name | string | | pos, req |
+| name | string | – | pos |
+| layers | string or list of strings | – | |
 | pixels | list of outlines (lists of [x, y]) | – | |
 | uv | list of outlines (lists of [u, v]) | – | |
 
@@ -2375,10 +2376,13 @@ Maps a flipbook given as **outlines**, each frame's polygon corners on the textu
 game's animation lists them), into UV layers: the faces show frame 0 as they are mapped, and each
 later frame's layer moves every corner on its own. Exactly one of `pixels` (pixel-edge coordinates
 in the texture of each face's material, which must have a declared size) or `uv` (normalized)
-gives the outlines o_0 … o_N (`arguments` if neither or both). Fails with `arguments` for an empty
-name, for N < 1, or when an outline has another number of points than o_0. The layers are
-`name` followed by k, for k = 1 … N, each made if new (as `uv.layer` does); fails with `arguments`
-if one of them is the current layer.
+gives the outlines o_0 … o_N (`arguments` if neither or both). Fails with `arguments` for N < 1, or
+when an outline has another number of points than o_0. Exactly one of `name` and `layers` names
+the layers (`arguments` if neither or both): layer k, for k = 1 … N, is `name` followed by k, or
+the k-th of `layers` (which must have N names, none empty: `arguments`). Naming the layers lets
+flipbooks share them: faces whose first frames differ write the same outline into the same layer,
+each from its own first outline. Each layer is made if new (as `uv.layer` does); fails with
+`arguments` for an empty name or if one of them is the current layer.
 
 L = need faces. For each face of L, ascending: it must have UVs in the current layer (else
 `arguments`). For each of its corners in order, i is the first point of o_0 within 1e-6 (each UV

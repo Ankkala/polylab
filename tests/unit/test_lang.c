@@ -503,6 +503,79 @@ static void test_parts_meeting_on_plane(void) {
     plob_program_free(p);
 }
 
+/* uv.flipbook layers: (spec/operations.md): named layers, shared by faces with different first outlines */
+static void test_flipbook_layers(void) {
+    static const char *head = "plob3d 0.1\ntexture 't', size: [64, 64]\nmaterial.define 'm', texture: 't'\n"
+                              "add.grid size: 2, divisions: [2, 1]\nmaterial 'm'\n"
+                              "select.faces where: f => f.x < 0, expect: 1\n"
+                              "uv.set at: [[-1, -1, 0], [0, -1, 0], [0, 1, 0], [-1, 1, 0]], pixels: [[0, 10], [10, 10], [10, 0], [0, 0]]\n"
+                              "select.faces where: f => f.x > 0, expect: 1\n"
+                              "uv.set at: [[0, -1, 0], [1, -1, 0], [1, 1, 0], [0, 1, 0]], pixels: [[20, 10], [30, 10], [30, 0], [20, 0]]\n";
+    static const struct {
+        const char *what, *src, *code;
+    } errs[] = {
+        {"name and layers", "select.all\nuv.flipbook 'f', layers: ['a'], pixels: [[[0, 0], [10, 0], [10, 10], [0, 10]], [[40, 0], [50, 0], [50, 10], [40, 10]]]\n",
+         "arguments"},
+        {"neither", "select.all\nuv.flipbook pixels: [[[0, 0], [10, 0], [10, 10], [0, 10]], [[40, 0], [50, 0], [50, 10], [40, 10]]]\n", "arguments"},
+        {"too few names", "select.all\nuv.flipbook layers: ['a'], pixels: [[[0, 0], [10, 0], [10, 10], [0, 10]], [[40, 0], [50, 0], [50, 10], [40, 10]], "
+                          "[[40, 20], [50, 20], [50, 30], [40, 30]]]\n",
+         "arguments"},
+        {"empty name", "select.all\nuv.flipbook layers: [''], pixels: [[[0, 0], [10, 0], [10, 10], [0, 10]], [[40, 0], [50, 0], [50, 10], [40, 10]]]\n",
+         "arguments"},
+    };
+    char src[1400];
+    plob_program *p;
+    plob_result *r;
+    plob_mesh m;
+    int i, ok = 0, layer = -1;
+    for (i = 0; i < (int)(sizeof errs / sizeof errs[0]); i++) {
+        snprintf(src, sizeof src, "%s%s", head, errs[i].src);
+        p = plob_load(src, strlen(src), "t.plob");
+        r = plob_run(p, PLOB_ALL_STEPS);
+        if (strcmp(first_error_code(r), errs[i].code) != 0) {
+            printf("FAIL uv.flipbook layers:, %s: expected %s, got '%s'\n", errs[i].what, errs[i].code, first_error_code(r));
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    /* each half from its own first outline into the same layer 'b': the left one's (0, 10) and the
+     * right one's (20, 10), both their outline's point 0, go to (40, 0) */
+    snprintf(src, sizeof src,
+             "%sselect.faces where: f => f.x < 0, expect: 1\nuv.flipbook layers: ['b'], pixels: [[[0, 10], [10, 10], [10, 0], [0, 0]], "
+             "[[40, 0], [50, 0], [50, 10], [40, 10]]]\nselect.faces where: f => f.x > 0, expect: 1\n"
+             "uv.flipbook layers: ['b'], pixels: [[[20, 10], [30, 10], [30, 0], [20, 0]], [[40, 0], [50, 0], [50, 10], [40, 10]]]\n",
+             head);
+    p = plob_load(src, strlen(src), "t.plob");
+    r = plob_run(p, PLOB_ALL_STEPS);
+    plob_result_mesh(r, &m);
+    for (i = 0; i < m.nuv_layers; i++)
+        if (!strcmp(m.uv_layer_names[i], "b")) layer = i;
+    if (plob_result_ok(r) && layer == 1 && m.nuv_layers == 2) {
+        const double *uv = m.corner_uv_layers[layer];
+        int f, k, hits = 0;
+        ok = 1;
+        for (f = 0; f < m.nfaces; f++) {
+            ok = ok && (m.face_uv_layers[f] & 2);
+            for (k = 0; k < m.face_size[f]; k++) {
+                int cn = m.face_start[f] + k;
+                double u = m.corner_uvs[2 * cn] * 64, v = m.corner_uvs[2 * cn + 1] * 64;
+                if ((u == 0 || u == 20) && v == 10) { /* each face's point 0 */
+                    ok = ok && uv[2 * cn] == 40.0 / 64 && uv[2 * cn + 1] == 0;
+                    hits++;
+                }
+            }
+        }
+        ok = ok && hits == 2;
+    }
+    if (!ok) {
+        printf("FAIL uv.flipbook layers: two faces' first outlines into one layer (%s, layer %d)\n", first_error_code(r), layer);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 /* material.animate (spec/operations.md): frames kept as UV-unit matrices, pixels converted */
 /* range and map: a frame list built with them, and values checked through a material's frames */
 static void test_range_map(void) {
@@ -744,6 +817,7 @@ int main(void) {
     test_uv_set_ngon();
     test_mirror_plane();
     test_parts_meeting_on_plane();
+    test_flipbook_layers();
     test_material_animate();
     test_range_map();
     test_uv_layers();
