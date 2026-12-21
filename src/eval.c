@@ -825,6 +825,7 @@ static const char *type_desc(const pdef *pd) {
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
     case T_RECT: return "a rectangle [x0, y0, x1, y1]";
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
+    case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
     case T_PATH: return "a path, as a string literal";
     case T_PIVOT: return "a pivot: 'median', 'bounds', 'origin', 'individual', 'cursor' or a point [x, y, z]";
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
@@ -896,6 +897,16 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
         for (i = 0; i < v->u.l->n; i++)
             if (!is_vecn(v->u.l->items[i], 2)) return 0;
+        return 1;
+    case T_OUTLINES:
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++) {
+            const value *o = &v->u.l->items[i];
+            int j;
+            if (o->k != V_LIST || o->u.l->n == 0) return 0;
+            for (j = 0; j < o->u.l->n; j++)
+                if (!is_vecn(o->u.l->items[j], 2)) return 0;
+        }
         return 1;
     case T_INT_OR_VEC2:
         if (is_int(*v)) return v->u.n >= 1;

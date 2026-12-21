@@ -2338,6 +2338,33 @@ layer. A UV step with layer k active runs on layer k as if it were the default l
 and *has-UV* bits take the default layer's place for the step (mirror editing included), then
 go back. Other operations carry every layer, as they carry the UVs (model.md, corner attributes).
 
+### uv.flipbook
+
+`uv.flipbook name, pixels:, uv:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| name | string | | pos, req |
+| pixels | list of outlines (lists of [x, y]) | – | |
+| uv | list of outlines (lists of [u, v]) | – | |
+
+Maps a flipbook given as **outlines**, each frame's polygon corners on the texture (as an old
+game's animation lists them), into UV layers: the faces show frame 0 as they are mapped, and each
+later frame's layer moves every corner on its own. Exactly one of `pixels` (pixel-edge coordinates
+in the texture of each face's material, which must have a declared size) or `uv` (normalized)
+gives the outlines o_0 … o_N (`arguments` if neither or both). Fails with `arguments` for an empty
+name, for N < 1, or when an outline has another number of points than o_0. The layers are
+`name` followed by k, for k = 1 … N, each made if new (as `uv.layer` does); fails with `arguments`
+if one of them is the current layer.
+
+L = need faces. For each face of L, ascending: it must have UVs in the current layer (else
+`arguments`). For each of its corners in order, i is the first point of o_0 within 1e-6 (each UV
+coordinate) of the corner's UV in the current layer (none fails with `arguments`); for each k,
+the corner's UV in layer k becomes o_k's point i, and the face gets UVs in layer k. The order of
+an outline's points doesn't have to follow the faces' corners, only match point for point from
+frame to frame. The current layer and the selection stay. Mirror editing doesn't apply: it reads
+each face's own UVs, so select both sides.
+
 ### uv.mirror
 
 `uv.mirror axis, at:`

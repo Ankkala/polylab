@@ -148,6 +148,8 @@ static const opdef OPS[] = {
         {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
         {"rect", T_RECT, 0, 0}, {"turn", T_BOOL, 0, 0}}},
+    {"uv.flipbook", op_uv_flipbook, 0, "map a flipbook's frames, given as the corners' outlines on the texture, into UV layers",
+        {{"name", T_STR, PR, 0}, {"pixels", T_OUTLINES, 0, 0}, {"uv", T_OUTLINES, 0, 0}}},
     {"uv.layer", op_uv_layer, 0, "make a UV layer (a UV map) the one UV operations write", {{"name", T_STR, PR, 0}}},
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
@@ -208,6 +210,7 @@ static const char *type_name(const pdef *p) {
     case T_INT_OR_VEC2: return "whole number | [nx, ny]";
     case T_RECT: return "[x0, y0, x1, y1]";
     case T_VEC2S: return "[[x, y], ...]";
+    case T_OUTLINES: return "[[[x, y], ...], ...]";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";

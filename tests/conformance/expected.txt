@@ -8,6 +8,7 @@ a78e21fab5f53c41  tests/conformance/connect.plob
 804cccee2a245748  tests/conformance/edit.plob
 46263bfbf0409e87  tests/conformance/extrude.plob
 77e37bbb633cc393  tests/conformance/filebake.plob
+c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob
 dd86d65d906c2329  tests/conformance/language.plob
 bbc13b096df97fa3  tests/conformance/loopcut.plob

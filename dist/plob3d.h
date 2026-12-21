@@ -1068,7 +1068,7 @@ typedef struct program {
 typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
-    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S,
+    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES,
     T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;
 
@@ -1478,6 +1478,7 @@ PLOB_INTERNAL void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_connect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_rotate_edge(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_paint(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_uv_flipbook(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_layer(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_poke(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_circularize(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5385,6 +5386,7 @@ static const char *type_desc(const pdef *pd) {
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
     case T_RECT: return "a rectangle [x0, y0, x1, y1]";
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
+    case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
     case T_PATH: return "a path, as a string literal";
     case T_PIVOT: return "a pivot: 'median', 'bounds', 'origin', 'individual', 'cursor' or a point [x, y, z]";
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
@@ -5456,6 +5458,16 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
         for (i = 0; i < v->u.l->n; i++)
             if (!is_vecn(v->u.l->items[i], 2)) return 0;
+        return 1;
+    case T_OUTLINES:
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++) {
+            const value *o = &v->u.l->items[i];
+            int j;
+            if (o->k != V_LIST || o->u.l->n == 0) return 0;
+            for (j = 0; j < o->u.l->n; j++)
+                if (!is_vecn(o->u.l->items[j], 2)) return 0;
+        }
         return 1;
     case T_INT_OR_VEC2:
         if (is_int(*v)) return v->u.n >= 1;
@@ -5985,6 +5997,8 @@ static const opdef OPS[] = {
         {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
         {"rect", T_RECT, 0, 0}, {"turn", T_BOOL, 0, 0}}},
+    {"uv.flipbook", op_uv_flipbook, 0, "map a flipbook's frames, given as the corners' outlines on the texture, into UV layers",
+        {{"name", T_STR, PR, 0}, {"pixels", T_OUTLINES, 0, 0}, {"uv", T_OUTLINES, 0, 0}}},
     {"uv.layer", op_uv_layer, 0, "make a UV layer (a UV map) the one UV operations write", {{"name", T_STR, PR, 0}}},
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
@@ -6045,6 +6059,7 @@ static const char *type_name(const pdef *p) {
     case T_INT_OR_VEC2: return "whole number | [nx, ny]";
     case T_RECT: return "[x0, y0, x1, y1]";
     case T_VEC2S: return "[[x, y], ...]";
+    case T_OUTLINES: return "[[[x, y], ...], ...]";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";
@@ -6467,7 +6482,9 @@ static int moves_vertices(const char *op) {
 }
 
 /* The UV operations that map the selected faces: mirror editing maps their mirror faces too. */
-static int maps_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0 && strcmp(op, "uv.layer") != 0; }
+static int maps_uvs(const char *op) {
+    return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0 && strcmp(op, "uv.layer") != 0 && strcmp(op, "uv.flipbook") != 0;
+}
 /* UV operations write the active layer: it is swapped into layer 0's place around them */
 static int writes_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.layer") != 0; }
 static void uvl_restore(pl_ctx *c) {
@@ -14445,6 +14462,63 @@ void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g) {
 /* Each selected face takes its UVs from its mirror image across the plane axis = at (a face on
  * the mirrored vertices), so both sides use the same region of the texture. Faces that are their
  * own mirror image keep their UVs. */
+/* uv.flipbook name (spec/operations.md): a flipbook that lists each frame's outline (the polygon's
+ * corners on the texture, as an old game's animation does). Each corner finds its UV in the first
+ * outline and takes the same point of every later one, into layers name1, name2, ... */
+void op_uv_flipbook(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "uv.flipbook");
+    const char *name = opt_str(c, "name", "");
+    const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
+    int nfr, npt, i, k, j, *layer;
+    if (!px == !uvv) pl_fail(c, "arguments", "give the outlines as pixels: or as uv: (one of them)");
+    if (!*name) pl_fail(c, "arguments", "uv.flipbook needs a name for its layers");
+    list = px ? px : uvv;
+    nfr = list->u.l->n;
+    npt = list->u.l->items[0].u.l->n;
+    if (nfr < 2) pl_fail(c, "arguments", "uv.flipbook needs the first frame's outline and at least one more");
+    for (k = 1; k < nfr; k++)
+        if (list->u.l->items[k].u.l->n != npt)
+            pl_fail(c, "arguments", "uv.flipbook: outline %d has %d points, the first %d", k, list->u.l->items[k].u.l->n, npt);
+    layer = PL_NEW(&c->scratch, int, nfr);
+    for (k = 1; k < nfr; k++) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "%.80s%d", name, k);
+        layer[k] = pl_uv_layer(c, buf, 1);
+        if (layer[k] == (c->uvl_swapped ? c->uvl_swapped : 0))
+            pl_fail(c, "arguments", "uv.flipbook would write layer '%s', the one it reads (switch with uv.layer)", buf);
+        mesh_ensure_uvl(m, layer[k]);
+    }
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        double tw = 1, th = 1;
+        if (px) {
+            if (tx < 0 || !c->textures[tx].w)
+                pl_fail(c, "arguments", "pixels: needs the faces' material to have a texture with a declared size");
+            tw = c->textures[tx].w;
+            th = c->textures[tx].h;
+        }
+        if (!(m->fflags[f] & FF_HAS_UV)) pl_fail(c, "arguments", "uv.flipbook: face %d has no UVs to find in the first outline", f);
+        for (j = 0; j < m->fn[f]; j++) {
+            int cn = m->fc[f] + j, hit = -1, p;
+            double u = m->cuv[2 * cn], v = m->cuv[2 * cn + 1];
+            for (p = 0; p < npt && hit < 0; p++) {
+                const value *q = &list->u.l->items[0].u.l->items[p];
+                if (dm_abs(q->u.l->items[0].u.n / tw - u) <= 1e-6 && dm_abs(q->u.l->items[1].u.n / th - v) <= 1e-6) hit = p;
+            }
+            if (hit < 0)
+                pl_fail(c, "arguments", "uv.flipbook: face %d has a corner at UV (%g, %g), which isn't a point of the first outline", f,
+                        u, v);
+            for (k = 1; k < nfr; k++) {
+                const value *q = &list->u.l->items[k].u.l->items[hit];
+                m->luv[layer[k]][2 * cn] = q->u.l->items[0].u.n / tw;
+                m->luv[layer[k]][2 * cn + 1] = q->u.l->items[1].u.n / th;
+                m->fuvl[f] |= 1u << layer[k];
+            }
+        }
+    }
+}
+
 /* uv.layer name (spec/operations.md): the layer UV operations write from now on, made if new. */
 void op_uv_layer(pl_ctx *c, const value *a, const uint8_t *g) {
     const char *name = opt_str(c, "name", "");

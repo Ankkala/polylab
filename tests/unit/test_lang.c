@@ -647,6 +647,23 @@ int main(void) {
     expect_ok("connect", "plob3d 0.1\nadd.circle segments: 6, fill: 'ngon'\nselect.verts where: v => abs(v.y) < 0.01, expect: 2\nconnect\n", 6, 2);
     expect_ok("split", "plob3d 0.1\nadd.grid divisions: 2\nselect.faces where: f => f.x > 0, expect: 2\nsplit\n", 12, 4);
     expect_error("split, nothing selected", "plob3d 0.1\nadd.plane\nselect.none\nsplit\n", "selection", 4);
+    {
+        const char *fb = "plob3d 0.1\ntexture 't', size: [64, 64]\nmaterial.define 'm', texture: 't'\nadd.plane\nmaterial 'm'\n"
+                         "uv.set at: [[-0.5, -0.5, 0], [0.5, -0.5, 0], [0.5, 0.5, 0], [-0.5, 0.5, 0]], pixels: [[0, 8], [8, 8], [8, 0], [0, 0]]\n";
+        char src[1024];
+        snprintf(src, sizeof src, "%suv.flipbook 'f', pixels: [[[0, 0], [8, 0], [8, 8], [0, 8]], [[1, 0], [9, 0], [9, 8], [1, 8]]]\n", fb);
+        expect_ok("uv.flipbook", src, 4, 1);
+        snprintf(src, sizeof src, "%suv.flipbook 'f', pixels: [[[0, 0], [8, 0], [8, 8], [0, 8]], [[1, 0], [9, 0], [9, 8]]]\n", fb);
+        expect_error("uv.flipbook, outlines of different sizes", src, "arguments", 7);
+        snprintf(src, sizeof src, "%suv.flipbook 'f', pixels: [[[0, 0], [8, 0], [8, 8], [0, 9]], [[1, 0], [9, 0], [9, 8], [1, 8]]]\n", fb);
+        expect_error("uv.flipbook, a corner not in the first outline", src, "arguments", 7);
+        snprintf(src, sizeof src, "%suv.flipbook 'f', pixels: [[[0, 0], [8, 0], [8, 8], [0, 8]]]\n", fb);
+        expect_error("uv.flipbook, one frame", src, "arguments", 7);
+        snprintf(src, sizeof src, "%suv.layer 'f1'\nuv.flipbook 'f', pixels: [[[0, 0], [8, 0], [8, 8], [0, 8]], [[1, 0], [9, 0], [9, 8], [1, 8]]]\n", fb);
+        expect_error("uv.flipbook into the layer it reads", src, "arguments", 8);
+        expect_error("uv.flipbook, no UVs", "plob3d 0.1\ntexture 't', size: [64, 64]\nmaterial.define 'm', texture: 't'\nadd.plane\n"
+                     "material 'm'\nuv.flipbook 'f', pixels: [[[0, 0]], [[1, 1]]]\n", "arguments", 6);
+    }
     expect_ok("rotateEdge", "plob3d 0.1\nadd.grid divisions: 2\nselect.edges near: [[0, 0.25, 0]], expect: 1\nrotateEdge\n", 9, 4);
     expect_error("rotateEdge, nothing selected", "plob3d 0.1\nadd.plane\nselect.none\nrotateEdge\n", "selection", 4);
     expect_error("rotateEdge, a border edge", "plob3d 0.1\nadd.plane\nselect.edges near: [[0, 0.5, 0]], expect: 1\nrotateEdge\n",

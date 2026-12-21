@@ -1,0 +1,18 @@
+plob3d 0.1
+# Conformance: uv.flipbook maps a flipbook given as outlines (each frame's corners on the texture)
+# into layers 'f1', 'f2', ...: each corner finds its UV in the first outline, in any order, and
+# takes the same point of every later outline. Faces mapped differently, or a face cut into two,
+# each find their own corners; the current layer is read and stays.
+texture 't', size: [64, 64]
+material.define 'm', texture: 't'
+material.animate 'm', pixels: true, frames: [{ duration: 0.1 }, { duration: 0.1, uv: 'f1' }, { duration: 0.2, uv: 'f2' }]
+add.grid size: 2, divisions: [2, 1]
+material 'm'
+select.faces where: f => f.x < 0, expect: 1
+uv.set at: [[-1, -1, 0], [0, -1, 0], [0, 1, 0], [-1, 1, 0]], pixels: [[0, 10], [10, 10], [10, 0], [0, 0]]
+select.faces where: f => f.x > 0, expect: 1
+uv.set at: [[0, -1, 0], [1, -1, 0], [1, 1, 0], [0, 1, 0]], pixels: [[10, 0], [0, 0], [0, 10], [10, 10]]
+select.verts near: [[0, -1, 0], [1, 1, 0]], expect: 2
+connect
+select.all
+uv.flipbook 'f', pixels: [[[0, 0], [10, 0], [10, 10], [0, 10]], [[20, 0], [32, 0], [30, 10], [20, 10]], [[40, 10], [40, 0], [50, 0], [50, 10]]]

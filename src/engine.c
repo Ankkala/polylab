@@ -394,7 +394,9 @@ static int moves_vertices(const char *op) {
 }
 
 /* The UV operations that map the selected faces: mirror editing maps their mirror faces too. */
-static int maps_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0 && strcmp(op, "uv.layer") != 0; }
+static int maps_uvs(const char *op) {
+    return !strncmp(op, "uv.", 3) && strcmp(op, "uv.mirror") != 0 && strcmp(op, "uv.layer") != 0 && strcmp(op, "uv.flipbook") != 0;
+}
 /* UV operations write the active layer: it is swapped into layer 0's place around them */
 static int writes_uvs(const char *op) { return !strncmp(op, "uv.", 3) && strcmp(op, "uv.layer") != 0; }
 static void uvl_restore(pl_ctx *c) {

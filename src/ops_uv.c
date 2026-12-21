@@ -728,6 +728,63 @@ void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g) {
 /* Each selected face takes its UVs from its mirror image across the plane axis = at (a face on
  * the mirrored vertices), so both sides use the same region of the texture. Faces that are their
  * own mirror image keep their UVs. */
+/* uv.flipbook name (spec/operations.md): a flipbook that lists each frame's outline (the polygon's
+ * corners on the texture, as an old game's animation does). Each corner finds its UV in the first
+ * outline and takes the same point of every later one, into layers name1, name2, ... */
+void op_uv_flipbook(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "uv.flipbook");
+    const char *name = opt_str(c, "name", "");
+    const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
+    int nfr, npt, i, k, j, *layer;
+    if (!px == !uvv) pl_fail(c, "arguments", "give the outlines as pixels: or as uv: (one of them)");
+    if (!*name) pl_fail(c, "arguments", "uv.flipbook needs a name for its layers");
+    list = px ? px : uvv;
+    nfr = list->u.l->n;
+    npt = list->u.l->items[0].u.l->n;
+    if (nfr < 2) pl_fail(c, "arguments", "uv.flipbook needs the first frame's outline and at least one more");
+    for (k = 1; k < nfr; k++)
+        if (list->u.l->items[k].u.l->n != npt)
+            pl_fail(c, "arguments", "uv.flipbook: outline %d has %d points, the first %d", k, list->u.l->items[k].u.l->n, npt);
+    layer = PL_NEW(&c->scratch, int, nfr);
+    for (k = 1; k < nfr; k++) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "%.80s%d", name, k);
+        layer[k] = pl_uv_layer(c, buf, 1);
+        if (layer[k] == (c->uvl_swapped ? c->uvl_swapped : 0))
+            pl_fail(c, "arguments", "uv.flipbook would write layer '%s', the one it reads (switch with uv.layer)", buf);
+        mesh_ensure_uvl(m, layer[k]);
+    }
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        double tw = 1, th = 1;
+        if (px) {
+            if (tx < 0 || !c->textures[tx].w)
+                pl_fail(c, "arguments", "pixels: needs the faces' material to have a texture with a declared size");
+            tw = c->textures[tx].w;
+            th = c->textures[tx].h;
+        }
+        if (!(m->fflags[f] & FF_HAS_UV)) pl_fail(c, "arguments", "uv.flipbook: face %d has no UVs to find in the first outline", f);
+        for (j = 0; j < m->fn[f]; j++) {
+            int cn = m->fc[f] + j, hit = -1, p;
+            double u = m->cuv[2 * cn], v = m->cuv[2 * cn + 1];
+            for (p = 0; p < npt && hit < 0; p++) {
+                const value *q = &list->u.l->items[0].u.l->items[p];
+                if (dm_abs(q->u.l->items[0].u.n / tw - u) <= 1e-6 && dm_abs(q->u.l->items[1].u.n / th - v) <= 1e-6) hit = p;
+            }
+            if (hit < 0)
+                pl_fail(c, "arguments", "uv.flipbook: face %d has a corner at UV (%g, %g), which isn't a point of the first outline", f,
+                        u, v);
+            for (k = 1; k < nfr; k++) {
+                const value *q = &list->u.l->items[k].u.l->items[hit];
+                m->luv[layer[k]][2 * cn] = q->u.l->items[0].u.n / tw;
+                m->luv[layer[k]][2 * cn + 1] = q->u.l->items[1].u.n / th;
+                m->fuvl[f] |= 1u << layer[k];
+            }
+        }
+    }
+}
+
 /* uv.layer name (spec/operations.md): the layer UV operations write from now on, made if new. */
 void op_uv_layer(pl_ctx *c, const value *a, const uint8_t *g) {
     const char *name = opt_str(c, "name", "");
