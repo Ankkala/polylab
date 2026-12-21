@@ -278,7 +278,10 @@ static int cmd_dump(int argc, char **argv) {
         for (k = 0; k < m.face_size[i]; k++) printf(" %d", m.face_verts[m.face_start[i] + k]);
         printf(" mat=%s%s", m.materials[m.face_material[i]], m.face_flags[i] & PLOB_FACE_SMOOTH ? " smooth" : "");
         for (t = 0; t < plob_result_tag_count(r); t++)
-            if (plob_result_face_has_tag(r, i, t)) printf(" #%s", plob_result_tag_name(r, t));
+            if (plob_result_face_has_tag(r, i, t)) { /* a name with spaces quoted, so the line still splits on them */
+                const char *tn = plob_result_tag_name(r, t);
+                printf(strchr(tn, ' ') ? " #'%s'" : " #%s", tn);
+            }
         printf("\n");
         if (show_uv) { /* the corners' UVs in every layer and their colors, a line each */
             int c0 = m.face_start[i], l;
