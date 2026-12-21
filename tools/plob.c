@@ -257,10 +257,12 @@ static int cmd_dump(int argc, char **argv) {
     plob_program *p;
     plob_result *r;
     plob_mesh m;
-    int i, k, at = PLOB_ALL_STEPS;
+    int i, k, at = PLOB_ALL_STEPS, show_uv = 0;
     if (argc < 1) return 2;
-    for (i = 1; i + 1 < argc; i++)
-        if (!strcmp(argv[i], "--at")) at = atoi(argv[i + 1]);
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--at") && i + 1 < argc) at = atoi(argv[i + 1]);
+        if (!strcmp(argv[i], "--uv")) show_uv = 1;
+    }
     p = load_program(argv[0]);
     if (!p) return 1;
     r = tools_run(p, at);
@@ -278,6 +280,28 @@ static int cmd_dump(int argc, char **argv) {
         for (t = 0; t < plob_result_tag_count(r); t++)
             if (plob_result_face_has_tag(r, i, t)) printf(" #%s", plob_result_tag_name(r, t));
         printf("\n");
+        if (show_uv) { /* the corners' UVs in every layer and their colors, a line each */
+            int c0 = m.face_start[i], l;
+            if (m.face_flags[i] & PLOB_FACE_HAS_UV) {
+                printf("  uv");
+                for (k = 0; k < m.face_size[i]; k++) printf(" %.9g,%.9g", m.corner_uvs[2 * (c0 + k)], m.corner_uvs[2 * (c0 + k) + 1]);
+                printf("\n");
+            }
+            for (l = 1; l < m.nuv_layers; l++)
+                if (m.face_uv_layers[i] & (1u << l)) {
+                    printf("  uv %s", m.uv_layer_names[l]);
+                    for (k = 0; k < m.face_size[i]; k++)
+                        printf(" %.9g,%.9g", m.corner_uv_layers[l][2 * (c0 + k)], m.corner_uv_layers[l][2 * (c0 + k) + 1]);
+                    printf("\n");
+                }
+            if (m.face_flags[i] & PLOB_FACE_HAS_COLOR) {
+                printf("  color");
+                for (k = 0; k < m.face_size[i]; k++)
+                    printf(" %.6g,%.6g,%.6g,%.6g", m.corner_colors[4 * (c0 + k)], m.corner_colors[4 * (c0 + k) + 1],
+                           m.corner_colors[4 * (c0 + k) + 2], m.corner_colors[4 * (c0 + k) + 3]);
+                printf("\n");
+            }
+        }
     }
     for (i = 0; i < m.nloose; i++) printf("w %d %d\n", m.loose_edges[2 * i], m.loose_edges[2 * i + 1]);
     k = plob_result_ok(r) ? 0 : 1;
@@ -349,7 +373,7 @@ static int usage(void) {
             "  hash FILE...               canonical result hash\n"
             "  deps FILE...               the files a model uses (resolved, with content hashes) and the build\n"
             "                             hash: the cache key for anything built from the model\n"
-            "  dump FILE [--at STEP]      canonical text dump of the mesh\n"
+            "  dump FILE [--at STEP] [--uv] canonical text dump of the mesh (--uv: with UVs and colors)\n"
             "  export FILE -o OUT [--zup] .obj (with .mtl) or .glb (binary glTF, textures embedded); the\n"
             "                             exported objects; Y up unless --zup\n"
             "  mat check FILE...          a material file (.plobmat): diagnostics, channels, params, nodes\n"
