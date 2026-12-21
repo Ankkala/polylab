@@ -77,6 +77,7 @@ PLOB_INTERNAL void op_collapse(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_weld(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_bisect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_split(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flip(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_connect(pl_ctx *c, const value *a, const uint8_t *g);

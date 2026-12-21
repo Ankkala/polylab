@@ -1472,6 +1472,7 @@ PLOB_INTERNAL void op_collapse(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_weld(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_bisect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_split(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flip(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_connect(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5929,6 +5930,7 @@ static const opdef OPS[] = {
     {"bisect", op_bisect, 0, "cut the selected faces along planes", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0}, {"z", T_NUMS, 0, 0},
         {"at", T_VEC3, 0, 0}, {"normal", T_DIR, 0, 0}, {"clear", T_ENUM, 0, "none|outer|inner"}}},
     {"duplicate", op_duplicate, 0, "copy the selected faces; the copy becomes the selection", {{0, 0, 0, 0}}},
+    {"split", op_split, 0, "disconnect the selected faces from the rest, where they are", {{0, 0, 0, 0}}},
     {"flip", op_flip, 0, "reverse the winding of the selected faces", {{0, 0, 0, 0}}},
     {"triangulate", op_triangulate, 0, "split the selected faces into triangles", {{0, 0, 0, 0}}},
     {"connect", op_connect, 0, "split each face between its two selected corners (an editor's connect)", {{0, 0, 0, 0}}},
@@ -8942,6 +8944,64 @@ void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g) {
         }
     }
     select_new_faces(c, f0);
+}
+
+/* Disconnect the selected faces from the rest where they are: the vertices they share with other
+ * faces or loose edges get copies for them, in order of first use, keeping corners' UVs and
+ * colors and the edges' flags. */
+void op_split(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    ivec fs = need_faces(c, "split");
+    int nv0 = m->nv, i, k, j;
+    uint8_t *in = PL_NEW(A, uint8_t, m->nf + 1), *need = PL_NEW(A, uint8_t, nv0 + 1);
+    int *map = PL_NEW(A, int, nv0 + 1);
+    (void)a;
+    (void)g;
+    mesh_adj(m);
+    for (i = 0; i < fs.n; i++) in[fs.a[i]] = 1;
+    for (i = 0; i < m->nw; i++) need[m->wire[2 * i]] = need[m->wire[2 * i + 1]] = 1;
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < m->fn[fs.a[i]]; k++) {
+            int v = mesh_fv(m, fs.a[i], k);
+            for (j = m->vf_off[v]; j < m->vf_off[v + 1]; j++)
+                if (!in[m->vf[j]]) need[v] = 1;
+        }
+    for (i = 0; i < nv0; i++) map[i] = -2; /* -2: not used by the faces, -1: used, not copied */
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < m->fn[fs.a[i]]; k++) {
+            int v = mesh_fv(m, fs.a[i], k);
+            if (map[v] == -2) map[v] = need[v] ? mesh_add_vert(m, m->co[v]) : -1;
+        }
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], n = m->fn[f];
+        int *nv = PL_NEW(A, int, n);
+        cattrs s = mesh_save_cattrs(m, A, f);
+        for (k = 0; k < n; k++) {
+            int v = mesh_fv(m, f, k);
+            nv[k] = map[v] >= 0 ? map[v] : v;
+        }
+        mesh_set_face_verts(m, f, nv, n);
+        mesh_put_cattrs(m, f, &s, NULL);
+    }
+    /* edge flags: the split faces' edges keep theirs (CopyAttrs over the faces' vertices, one
+     * without a copy mapping to itself); entries left on edges no longer there are dropped after
+     * the step */
+    {
+        int n0 = m->nea;
+        edge_attr *old = PL_NEW(A, edge_attr, n0 + 1);
+        if (n0 > 0) memcpy(old, m->ea, sizeof(edge_attr) * (size_t)n0);
+        for (i = 0; i < n0; i++) {
+            int ea = old[i].a, eb = old[i].b, ma, mb;
+            if (ea >= nv0 || eb >= nv0 || map[ea] == -2 || map[eb] == -2) continue;
+            ma = map[ea] >= 0 ? map[ea] : ea;
+            mb = map[eb] >= 0 ? map[eb] : eb;
+            if (ma == ea && mb == eb) continue;
+            mesh_set_edge_flags(m, ma, mb, old[i].flags, 0);
+        }
+    }
+    sel_clear(m, K_FACE);
+    for (i = 0; i < fs.n; i++) m->fsel[fs.a[i]] = 1;
 }
 
 void op_flip(pl_ctx *c, const value *a, const uint8_t *g) {

@@ -1,0 +1,29 @@
+plob3d 0.1
+# Conformance: split disconnects the selected faces where they are. The vertices they share with
+# other faces or with loose edges get copies, in order of first use; the faces keep their UVs,
+# colors and edge marks (the edges along the cut on both sides of it) and become the selection.
+# Moved, they come apart; weld joins them again.
+allow 'wire'                                       # the ring's loose edges stay
+texture 't', size: [64, 64]
+material.define 'm', texture: 't'
+add.grid size: 2, divisions: 3
+material 'm'
+uv.planar
+select.edges where: e => abs(abs(e.a.x) - 1 / 3) < 0.01 and abs(e.a.x - e.b.x) < 0.01, expect: 6
+markSharp                                          # along the cut
+select.edges where: e => abs(e.a.y - e.b.y) < 0.01 and abs(e.a.y) < 0.4 and abs(e.a.x + e.b.x) < 0.01, expect: 2
+markSeam                                           # inside the strip
+select.faces where: f => abs(f.x) < 0.4, expect: 3
+paint [1, 0.5, 0]
+split
+move [0, 0, 0.5]                                   # the middle strip comes away
+select.edges where: e => e.sharp, expect: 12
+add.circle segments: 4, at: [3, 0, 0]
+select.edges where: e => e.a.x > 2 and e.a.y > -0.01 and e.b.y > -0.01, expect: 2
+extrude [0, 0, 1]                                  # two faces on a ring of loose edges
+select.faces where: f => f.x > 2, expect: 2
+split
+move [0, 0, 0.5]                                   # off the loose edges they shared ends with
+move [0, 0, -0.5]
+select.none
+weld                                               # back, and joined again

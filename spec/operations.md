@@ -1611,6 +1611,19 @@ one (a new vertex at the same position). CopyFaces(L, copy, no flip) (2.13), kee
 attributes: CopyAttrs(copy, vertex count before the step) (2.14). The selection becomes the new
 faces. No groups.
 
+### split
+
+`split` — no parameters.
+
+Disconnects faces from the rest of the mesh where they are, as an editor's *split* (Blender's Y)
+does, so they can be moved apart from what they touched. L = need faces. A vertex used by a face
+of L **needs a copy** if it is used by a face not in L or is an end of a loose edge. For each
+face of L in order and each corner in order, a vertex that needs a copy and has none yet gets one,
+`copy(v)`: a new vertex at the same position. Each face of L then has its corners replaced by
+their copies where they exist, keeping its UVs and colors. Edge attributes: CopyAttrs(M, vertex
+count before the step) (2.14) with `M(v) = copy(v)`, or v for a vertex used by L without a copy.
+The selection becomes the faces of L (face kind). No groups.
+
 ### flip
 
 `flip` — no parameters. L = need faces; Reverse (2.12) each face of L. Selection unchanged. No

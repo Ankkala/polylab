@@ -94,6 +94,7 @@ static const opdef OPS[] = {
     {"bisect", op_bisect, 0, "cut the selected faces along planes", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0}, {"z", T_NUMS, 0, 0},
         {"at", T_VEC3, 0, 0}, {"normal", T_DIR, 0, 0}, {"clear", T_ENUM, 0, "none|outer|inner"}}},
     {"duplicate", op_duplicate, 0, "copy the selected faces; the copy becomes the selection", {{0, 0, 0, 0}}},
+    {"split", op_split, 0, "disconnect the selected faces from the rest, where they are", {{0, 0, 0, 0}}},
     {"flip", op_flip, 0, "reverse the winding of the selected faces", {{0, 0, 0, 0}}},
     {"triangulate", op_triangulate, 0, "split the selected faces into triangles", {{0, 0, 0, 0}}},
     {"connect", op_connect, 0, "split each face between its two selected corners (an editor's connect)", {{0, 0, 0, 0}}},
