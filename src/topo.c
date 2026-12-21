@@ -892,6 +892,126 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
     sel_edges(m, A, pairs, np);
 }
 
+/* A corner's attributes, from a face's saved ones: UVs (every layer) and color. */
+static void put_corner(mesh *m, int c, const cattrs *s, int k) {
+    int j;
+    for (j = 0; j < 2; j++) m->cuv[2 * c + j] = s->uv[2 * k + j];
+    for (j = 0; j < 4; j++) m->ccol[4 * c + j] = s->col[4 * k + j];
+    for (j = 1; j < s->nuvl && j < m->nuvl; j++) {
+        m->luv[j][2 * c] = s->luv[2 * s->n * j + 2 * k];
+        m->luv[j][2 * c + 1] = s->luv[2 * s->n * j + 2 * k + 1];
+    }
+}
+
+/* Whether corner kf of saved face sf and corner kg of sg carry the same attributes. */
+static int same_corner(const cattrs *sf, int kf, const cattrs *sg, int kg) {
+    int j;
+    for (j = 0; j < 2; j++)
+        if (sf->uv[2 * kf + j] != sg->uv[2 * kg + j]) return 0;
+    for (j = 0; j < 4; j++)
+        if (sf->col[4 * kf + j] != sg->col[4 * kg + j]) return 0;
+    for (j = 1; j < sf->nuvl; j++)
+        if (sf->luv[2 * sf->n * j + 2 * kf] != sg->luv[2 * sg->n * j + 2 * kg] ||
+            sf->luv[2 * sf->n * j + 2 * kf + 1] != sg->luv[2 * sg->n * j + 2 * kg + 1])
+            return 0;
+    return 1;
+}
+
+/* spec/operations.md rotateEdge: the two faces of an edge become one loop around them, cut again
+ * between the corners a step on from the edge's ends (an editor's rotate edge). */
+void op_rotate_edge(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int ccw = opt_bool(c, "ccw", 0), i, np;
+    ivec es;
+    int *pairs, *out;
+    mesh_adj(m);
+    es = sel_edge_list(m, A);
+    if (es.n == 0) pl_fail(c, "selection", "rotateEdge needs selected edges");
+    pairs = PL_NEW(A, int, 2 * es.n);
+    out = PL_NEW(A, int, 2 * es.n);
+    for (i = 0; i < es.n; i++) { /* by vertex pairs: the faces change as edges turn */
+        pairs[2 * i] = m->ev[2 * es.a[i]];
+        pairs[2 * i + 1] = m->ev[2 * es.a[i] + 1];
+    }
+    np = es.n;
+    for (i = 0; i < np; i++) {
+        int va = pairs[2 * i], vb = pairs[2 * i + 1], e, f, h, nf, nh, n, kf = -1, kh = -1, k, p, q, keep, nx, ny;
+        int *loop, *srcface, *srck, *xs, *ys;
+        cattrs sf, sh;
+        mesh_adj(m);
+        e = mesh_edge(m, va, vb);
+        if (e < 0 || mesh_edge_nfaces(m, e) != 2)
+            pl_fail(c, "topology", "rotateEdge: edge %d-%d doesn't have two faces to turn between", va, vb);
+        f = m->ef[m->ef_off[e]];
+        h = m->ef[m->ef_off[e] + 1];
+        nf = m->fn[f];
+        nh = m->fn[h];
+        for (k = 0; k < nf && kf < 0; k++)
+            if ((mesh_fv(m, f, k) == va && mesh_fv(m, f, (k + 1) % nf) == vb) ||
+                (mesh_fv(m, f, k) == vb && mesh_fv(m, f, (k + 1) % nf) == va))
+                kf = k;
+        va = mesh_fv(m, f, kf); /* f runs a -> b */
+        vb = mesh_fv(m, f, (kf + 1) % nf);
+        for (k = 0; k < nh && kh < 0; k++)
+            if (mesh_fv(m, h, k) == vb && mesh_fv(m, h, (k + 1) % nh) == va) kh = k;
+        if (kh < 0) pl_fail(c, "topology", "rotateEdge: the faces of edge %d-%d face opposite ways", va, vb);
+        sf = mesh_save_cattrs(m, A, f);
+        sh = mesh_save_cattrs(m, A, h);
+        n = nf + nh - 2;
+        loop = PL_NEW(A, int, n);
+        srcface = PL_NEW(A, int, n);
+        srck = PL_NEW(A, int, n);
+        /* a, then h's corners after a up to before b, then b, then f's after b up to before a */
+        loop[0] = va;
+        srcface[0] = 0;
+        srck[0] = kf;
+        for (k = 2; k < nh; k++) {
+            loop[k - 1] = mesh_fv(m, h, (kh + k) % nh);
+            srcface[k - 1] = 1;
+            srck[k - 1] = (kh + k) % nh;
+        }
+        loop[nh - 1] = vb;
+        srcface[nh - 1] = 0;
+        srck[nh - 1] = (kf + 1) % nf;
+        for (k = 2; k < nf; k++) {
+            loop[nh + k - 2] = mesh_fv(m, f, (kf + k) % nf);
+            srcface[nh + k - 2] = 0;
+            srck[nh + k - 2] = (kf + k) % nf;
+        }
+        p = ccw ? 1 : nh - 2;
+        q = ccw ? nh : n - 1;
+        if (mesh_edge(m, loop[p], loop[q]) >= 0)
+            pl_fail(c, "topology", "rotateEdge: turning edge %d-%d would join %d and %d, which are joined already", va, vb,
+                    loop[p], loop[q]);
+        keep = sf.has == sh.has && sf.layers == sh.layers && same_corner(&sf, kf, &sh, (kh + 1) % nh) &&
+               same_corner(&sf, (kf + 1) % nf, &sh, kh);
+        nx = q - p + 1;
+        ny = n - q + p + 1;
+        xs = PL_NEW(A, int, nx);
+        ys = PL_NEW(A, int, ny);
+        for (k = 0; k < nx; k++) xs[k] = p + k;
+        for (k = 0; k < ny; k++) ys[k] = (q + k) % n;
+        {
+            int *vx = PL_NEW(A, int, nx), *vy = PL_NEW(A, int, ny);
+            for (k = 0; k < nx; k++) vx[k] = loop[xs[k]];
+            for (k = 0; k < ny; k++) vy[k] = loop[ys[k]];
+            mesh_set_face_verts(m, f, vx, nx);
+            mesh_set_face_verts(m, h, vy, ny);
+        }
+        for (k = 0; k < nx; k++) put_corner(m, m->fc[f] + k, srcface[xs[k]] ? &sh : &sf, srck[xs[k]]);
+        for (k = 0; k < ny; k++) put_corner(m, m->fc[h] + k, srcface[ys[k]] ? &sh : &sf, srck[ys[k]]);
+        m->fflags[f] = (m->fflags[f] & ~(uint32_t)FF_CORNER) | (keep ? sf.has : 0);
+        m->fflags[h] = (m->fflags[h] & ~(uint32_t)FF_CORNER) | (keep ? sf.has : 0);
+        m->fuvl[f] = keep ? sf.layers : 0;
+        m->fuvl[h] = keep ? sf.layers : 0;
+        mesh_set_edge_flags(m, va, vb, 0, ~(uint32_t)0);
+        out[2 * i] = loop[p];
+        out[2 * i + 1] = loop[q];
+    }
+    sel_edges(m, A, out, np);
+}
+
 void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;

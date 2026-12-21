@@ -98,6 +98,8 @@ static const opdef OPS[] = {
     {"flip", op_flip, 0, "reverse the winding of the selected faces", {{0, 0, 0, 0}}},
     {"triangulate", op_triangulate, 0, "split the selected faces into triangles", {{0, 0, 0, 0}}},
     {"connect", op_connect, 0, "split each face between its two selected corners (an editor's connect)", {{0, 0, 0, 0}}},
+    {"rotateEdge", op_rotate_edge, 0, "turn each selected edge between its two faces to the next corners (an editor's rotate edge)",
+        {{"ccw", T_BOOL, 0, 0}}},
     {"poke", op_poke, 0, "fan each selected face around a new center vertex", {{"offset", T_NUM, POS, 0}}},
     {"circularize", op_circularize, 0, "move selected loops onto circles", {{"radius", T_NUM, 0, 0}}},
     {"spin", op_spin, 0, "lathe: sweep the selected edges around an axis", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0},

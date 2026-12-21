@@ -18,6 +18,7 @@ bbc13b096df97fa3  tests/conformance/loopcut.plob
 411658cc0357c6c7  tests/conformance/modifiers.plob
 6ce3de394728d601  tests/conformance/paint.plob
 8b3e925784419295  tests/conformance/primitives.plob
+6cd3db5a9c3a1514  tests/conformance/rotateedge.plob
 92df97fc92110f83  tests/conformance/scene.plob
 853b3e0e491c1000  tests/conformance/select.plob
 f59d368aef62c74c  tests/conformance/shading.plob

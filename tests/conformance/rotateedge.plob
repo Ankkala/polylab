@@ -1,0 +1,27 @@
+plob3d 0.1
+# Conformance: rotateEdge turns an edge between two faces to the corners a step on around them
+# (back, clockwise, by default; ccw: true forward): two triangles swap their diagonal, two quads
+# meet the other way across their hexagon. The faces keep their indices and attributes, the
+# corners their UVs and colors where the faces agree at the edge's ends; otherwise both lose them.
+# The new edges are the selection.
+texture 't', size: [64, 64]
+material.define 'm', texture: 't'
+add.grid size: 2, divisions: 2
+select.faces near: [[-0.5, -0.5, 0]], expect: 1
+poke
+select.verts near: [[-0.5, -0.5, 0]], expect: 1
+move [0.2, 0, 0.3]                                 # the center, off the quad's diagonals
+select.all
+material 'm'
+uv.planar
+paint [1, 0.5, 0]
+select.edges near: [[-0.15, -0.25, 0.15]], expect: 1
+rotateEdge                                         # two triangles swap their diagonal
+rotateEdge ccw: true                               # and back: the new edge was the selection
+rotateEdge ccw: true
+select.edges near: [[0, 0.5, 0]], expect: 1
+rotateEdge ccw: true                               # between the two quads at the top
+select.faces near: [[0.5, -0.5, 0]], expect: 1
+paint [0, 1, 0]
+select.edges near: [[0, -0.5, 0]], expect: 1
+rotateEdge ccw: true                               # a quad and a triangle of another color: no UVs

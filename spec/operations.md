@@ -1672,6 +1672,30 @@ corner); otherwise SplitFace(f, k1, k2) (2.8), and when f has UVs both faces kee
 
 The selection becomes (edge kind) the new edges `(v(k1), v(k2))`.
 
+### rotateEdge
+
+`rotateEdge ccw:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| ccw | boolean | false | |
+
+Turns edges between two faces, as an editor's *rotate edge* does: the way to change the diagonal
+two triangles share, or where two polygons meet. The pairs of SelEdges are read first (none fails
+with `selection`). For each pair in order, with the faces as they are by then: fails with
+`topology` unless it is an edge with exactly two faces, f < g. Its ends are named so that f runs
+a → b; fails with `topology` unless g runs b → a. The **loop** around both faces: a, then g's
+corners after a up to b, then b, then f's corners after b up to a; n corners, a at 0 and b at
+m - 1, where m is g's corner count. The new edge joins loop corners p = m - 2 and q = n - 1, each
+end a corner back along the loop (clockwise, seen from the faces' front), or with ccw p = 1 and
+q = m, a corner on; fails with `topology` if they are joined by an edge already. f's corners
+become the loop's p … q and g's q … n - 1, 0 … p; both keep their index, material, flags and
+tags. Each corner keeps the UVs (every layer) and color it had, a's and b's from f. If f and g
+differ in *has-UV*, in their colors' presence or UV layers, or in a's or b's UVs or colors, both
+lose their UVs, colors and layers. The edge attributes of (a, b) are removed.
+
+The selection becomes (edge kind) the new edges.
+
 ### poke
 
 `poke offset`

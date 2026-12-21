@@ -647,6 +647,12 @@ int main(void) {
     expect_ok("connect", "plob3d 0.1\nadd.circle segments: 6, fill: 'ngon'\nselect.verts where: v => abs(v.y) < 0.01, expect: 2\nconnect\n", 6, 2);
     expect_ok("split", "plob3d 0.1\nadd.grid divisions: 2\nselect.faces where: f => f.x > 0, expect: 2\nsplit\n", 12, 4);
     expect_error("split, nothing selected", "plob3d 0.1\nadd.plane\nselect.none\nsplit\n", "selection", 4);
+    expect_ok("rotateEdge", "plob3d 0.1\nadd.grid divisions: 2\nselect.edges near: [[0, 0.25, 0]], expect: 1\nrotateEdge\n", 9, 4);
+    expect_error("rotateEdge, nothing selected", "plob3d 0.1\nadd.plane\nselect.none\nrotateEdge\n", "selection", 4);
+    expect_error("rotateEdge, a border edge", "plob3d 0.1\nadd.plane\nselect.edges near: [[0, 0.5, 0]], expect: 1\nrotateEdge\n",
+                 "topology", 4);
+    expect_error("rotateEdge onto an edge", "plob3d 0.1\nadd.cone segments: 3\nselect.edges where: e => e.a.z > 0 or e.b.z > 0\nrotateEdge\n",
+                 "topology", 4);
     expect_error("absolute path", "plob3d 0.1\ntexture 't', file: '/tmp/t.png'\n", "path", 2);
     expect_error("backslash in a path", "plob3d 0.1\ntexture 't', file: 'a\\\\t.png'\n", "path", 2);
     expect_error("'#' in a path", "plob3d 0.1\ntexture 't', file: 'a#b.png'\n", "path", 2);
