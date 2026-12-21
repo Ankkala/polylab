@@ -1049,6 +1049,9 @@ It covers the face and edge attributes too: `material`, `paint`, `smooth`, `flat
 `markSeam` and `crease` change the mirror images of what they change the same way (see each).
 Tags don't follow it: a tag names a part (a left wing is not a right wing).
 
+Of the operations that change the mesh's topology it covers `merge`, whose position belongs to one
+side (see merge). The others work on what is selected, both sides when both are.
+
 ### move
 
 `move offset, falloff:, curve:`
@@ -1547,6 +1550,12 @@ V = need verts; fails with `selection` if V has fewer than 2 vertices. The posit
 lowest vertex's; `last`, the highest's; `cursor`; `center`, the median (2.15). The lowest vertex k
 gets that position, Merge (2.9) with every vertex of V targeting k, then CleanLoose. The selection
 becomes vertex k (vert kind). No groups.
+
+While mirror editing is on (6.2), the merge of one side is made on the other side too: if every
+vertex of V has a mirror twin (2.22) that is another vertex and not in V, the twins W are merged
+in the same Merge. The lowest vertex of W gets the position with coordinate a replaced by
+`c + (c - position.a)`, and every vertex of W targets it. Otherwise (a vertex without a twin, on
+the plane, or with its twin in V) only V is merged. The selection is vertex k alone.
 
 ### collapse
 

@@ -1,0 +1,26 @@
+plob3d 0.1
+# Conformance: with mirror editing on, a merge of one side's vertices merges their mirror twins
+# too, in the same step, at the mirrored position (the twins' lowest vertex keeps them, whatever
+# side has the lower indices). A selection across the plane, or one with a vertex without a twin,
+# is merged as it is. The merged vertex is the selection.
+symmetry 'x'
+add.cube size: [4, 2, 1]
+select.faces normal: '+y', expect: 1
+extrude [0, 1, 0]
+select.verts where: v => v.x < 0 and v.y > 1.5, expect: 2
+cursorTo [-1.5, 2.5, 0]
+merge 'cursor'                                     # the right end pinched to a point, the left too
+move [0, 0, 0.25]
+select.verts where: v => v.x > 0 and v.y < -0.5, expect: 2
+merge 'last'                                       # the left's front edge, the right's follows
+move [0, -0.5, 0]
+select.verts where: v => v.y < -1.2, expect: 2
+merge                                              # across the plane: at the middle, alone
+add.plane at: [-5, 0, 0]
+mirror 'x', selected: true
+select.verts where: v => v.x > 4 and v.y > 0, expect: 2
+merge 'first'                                      # the copy's, numbered after its twins
+move [0, 0.5, 0]
+add.plane at: [5, 0, 3]
+select.verts where: v => v.z > 2 and v.y > 0, expect: 2
+merge 'first'                                      # no twins: alone

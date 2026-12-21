@@ -9182,7 +9182,7 @@ void op_merge(pl_ctx *c, const value *a, const uint8_t *g) {
     pl_arena *A = &c->scratch;
     ivec vs = need_verts(c, "merge");
     const char *at = opt_str(c, "at", "center");
-    int *target = PL_NEW(A, int, m->nv + 1), i, keep;
+    int *target = PL_NEW(A, int, m->nv + 1), *twin = NULL, i, keep, nk;
     v3 p;
     if (vs.n < 2) pl_fail(c, "selection", "merge needs at least two vertices");
     if (!strcmp(at, "first")) p = m->co[vs.a[0]];
@@ -9191,14 +9191,33 @@ void op_merge(pl_ctx *c, const value *a, const uint8_t *g) {
     else p = sel_pivot_point(c, "median", vs.a, vs.n);
     keep = vs.a[0];
     for (i = 0; i < m->nv; i++) target[i] = i;
+    if (c->sym_axis >= 0) {
+        /* mirror editing: one side's merge is made on the other side too (spec: merge) */
+        uint8_t *in = PL_NEW(A, uint8_t, m->nv + 1);
+        twin = PL_NEW(A, int, m->nv + 1);
+        mesh_adj(m);
+        pl_mirror_twins(c, c->sym_axis, c->sym_at, twin);
+        for (i = 0; i < vs.n; i++) in[vs.a[i]] = 1;
+        for (i = 0; i < vs.n && twin; i++)
+            if (twin[vs.a[i]] < 0 || in[twin[vs.a[i]]]) twin = NULL;
+    }
     for (i = 0; i < vs.n; i++) target[vs.a[i]] = keep;
+    if (twin) {
+        int mk = twin[vs.a[0]];
+        v3 q = p;
+        for (i = 1; i < vs.n; i++)
+            if (twin[vs.a[i]] < mk) mk = twin[vs.a[i]];
+        for (i = 0; i < vs.n; i++) target[twin[vs.a[i]]] = mk;
+        v3_setcomp(&q, c->sym_axis, c->sym_at + (c->sym_at - v3_comp(p, c->sym_axis)));
+        m->co[mk] = q;
+    }
     m->co[keep] = p;
+    nk = keep; /* less the merged vertices below it, which the deletion removes */
+    for (i = 0; i < keep; i++)
+        if (target[i] != i) nk--;
     mesh_remap_verts(m, A, target);
     mesh_clean_wires(m, A);
-    {
-        int nk = keep; /* lower vertices than keep are unaffected by the deletion */
-        sel_verts(m, A, &nk, 1);
-    }
+    sel_verts(m, A, &nk, 1);
 }
 
 void op_collapse(pl_ctx *c, const value *a, const uint8_t *g) {
