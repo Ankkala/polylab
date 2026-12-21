@@ -837,7 +837,7 @@ void op_bake(pl_ctx *c, const value *a, const uint8_t *g) {
         if (!strcmp(c->objs[i].name, from)) src = i;
     if (src < 0) pl_fail(c, "unknown-object", "there is no object '%s' to bake from", from);
     if (!pl_object_mesh(c, src)->nf) pl_fail(c, "topology", "object '%s' has no faces to bake", from);
-    PL_RESERVE(pl_bake, c->bakes, c->capbakes, c->nbakes + 1);
+    PL_ARENA_RESERVE(&c->keep, pl_bake, c->bakes, c->capbakes, c->nbakes + 1);
     b = &c->bakes[c->nbakes];
     memset(b, 0, sizeof *b);
     b->texture = t;

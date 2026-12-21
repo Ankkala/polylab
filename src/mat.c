@@ -366,7 +366,7 @@ static int fit_cells(double extent, double size) {
 static void add_gen(pl_eval *E, fnode *n, int seed_ip) {
     matinst *in = MB(E)->in;
     (void)seed_ip;
-    PL_RESERVE(fnode *, in->gens, in->capgen, in->ngen + 1);
+    PL_ARENA_RESERVE(&in->A, fnode *, in->gens, in->capgen, in->ngen + 1);
     in->gens[in->ngen++] = n;
 }
 
@@ -701,7 +701,7 @@ static value b_image(margs *A) {
     n->ip[0] = marg_str(A, "space", -1, "srgb", "srgb|linear")[0] == 'l';
     margs_done(A);
     n->raster = 1;
-    PL_RESERVE(plob_reference, in->refs, in->caprefs, in->nrefs + 1);
+    PL_ARENA_RESERVE(&in->A, plob_reference, in->refs, in->caprefs, in->nrefs + 1);
     in->refs[in->nrefs].kind = PLOB_REF_IMAGE;
     in->refs[in->nrefs].path = path.u.s;
     in->refs[in->nrefs].line = line;
@@ -870,7 +870,7 @@ static void mdiag(plob_mat *m, int sev, const char *code, int line, int col, con
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    PL_RESERVE(plob_diag, m->diags, m->capdiags, m->ndiags + 1);
+    PL_ARENA_RESERVE(&m->p->arena, plob_diag, m->diags, m->capdiags, m->ndiags + 1);
     d = &m->diags[m->ndiags++];
     memset(d, 0, sizeof *d);
     d->severity = (plob_severity)sev;
@@ -974,7 +974,7 @@ static void read_param(pl_eval *E, plob_mat *m, const stmt *s, env *g) {
     value v;
     int i, first = mp == NULL;
     if (first) {
-        PL_RESERVE(mparam, m->params, m->capparams, m->nparams + 1);
+        PL_ARENA_RESERVE(&m->p->arena, mparam, m->params, m->capparams, m->nparams + 1);
         mp = &m->params[m->nparams++];
         memset(mp, 0, sizeof *mp);
         mp->name = pl_strndup(&m->p->arena, s->name, strlen(s->name));
@@ -1060,8 +1060,13 @@ static const char *gen_name(int op) {
 
 /* a field a tool can evaluate by itself (plob_mat_begin_node) */
 static void add_node_name(matinst *in, const char *name, fnode *f) {
-    PL_RESERVE(const char *, in->let_names, in->caplets, in->nlets + 1);
-    in->let_nodes = (fnode **)pl_realloc(in->let_nodes, sizeof(fnode *) * (size_t)in->caplets);
+    int cap = in->caplets;
+    PL_ARENA_RESERVE(&in->A, const char *, in->let_names, in->caplets, in->nlets + 1);
+    if (in->caplets > cap) { /* the nodes beside the names */
+        fnode **nodes = PL_NEW(&in->A, fnode *, in->caplets);
+        if (cap > 0) memcpy(nodes, in->let_nodes, sizeof(fnode *) * (size_t)cap);
+        in->let_nodes = nodes;
+    }
     in->let_names[in->nlets] = name;
     in->let_nodes[in->nlets] = f;
     in->nlets++;
@@ -1080,10 +1085,6 @@ static void instantiate(plob_mat *m) {
                                                       {0, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {1, 0, 0}};
     if (m->inst) {
         pl_arena_free(&m->inst->A);
-        pl_free(m->inst->let_names);
-        pl_free(m->inst->let_nodes);
-        pl_free(m->inst->refs);
-        pl_free(m->inst->gens);
         pl_free(m->inst);
     }
     in = (matinst *)pl_realloc(NULL, sizeof(matinst));
@@ -1097,7 +1098,7 @@ static void instantiate(plob_mat *m) {
     m->ndiags = 0;
     m->nerrors = 0;
     for (i = 0; i < p->ndiags; i++) {
-        PL_RESERVE(plob_diag, m->diags, m->capdiags, m->ndiags + 1);
+        PL_ARENA_RESERVE(&m->p->arena, plob_diag, m->diags, m->capdiags, m->ndiags + 1);
         m->diags[m->ndiags++] = p->diags[i];
         if (p->diags[i].severity == PLOB_ERROR) m->nerrors++;
     }
@@ -1808,16 +1809,8 @@ void plob_mat_free(plob_mat *m) {
     if (!m) return;
     if (m->inst) {
         pl_arena_free(&m->inst->A);
-        pl_free(m->inst->let_names);
-        pl_free(m->inst->let_nodes);
-        pl_free(m->inst->refs);
-        pl_free(m->inst->gens);
         pl_free(m->inst);
     }
-    pl_free(m->params);
-    pl_free(m->diags);
-    pl_free(m->p->diags);
-    pl_free(m->p->refs);
     pl_arena_free(&m->p->arena);
     pl_free(m->p);
     pl_free(m);

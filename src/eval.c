@@ -1019,7 +1019,7 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
         prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "the path '%s' %s", path, why);
         return;
     }
-    PL_RESERVE(plob_reference, p->refs, p->caprefs, p->nrefs + 1);
+    PL_ARENA_RESERVE(&p->arena, plob_reference, p->refs, p->caprefs, p->nrefs + 1);
     p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL
                            : !strcmp(d->name, "object") || !strcmp(d->name, "instance") ? PLOB_REF_MODEL : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
@@ -1043,7 +1043,7 @@ static int bind_param(program *p, pl_eval *E, char *errbuf, stmt *s, env *g) {
         prog_diag(p, PLOB_ERROR, E->err_code ? E->err_code : "type", E->err_line, E->err_col, "%s", errbuf);
         return 0;
     }
-    p->params = (pl_param *)pl_realloc(p->params, sizeof(pl_param) * (size_t)(p->nparams + 1));
+    PL_ARENA_RESERVE(&p->arena, pl_param, p->params, p->capparams, p->nparams + 1);
     pa = &p->params[p->nparams];
     memset(pa, 0, sizeof *pa);
     pa->name = s->name;

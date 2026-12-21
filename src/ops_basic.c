@@ -129,7 +129,7 @@ void op_marker(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < c->nmarkers; i++)
         if (c->markers[i].obj == c->curobj && !strcmp(c->markers[i].name, name))
             pl_fail(c, "redefined", "object '%s' already has a marker '%s'", c->objs[c->curobj].name, name);
-    PL_RESERVE(marker, c->markers, c->capmarkers, c->nmarkers + 1);
+    PL_ARENA_RESERVE(&c->keep, marker, c->markers, c->capmarkers, c->nmarkers + 1);
     mk = &c->markers[c->nmarkers++];
     mk->name = pl_strndup(&c->keep, name, strlen(name));
     mk->at = at->k == V_STR ? c->cursor : av_vec3(at);

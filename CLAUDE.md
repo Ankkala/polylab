@@ -40,7 +40,10 @@ library:
 - **Adjacency is a cache.** `mesh_adj` rebuilds it from the current faces. Don't use edge
   indices or `mesh_edge` lookups after you've started changing faces in an operation: snapshot
   what you need first, by vertex pairs (bevel does this).
-- Temporaries go in `c->scratch` (freed after each step). Mesh arrays are realloc'd.
+- Memory: temporaries go in `c->scratch` (freed after each step). Whatever a result keeps lives
+  in its arenas (`c->keep`, `r->out`), a program's in its arena: a growing array there grows with
+  `PL_ARENA_RESERVE`, so nothing but the arena needs freeing. Meshes are the one exception:
+  their arrays are realloc'd and freed with `mesh_free`.
 - C11 that also compiles as C++ (the amalgamated header `dist/plob3d.h` is used from C++): cast
   `void *`, no designated initializers, and no struct member named like a type.
 - After library changes, run `scripts/amalgamate.py`.

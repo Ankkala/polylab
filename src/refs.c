@@ -358,7 +358,7 @@ static int import_texture(import_ctx *I, int t) {
             pl_fail(c, "redefined", "texture '%s' is already declared here; prefix: renames an import's materials and textures", name);
         return I->texmap[t] = k;
     }
-    PL_RESERVE(pl_texture, c->textures, c->captextures, c->ntextures + 1);
+    PL_ARENA_RESERVE(&c->keep, pl_texture, c->textures, c->captextures, c->ntextures + 1);
     c->textures[c->ntextures] = *src;
     c->textures[c->ntextures].name = name;
     c->textures[c->ntextures].origin = pl_strndup(&c->keep, origin, strlen(origin));
@@ -494,7 +494,7 @@ static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const
             for (j = 0; j < c->nmarkers; j++)
                 if (c->markers[j].obj == c->curobj && !strcmp(c->markers[j].name, mname))
                     pl_fail(c, "redefined", "object '%s' already has a marker '%s' (imported objects bring their markers)", c->objs[c->curobj].name, mname);
-            PL_RESERVE(marker, c->markers, c->capmarkers, c->nmarkers + 1);
+            PL_ARENA_RESERVE(&c->keep, marker, c->markers, c->capmarkers, c->nmarkers + 1);
             nm = &c->markers[c->nmarkers++];
             nm->name = mname;
             nm->obj = c->curobj;

@@ -384,7 +384,7 @@ static void report(pl_ctx *c, issues *is, int final) {
                 d->col = 0;
             }
             if (d->severity == PLOB_WARNING) {
-                PL_RESERVE(struct wdiag, c->wdiags, c->capwdiags, c->nwdiags + 1);
+                PL_ARENA_RESERVE(&c->keep, struct wdiag, c->wdiags, c->capwdiags, c->nwdiags + 1);
                 c->wdiags[c->nwdiags].diag = c->ndiags - 1;
                 c->wdiags[c->nwdiags].n = cnt;
                 c->wdiags[c->nwdiags].keys = dk;
@@ -395,7 +395,7 @@ static void report(pl_ctx *c, issues *is, int final) {
     /* remember this step's keys (sorted) */
     for (i = 0; i < is->n; i++) order[i] = i;
     pl_sort_ints(A, order, is->n, cmp_u64, keys);
-    PL_RESERVE(uint64_t, c->vkeys, c->capvkeys, is->n + 1);
+    PL_ARENA_RESERVE(&c->keep, uint64_t, c->vkeys, c->capvkeys, is->n + 1);
     for (i = 0; i < is->n; i++) c->vkeys[i] = keys[order[i]];
     c->nvkeys = is->n;
 }

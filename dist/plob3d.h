@@ -682,6 +682,21 @@ PLOB_INTERNAL char *pl_sprintf(pl_arena *a, const char *fmt, ...) PL_PRINTF(2, 3
 
 #define PL_NEW(A, T, n) ((T *)pl_alloc((A), sizeof(T) * (size_t)(n)))
 
+/* Grow an array living in arena A so it holds at least `need` elements: a new block with the old
+ * elements copied, the old block left to the arena. For arrays that live as long as their arena
+ * (a result's, a program's, a material instance's), so that nothing but the arena needs freeing;
+ * meshes, which grow without bound, are the one exception (malloc'd, mesh_free). */
+#define PL_ARENA_RESERVE(A, T, ptr, cap, need)                            \
+    do {                                                                  \
+        if ((need) > (cap)) {                                             \
+            int nc_ = pl_newcap((cap), (need));                           \
+            T *np_ = PL_NEW((A), T, nc_);                                 \
+            if ((cap) > 0) memcpy(np_, (ptr), (size_t)(cap) * sizeof(T)); \
+            (ptr) = np_;                                                  \
+            (cap) = nc_;                                                  \
+        }                                                                 \
+    } while (0)
+
 /* Growable int array living in an arena. */
 typedef struct ivec {
     int *a;
@@ -1036,7 +1051,7 @@ typedef struct program {
     plob_reference *refs;
     /* a model's params (`param`), and the values a referencing file gives them (bound in their
      * place by pl_bind_program) */
-    int nparams;
+    int nparams, capparams;
     struct pl_param *params;
     int nover;
     const char **ov_names;
@@ -3663,7 +3678,7 @@ void prog_diag(program *p, int severity, const char *code, int line, int col, co
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    PL_RESERVE(plob_diag, p->diags, p->capdiags, p->ndiags + 1);
+    PL_ARENA_RESERVE(&p->arena, plob_diag, p->diags, p->capdiags, p->ndiags + 1);
     d = &p->diags[p->ndiags++];
     memset(d, 0, sizeof *d);
     d->severity = (plob_severity)severity;
@@ -5562,7 +5577,7 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
         prog_diag(p, PLOB_ERROR, "path", a->line, a->col, "the path '%s' %s", path, why);
         return;
     }
-    PL_RESERVE(plob_reference, p->refs, p->caprefs, p->nrefs + 1);
+    PL_ARENA_RESERVE(&p->arena, plob_reference, p->refs, p->caprefs, p->nrefs + 1);
     p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL
                            : !strcmp(d->name, "object") || !strcmp(d->name, "instance") ? PLOB_REF_MODEL : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
@@ -5586,7 +5601,7 @@ static int bind_param(program *p, pl_eval *E, char *errbuf, stmt *s, env *g) {
         prog_diag(p, PLOB_ERROR, E->err_code ? E->err_code : "type", E->err_line, E->err_col, "%s", errbuf);
         return 0;
     }
-    p->params = (pl_param *)pl_realloc(p->params, sizeof(pl_param) * (size_t)(p->nparams + 1));
+    PL_ARENA_RESERVE(&p->arena, pl_param, p->params, p->capparams, p->nparams + 1);
     pa = &p->params[p->nparams];
     memset(pa, 0, sizeof *pa);
     pa->name = s->name;
@@ -6094,7 +6109,7 @@ void **pl_result_flat(plob_result *r) { return &r->flat; }
 
 static plob_diag *diag_push(pl_ctx *c) {
     plob_diag *d;
-    PL_RESERVE(plob_diag, c->diags, c->capdiags, c->ndiags + 1);
+    PL_ARENA_RESERVE(&c->keep, plob_diag, c->diags, c->capdiags, c->ndiags + 1);
     d = &c->diags[c->ndiags++];
     memset(d, 0, sizeof *d);
     d->file = c->prog ? c->prog->filename : NULL;
@@ -6175,8 +6190,8 @@ int pl_material(pl_ctx *c, const char *name) {
     int i;
     for (i = 0; i < c->nmats; i++)
         if (!strcmp(c->mats[i], name)) return i;
-    PL_RESERVE(const char *, c->mats, c->capmats, c->nmats + 1);
-    PL_RESERVE(matdef, c->matdefs, c->capmatdefs, c->nmats + 1);
+    PL_ARENA_RESERVE(&c->keep, const char *, c->mats, c->capmats, c->nmats + 1);
+    PL_ARENA_RESERVE(&c->keep, matdef, c->matdefs, c->capmatdefs, c->nmats + 1);
     c->mats[c->nmats] = pl_strndup(&c->keep, name, strlen(name));
     memset(&c->matdefs[c->nmats], 0, sizeof(matdef));
     c->matdefs[c->nmats].texture = -1;
@@ -6188,7 +6203,7 @@ int pl_tag(pl_ctx *c, const char *name, int create) {
     for (i = 0; i < c->ntags; i++)
         if (!strcmp(c->tags[i], name)) return i;
     if (!create) return -1;
-    PL_RESERVE(const char *, c->tags, c->captags, c->ntags + 1);
+    PL_ARENA_RESERVE(&c->keep, const char *, c->tags, c->captags, c->ntags + 1);
     c->tags[c->ntags] = pl_strndup(&c->keep, name, strlen(name));
     mesh_ensure_tagw(&c->m, c->ntags + 1);
     return c->ntags++;
@@ -6200,7 +6215,7 @@ int pl_uv_layer(pl_ctx *c, const char *name, int create) {
         if (!strcmp(c->uvls[i], name)) return i;
     if (!create) return -1;
     if (c->nuvl == 32) pl_fail(c, "arguments", "at most 32 UV layers");
-    PL_RESERVE(const char *, c->uvls, c->capuvl, c->nuvl + 1);
+    PL_ARENA_RESERVE(&c->keep, const char *, c->uvls, c->capuvl, c->nuvl + 1);
     c->uvls[c->nuvl] = pl_strndup(&c->keep, name, strlen(name));
     return c->nuvl++;
 }
@@ -6222,7 +6237,7 @@ void pl_switch_object(pl_ctx *c, int obj) {
 
 int pl_add_object(pl_ctx *c, const char *name) {
     pl_object *o;
-    PL_RESERVE(pl_object, c->objs, c->capobjs, c->nobjs + 1);
+    PL_ARENA_RESERVE(&c->keep, pl_object, c->objs, c->capobjs, c->nobjs + 1);
     o = &c->objs[c->nobjs];
     memset(o, 0, sizeof *o);
     o->name = pl_strndup(&c->keep, name, strlen(name));
@@ -6294,7 +6309,7 @@ void op_texture(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *size = opt(c, "size"), *tile = opt(c, "tile");
     pl_texture *t;
     if (pl_texture_find(c, name) >= 0) pl_fail(c, "redefined", "texture '%s' is already declared", name);
-    PL_RESERVE(pl_texture, c->textures, c->captextures, c->ntextures + 1);
+    PL_ARENA_RESERVE(&c->keep, pl_texture, c->textures, c->captextures, c->ntextures + 1);
     t = &c->textures[c->ntextures];
     memset(t, 0, sizeof *t);
     t->name = pl_strndup(&c->keep, name, strlen(name));
@@ -6520,7 +6535,7 @@ static void ctx_init(pl_ctx *c, const program *p) {
     pl_add_object(c, "main");
     c->curobj = 0;
     pl_material(c, "default");
-    PL_RESERVE(const char *, c->uvls, c->capuvl, 1);
+    PL_ARENA_RESERVE(&c->keep, const char *, c->uvls, c->capuvl, 1);
     c->uvls[c->nuvl++] = "default";
     c->max_tris = -1;
     c->sym_axis = -1;
@@ -6632,9 +6647,6 @@ plob_program *plob_load(const char *source, size_t len, const char *filename) {
 
 void plob_program_free(plob_program *pp) {
     if (!pp) return;
-    pl_free(pp->p.diags);
-    pl_free(pp->p.refs);
-    pl_free(pp->p.params);
     pl_arena_free(&pp->p.arena);
     pl_free(pp);
 }
@@ -6677,28 +6689,16 @@ void plob_result_free(plob_result *r) {
             mesh_free(&c->bakes[i].high);
         }
     }
-    pl_free(c->objs);
-    pl_free(c->uvls);
-    pl_free(c->textures);
-    pl_free(c->bakes);
-    pl_free(c->mats);
     {
         int i;
         for (i = 0; i < c->nmats; i++)
             if (!c->matdefs[i].mat_borrowed) plob_mat_free(c->matdefs[i].mat);
         if (r->owns_refs) pl_refcache_free(c->refs);
     }
-    pl_free(c->matdefs);
-    pl_free(c->tags);
-    pl_free(c->markers);
-    pl_free(c->diags);
-    pl_free(c->vkeys);
-    pl_free(c->wdiags);
     pl_arena_free(&c->scratch);
     pl_arena_free(&c->keep);
     pl_arena_free(&c->group_arena);
     pl_arena_free(&r->out);
-    pl_free(r->deps);
     pl_free(r);
 }
 
@@ -7049,7 +7049,7 @@ static int content_hash(plob_result *r, const char *from, plob_ref_kind kind, co
     ph_init(&ch);
     ph_bytes(&ch, data, size);
     hex16(ch.h, bytes_hex);
-    PL_RESERVE(plob_dependency, r->deps, r->capdeps, r->ndeps + 1);
+    PL_ARENA_RESERVE(&r->out, plob_dependency, r->deps, r->capdeps, r->ndeps + 1);
     slot = r->ndeps++;
     r->deps[slot].id = pl_strndup(&r->out, id, strlen(id));
     r->deps[slot].path = pl_strndup(&r->out, path, strlen(path));
@@ -7117,8 +7117,7 @@ const char *plob_result_build_hash(plob_result *r, char *err, size_t errlen) {
     ph_str(&h, "plob3d-build");
     ph_str(&h, plob_result_hash(r));
     ph_u32(&h, (uint32_t)p->nrefs);
-    pl_free(r->deps);
-    r->deps = NULL;
+    r->deps = NULL; /* the earlier list stays in r->out */
     r->ndeps = 0;
     r->capdeps = 0;
     for (i = 0; i < p->nrefs; i++) {
@@ -8068,7 +8067,7 @@ static void report(pl_ctx *c, issues *is, int final) {
                 d->col = 0;
             }
             if (d->severity == PLOB_WARNING) {
-                PL_RESERVE(struct wdiag, c->wdiags, c->capwdiags, c->nwdiags + 1);
+                PL_ARENA_RESERVE(&c->keep, struct wdiag, c->wdiags, c->capwdiags, c->nwdiags + 1);
                 c->wdiags[c->nwdiags].diag = c->ndiags - 1;
                 c->wdiags[c->nwdiags].n = cnt;
                 c->wdiags[c->nwdiags].keys = dk;
@@ -8079,7 +8078,7 @@ static void report(pl_ctx *c, issues *is, int final) {
     /* remember this step's keys (sorted) */
     for (i = 0; i < is->n; i++) order[i] = i;
     pl_sort_ints(A, order, is->n, cmp_u64, keys);
-    PL_RESERVE(uint64_t, c->vkeys, c->capvkeys, is->n + 1);
+    PL_ARENA_RESERVE(&c->keep, uint64_t, c->vkeys, c->capvkeys, is->n + 1);
     for (i = 0; i < is->n; i++) c->vkeys[i] = keys[order[i]];
     c->nvkeys = is->n;
 }
@@ -9461,7 +9460,7 @@ void op_marker(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < c->nmarkers; i++)
         if (c->markers[i].obj == c->curobj && !strcmp(c->markers[i].name, name))
             pl_fail(c, "redefined", "object '%s' already has a marker '%s'", c->objs[c->curobj].name, name);
-    PL_RESERVE(marker, c->markers, c->capmarkers, c->nmarkers + 1);
+    PL_ARENA_RESERVE(&c->keep, marker, c->markers, c->capmarkers, c->nmarkers + 1);
     mk = &c->markers[c->nmarkers++];
     mk->name = pl_strndup(&c->keep, name, strlen(name));
     mk->at = at->k == V_STR ? c->cursor : av_vec3(at);
@@ -14259,7 +14258,7 @@ void op_bake(pl_ctx *c, const value *a, const uint8_t *g) {
         if (!strcmp(c->objs[i].name, from)) src = i;
     if (src < 0) pl_fail(c, "unknown-object", "there is no object '%s' to bake from", from);
     if (!pl_object_mesh(c, src)->nf) pl_fail(c, "topology", "object '%s' has no faces to bake", from);
-    PL_RESERVE(pl_bake, c->bakes, c->capbakes, c->nbakes + 1);
+    PL_ARENA_RESERVE(&c->keep, pl_bake, c->bakes, c->capbakes, c->nbakes + 1);
     b = &c->bakes[c->nbakes];
     memset(b, 0, sizeof *b);
     b->texture = t;
@@ -17147,7 +17146,7 @@ static int fit_cells(double extent, double size) {
 static void add_gen(pl_eval *E, fnode *n, int seed_ip) {
     matinst *in = MB(E)->in;
     (void)seed_ip;
-    PL_RESERVE(fnode *, in->gens, in->capgen, in->ngen + 1);
+    PL_ARENA_RESERVE(&in->A, fnode *, in->gens, in->capgen, in->ngen + 1);
     in->gens[in->ngen++] = n;
 }
 
@@ -17482,7 +17481,7 @@ static value b_image(margs *A) {
     n->ip[0] = marg_str(A, "space", -1, "srgb", "srgb|linear")[0] == 'l';
     margs_done(A);
     n->raster = 1;
-    PL_RESERVE(plob_reference, in->refs, in->caprefs, in->nrefs + 1);
+    PL_ARENA_RESERVE(&in->A, plob_reference, in->refs, in->caprefs, in->nrefs + 1);
     in->refs[in->nrefs].kind = PLOB_REF_IMAGE;
     in->refs[in->nrefs].path = path.u.s;
     in->refs[in->nrefs].line = line;
@@ -17651,7 +17650,7 @@ static void mdiag(plob_mat *m, int sev, const char *code, int line, int col, con
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    PL_RESERVE(plob_diag, m->diags, m->capdiags, m->ndiags + 1);
+    PL_ARENA_RESERVE(&m->p->arena, plob_diag, m->diags, m->capdiags, m->ndiags + 1);
     d = &m->diags[m->ndiags++];
     memset(d, 0, sizeof *d);
     d->severity = (plob_severity)sev;
@@ -17755,7 +17754,7 @@ static void read_param(pl_eval *E, plob_mat *m, const stmt *s, env *g) {
     value v;
     int i, first = mp == NULL;
     if (first) {
-        PL_RESERVE(mparam, m->params, m->capparams, m->nparams + 1);
+        PL_ARENA_RESERVE(&m->p->arena, mparam, m->params, m->capparams, m->nparams + 1);
         mp = &m->params[m->nparams++];
         memset(mp, 0, sizeof *mp);
         mp->name = pl_strndup(&m->p->arena, s->name, strlen(s->name));
@@ -17841,8 +17840,13 @@ static const char *gen_name(int op) {
 
 /* a field a tool can evaluate by itself (plob_mat_begin_node) */
 static void add_node_name(matinst *in, const char *name, fnode *f) {
-    PL_RESERVE(const char *, in->let_names, in->caplets, in->nlets + 1);
-    in->let_nodes = (fnode **)pl_realloc(in->let_nodes, sizeof(fnode *) * (size_t)in->caplets);
+    int cap = in->caplets;
+    PL_ARENA_RESERVE(&in->A, const char *, in->let_names, in->caplets, in->nlets + 1);
+    if (in->caplets > cap) { /* the nodes beside the names */
+        fnode **nodes = PL_NEW(&in->A, fnode *, in->caplets);
+        if (cap > 0) memcpy(nodes, in->let_nodes, sizeof(fnode *) * (size_t)cap);
+        in->let_nodes = nodes;
+    }
     in->let_names[in->nlets] = name;
     in->let_nodes[in->nlets] = f;
     in->nlets++;
@@ -17861,10 +17865,6 @@ static void instantiate(plob_mat *m) {
                                                       {0, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {1, 0, 0}};
     if (m->inst) {
         pl_arena_free(&m->inst->A);
-        pl_free(m->inst->let_names);
-        pl_free(m->inst->let_nodes);
-        pl_free(m->inst->refs);
-        pl_free(m->inst->gens);
         pl_free(m->inst);
     }
     in = (matinst *)pl_realloc(NULL, sizeof(matinst));
@@ -17878,7 +17878,7 @@ static void instantiate(plob_mat *m) {
     m->ndiags = 0;
     m->nerrors = 0;
     for (i = 0; i < p->ndiags; i++) {
-        PL_RESERVE(plob_diag, m->diags, m->capdiags, m->ndiags + 1);
+        PL_ARENA_RESERVE(&m->p->arena, plob_diag, m->diags, m->capdiags, m->ndiags + 1);
         m->diags[m->ndiags++] = p->diags[i];
         if (p->diags[i].severity == PLOB_ERROR) m->nerrors++;
     }
@@ -18589,16 +18589,8 @@ void plob_mat_free(plob_mat *m) {
     if (!m) return;
     if (m->inst) {
         pl_arena_free(&m->inst->A);
-        pl_free(m->inst->let_names);
-        pl_free(m->inst->let_nodes);
-        pl_free(m->inst->refs);
-        pl_free(m->inst->gens);
         pl_free(m->inst);
     }
-    pl_free(m->params);
-    pl_free(m->diags);
-    pl_free(m->p->diags);
-    pl_free(m->p->refs);
     pl_arena_free(&m->p->arena);
     pl_free(m->p);
     pl_free(m);
@@ -19134,7 +19126,7 @@ static int import_texture(import_ctx *I, int t) {
             pl_fail(c, "redefined", "texture '%s' is already declared here; prefix: renames an import's materials and textures", name);
         return I->texmap[t] = k;
     }
-    PL_RESERVE(pl_texture, c->textures, c->captextures, c->ntextures + 1);
+    PL_ARENA_RESERVE(&c->keep, pl_texture, c->textures, c->captextures, c->ntextures + 1);
     c->textures[c->ntextures] = *src;
     c->textures[c->ntextures].name = name;
     c->textures[c->ntextures].origin = pl_strndup(&c->keep, origin, strlen(origin));
@@ -19270,7 +19262,7 @@ static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const
             for (j = 0; j < c->nmarkers; j++)
                 if (c->markers[j].obj == c->curobj && !strcmp(c->markers[j].name, mname))
                     pl_fail(c, "redefined", "object '%s' already has a marker '%s' (imported objects bring their markers)", c->objs[c->curobj].name, mname);
-            PL_RESERVE(marker, c->markers, c->capmarkers, c->nmarkers + 1);
+            PL_ARENA_RESERVE(&c->keep, marker, c->markers, c->capmarkers, c->nmarkers + 1);
             nm = &c->markers[c->nmarkers++];
             nm->name = mname;
             nm->obj = c->curobj;

@@ -26,7 +26,7 @@ void prog_diag(program *p, int severity, const char *code, int line, int col, co
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    PL_RESERVE(plob_diag, p->diags, p->capdiags, p->ndiags + 1);
+    PL_ARENA_RESERVE(&p->arena, plob_diag, p->diags, p->capdiags, p->ndiags + 1);
     d = &p->diags[p->ndiags++];
     memset(d, 0, sizeof *d);
     d->severity = (plob_severity)severity;

@@ -83,6 +83,21 @@ PLOB_INTERNAL char *pl_sprintf(pl_arena *a, const char *fmt, ...) PL_PRINTF(2, 3
 
 #define PL_NEW(A, T, n) ((T *)pl_alloc((A), sizeof(T) * (size_t)(n)))
 
+/* Grow an array living in arena A so it holds at least `need` elements: a new block with the old
+ * elements copied, the old block left to the arena. For arrays that live as long as their arena
+ * (a result's, a program's, a material instance's), so that nothing but the arena needs freeing;
+ * meshes, which grow without bound, are the one exception (malloc'd, mesh_free). */
+#define PL_ARENA_RESERVE(A, T, ptr, cap, need)                            \
+    do {                                                                  \
+        if ((need) > (cap)) {                                             \
+            int nc_ = pl_newcap((cap), (need));                           \
+            T *np_ = PL_NEW((A), T, nc_);                                 \
+            if ((cap) > 0) memcpy(np_, (ptr), (size_t)(cap) * sizeof(T)); \
+            (ptr) = np_;                                                  \
+            (cap) = nc_;                                                  \
+        }                                                                 \
+    } while (0)
+
 /* Growable int array living in an arena. */
 typedef struct ivec {
     int *a;
@@ -437,7 +452,7 @@ typedef struct program {
     plob_reference *refs;
     /* a model's params (`param`), and the values a referencing file gives them (bound in their
      * place by pl_bind_program) */
-    int nparams;
+    int nparams, capparams;
     struct pl_param *params;
     int nover;
     const char **ov_names;
