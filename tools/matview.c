@@ -918,7 +918,7 @@ static void draw_thumb(rn_image *im, const float *src, int w, int h, int nc, int
     if (!t) return;
     for (y = 0; y < th; y++)
         for (x = 0; x < tw; x++) {
-            double v[3];
+            double v[3] = {0, 0, 0};
             uint8_t rgb[3];
             for (k = 0; k < nc && k < 3; k++) v[k] = t[((size_t)y * (size_t)tw + (size_t)x) * (size_t)nc + (size_t)k];
             map_rgb(ch, v, nc, range, rgb);
@@ -1182,7 +1182,7 @@ const char *const mat_view_names[MAT_VIEW_COUNT] = {"cube", "sphere", "tiles", "
 /* The contact sheet of a loaded material (its params already set) into *out (rgb, malloc'd). times
  * (if given) gets the evaluation and drawing seconds and the evaluated grid's size. 0, or 1 with a
  * message in err. */
-int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, const mat_light *light, int cw, int chh, int cap, int nthreads,
+int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, const mat_light *light_setup, int cw, int chh, int cap, int nthreads,
               rn_image *out, double *times, char *err, size_t errlen) {
     int i, k, w, h, cols = 3, rows = 2, W, H, head_h, foot_h;
     plob_mat_info info;
@@ -1318,11 +1318,11 @@ int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, c
             }
         }
     }
-    if (light) { /* other lighting than the fixed setup */
-        int hh = (int)light->hour, mm = (int)((light->hour - hh) * 60 + 0.5);
+    if (light_setup) { /* other lighting than the fixed setup */
+        int hh = (int)light_setup->hour, mm = (int)((light_setup->hour - hh) * 60 + 0.5);
         if (mm == 60) hh++, mm = 0;
         cat_f(hbuf, sizeof hbuf, &hl, "\nlight: %02d:%02d, overcast %d%%, exposure %+.1f EV, studio and raking lights turned %d deg", hh, mm,
-              (int)(light->overcast * 100 + 0.5), light->ev, (int)floor(light->angle + 0.5));
+              (int)(light_setup->overcast * 100 + 0.5), light_setup->ev, (int)floor(light_setup->angle + 0.5));
     }
     /* the footer: how to read the views */
     {
@@ -1336,13 +1336,13 @@ int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, c
                                    "stretched when they use a sliver of 0..1 or leave it; colors as linear colors; the 3D views use it as the base "
                                    "color.   One tile is %g x %g m on every surface.",
                                    node, info.tile[0], info.tile[1]);
-        else if (light && floor(light->angle + 0.5) != 0)
+        else if (light_setup && floor(light_setup->angle + 0.5) != 0)
             cat_f(fbuf, sizeof fbuf, &fl,
                   "One tile is %g x %g m on every surface.   The cube's key light and the raking light are turned %d deg from the upper "
                   "left; the sphere and the floor are lit by the sun of the time of day.   tiles: base color x ao x the normal's facing, "
                   "dashes on the tile edges.   maps as exported: normal RGB = xyz/2 + 0.5 (+y up), height black %s .. white %s, * = not in "
                   "the material (its default).   Lambert + GGX, metallic workflow, ACES.",
-                  info.tile[0], info.tile[1], (int)floor(light->angle + 0.5), lo, hi);
+                  info.tile[0], info.tile[1], (int)floor(light_setup->angle + 0.5), lo, hi);
         else
             cat_f(fbuf, sizeof fbuf, &fl,
                                    "One tile is %g x %g m on every surface.   The cube, sphere and raking views are lit from the upper left "
@@ -1368,7 +1368,7 @@ int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, c
     if (!S.im.rgb) goto oom;
     fill(&S.im, 0, 0, W, H, C_BG, 256);
     setup_panels(&S, cw, chh);
-    if (light) apply_light(&S, light);
+    if (light_setup) apply_light(&S, light_setup);
     for (i = 0; i < P_COUNT; i++) {
         int slot = only >= 0 ? 0 : i;
         S.P[i].x = (slot % cols) * cw;

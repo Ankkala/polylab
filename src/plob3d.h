@@ -410,7 +410,7 @@ typedef struct plob_mat_param {
 } plob_mat_param;
 PLOB_API int plob_mat_param_count(const plob_mat *m);
 PLOB_API plob_mat_param plob_mat_param_get(const plob_mat *m, int i);
-PLOB_API int plob_mat_set_param(plob_mat *m, const char *name, const double *value, int n, char *err, size_t errlen);
+PLOB_API int plob_mat_set_param(plob_mat *m, const char *name, const double *values, int n, char *err, size_t errlen);
 
 /* Image files the material uses (spec/files.md), in text order. */
 PLOB_API int plob_mat_reference_count(const plob_mat *m);

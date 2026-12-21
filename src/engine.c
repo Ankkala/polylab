@@ -491,7 +491,7 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
     plob_result *r = (plob_result *)pl_realloc(NULL, sizeof(plob_result));
     const program *p = &pp->p;
     pl_ctx *c = &r->c;
-    int k, env;
+    int k, bad_env;
     memset(r, 0, sizeof *r);
     ctx_init(c, p);
     r->prog = p;
@@ -513,14 +513,14 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
         finish_result(r);
         return r;
     }
-    env = dm_check_environment();
-    if (env) {
+    bad_env = dm_check_environment();
+    if (bad_env) {
         pl_diag(c, PLOB_ERROR, "fp-environment",
                 "the floating-point environment would make results platform-dependent (code %d:%s%s%s%s%s); build with "
                 "-ffp-contract=off and no -ffast-math, and run with default rounding and no flush-to-zero",
-                env, env & DM_ENV_CONTRACTION ? " fused multiply-add contraction" : "", env & DM_ENV_ROUNDING ? " rounding mode" : "",
-                env & DM_ENV_FLUSH_TO_ZERO ? " flush-to-zero" : "", env & DM_ENV_EXCESS_PRECISION ? " excess precision" : "",
-                env & DM_ENV_UNSAFE_MATH ? " unsafe math optimizations" : "");
+                bad_env, bad_env & DM_ENV_CONTRACTION ? " fused multiply-add contraction" : "",
+                bad_env & DM_ENV_ROUNDING ? " rounding mode" : "", bad_env & DM_ENV_FLUSH_TO_ZERO ? " flush-to-zero" : "",
+                bad_env & DM_ENV_EXCESS_PRECISION ? " excess precision" : "", bad_env & DM_ENV_UNSAFE_MATH ? " unsafe math optimizations" : "");
         finish_result(r);
         return r;
     }

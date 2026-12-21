@@ -7,7 +7,11 @@
  * colour key) and times a 20k-triangle scene. Scene geometry uses only + - * / sqrt so it is
  * identical on every platform; the CRC printed for the textured sheet must match across CPUs. */
 #define _POSIX_C_SOURCE 200809L
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("fp-contract=off") /* GCC ignores the standard pragma */
+#else
 #pragma STDC FP_CONTRACT OFF
+#endif
 #if defined(_MSC_VER)
 #pragma fp_contract(off)
 #endif

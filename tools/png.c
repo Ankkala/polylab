@@ -5,7 +5,11 @@
  * minimizes the sum of absolute signed residuals (ties: lowest type). Everything is integer
  * arithmetic with fixed iteration order, so the bytes are the same on every platform.
  */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("fp-contract=off") /* GCC ignores the standard pragma */
+#else
 #pragma STDC FP_CONTRACT OFF
+#endif
 #if defined(_MSC_VER)
 #pragma fp_contract(off)
 #endif

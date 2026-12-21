@@ -17,6 +17,12 @@ library:
 
     cc -std=c11 -O2 -arch x86_64 -ffp-contract=off -Isrc src/*.c tests/unit/test_conformance.c -o build/tc_x86 && arch -x86_64 build/tc_x86
 
+Linux sanitizer check, also after library changes (macOS's AddressSanitizer has no leak checking):
+the tests under ASan with leak checking and UBSan, with GCC and clang, and the single header
+compiled with warnings as errors, in Docker (colima works). CI's `sanitize` job runs the same.
+
+    scripts/sanitize_linux.sh
+
 ## Rules for changing the library
 
 - **Spec first.** A behavior change goes into `spec/` in the same change. The spec, the

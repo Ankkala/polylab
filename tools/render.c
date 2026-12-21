@@ -8,7 +8,11 @@
  * sampled perspective-correctly (u/z, v/z and 1/z interpolated, divided per sample, all in
  * double) from integer mipmaps with integer bilinear weights.
  */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("fp-contract=off") /* GCC ignores the standard pragma */
+#else
 #pragma STDC FP_CONTRACT OFF
+#endif
 #if defined(__FAST_MATH__)
 #error "the renderer must not be compiled with -ffast-math: images would differ between platforms"
 #endif

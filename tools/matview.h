@@ -31,7 +31,7 @@ extern const char *const mat_view_names[MAT_VIEW_COUNT]; /* "cube", "sphere", "t
  * the one `only` names; node: one let instead (NULL: the material); light: NULL for the fixed
  * lighting. times gets the evaluation and drawing seconds and the evaluated grid's size. 0, or 1
  * with a message in err. */
-int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, const mat_light *light, int cw, int chh, int cap, int nthreads,
+int mat_sheet(const plob_mat *m, const char *file, const char *node, int only, const mat_light *light_setup, int cw, int chh, int cap, int nthreads,
               rn_image *out, double *times, char *err, size_t errlen);
 
 #endif

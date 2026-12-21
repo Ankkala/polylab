@@ -158,7 +158,10 @@ static void obj_material_file(FILE *fm, plob_result *r, int mat, const plob_mate
         px = (uint8_t *)malloc((size_t)w * (size_t)h * (size_t)nc);
         if (!px) continue;
         plob_mat_encode(e, chans[k], 8, px);
-        snprintf(png, sizeof png, "%s.%s.%s.png", stem, mt->name, plob_channel_name(chans[k]));
+        if (snprintf(png, sizeof png, "%s.%s.%s.png", stem, mt->name, plob_channel_name(chans[k])) >= (int)sizeof png) {
+            free(px);
+            continue;
+        }
         if (rn_png_write_px(png, px, w, h, nc, 8) == 0) {
             relative_path(dir, png, rel, sizeof rel);
             fprintf(fm, "%s %s\n", keys[k], rel);

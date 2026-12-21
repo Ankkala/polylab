@@ -1852,7 +1852,7 @@ plob_mat_param plob_mat_param_get(const plob_mat *m, int i) {
     return p;
 }
 
-int plob_mat_set_param(plob_mat *m, const char *name, const double *value, int n, char *err, size_t errlen) {
+int plob_mat_set_param(plob_mat *m, const char *name, const double *values, int n, char *err, size_t errlen) {
     mparam *mp = find_param(m, name);
     int k;
     if (!mp) {
@@ -1863,11 +1863,11 @@ int plob_mat_set_param(plob_mat *m, const char *name, const double *value, int n
         if (err && errlen) snprintf(err, errlen, "parameter '%s' has %d value%s", name, mp->ncomp, mp->ncomp == 1 ? "" : "s");
         return 1;
     }
-    for (k = 0; k < n; k++) mp->value[k] = mp->is_switch ? (value[k] != 0) : value[k];
+    for (k = 0; k < n; k++) mp->value[k] = mp->is_switch ? (values[k] != 0) : values[k];
     mp->overridden = 1;
     instantiate(m);
     if (m->nerrors) {
-        if (err && errlen) snprintf(err, errlen, "with %s = %g the material has errors", name, value[0]);
+        if (err && errlen) snprintf(err, errlen, "with %s = %g the material has errors", name, values[0]);
         return 1;
     }
     return 0;

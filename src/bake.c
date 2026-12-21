@@ -550,6 +550,7 @@ static int bk_closest(const plob_baker *b, const bk_ray *r, double tmax, int cul
     hit->k = -1;
     hit->id = -1;
     hit->t = tmax;
+    hit->u = hit->v = hit->det = 0;
     if (!bk_box(&b->nodes[0], r, tmax, &tn)) return 0;
     stack[sp] = 0;
     tst[sp++] = tn;
@@ -912,8 +913,8 @@ static void bk_build_bvh(plob_baker *b, const bk_tri *byid, const double *tlo, c
 
 /* ------------------------------------------------------------------ preparation */
 
-static int bk_fail(plob_baker *b, char *err, size_t errlen, const char *msg, const char *arg) {
-    if (err && errlen) snprintf(err, errlen, msg, arg);
+static int bk_fail(plob_baker *b, char *err, size_t errlen, const char *msg, const char *what) {
+    if (err && errlen) snprintf(err, errlen, msg, what);
     if (b) {
         pl_arena_free(&b->A);
         pl_free(b);
@@ -1584,7 +1585,7 @@ void plob_bake_rows(plob_baker *b, int y0, int y1) {
                     int X = x * ss + sx, Y = y * ss + sy, e = own[(size_t)sy * (size_t)Ws + (size_t)X];
                     const bk_entry *E;
                     const bk_low *L;
-                    double w[3], pu, pv;
+                    double w[3] = {0, 0, 0}, pu, pv; /* bk_inside fills w: the sample's owner contains it */
                     uint32_t sh[6];
                     v3 N, val;
                     bk_surf sf;

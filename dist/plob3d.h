@@ -420,7 +420,7 @@ typedef struct plob_mat_param {
 } plob_mat_param;
 PLOB_API int plob_mat_param_count(const plob_mat *m);
 PLOB_API plob_mat_param plob_mat_param_get(const plob_mat *m, int i);
-PLOB_API int plob_mat_set_param(plob_mat *m, const char *name, const double *value, int n, char *err, size_t errlen);
+PLOB_API int plob_mat_set_param(plob_mat *m, const char *name, const double *values, int n, char *err, size_t errlen);
 
 /* Image files the material uses (spec/files.md), in text order. */
 PLOB_API int plob_mat_reference_count(const plob_mat *m);
@@ -6559,7 +6559,7 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
     plob_result *r = (plob_result *)pl_realloc(NULL, sizeof(plob_result));
     const program *p = &pp->p;
     pl_ctx *c = &r->c;
-    int k, env;
+    int k, bad_env;
     memset(r, 0, sizeof *r);
     ctx_init(c, p);
     r->prog = p;
@@ -6581,14 +6581,14 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
         finish_result(r);
         return r;
     }
-    env = dm_check_environment();
-    if (env) {
+    bad_env = dm_check_environment();
+    if (bad_env) {
         pl_diag(c, PLOB_ERROR, "fp-environment",
                 "the floating-point environment would make results platform-dependent (code %d:%s%s%s%s%s); build with "
                 "-ffp-contract=off and no -ffast-math, and run with default rounding and no flush-to-zero",
-                env, env & DM_ENV_CONTRACTION ? " fused multiply-add contraction" : "", env & DM_ENV_ROUNDING ? " rounding mode" : "",
-                env & DM_ENV_FLUSH_TO_ZERO ? " flush-to-zero" : "", env & DM_ENV_EXCESS_PRECISION ? " excess precision" : "",
-                env & DM_ENV_UNSAFE_MATH ? " unsafe math optimizations" : "");
+                bad_env, bad_env & DM_ENV_CONTRACTION ? " fused multiply-add contraction" : "",
+                bad_env & DM_ENV_ROUNDING ? " rounding mode" : "", bad_env & DM_ENV_FLUSH_TO_ZERO ? " flush-to-zero" : "",
+                bad_env & DM_ENV_EXCESS_PRECISION ? " excess precision" : "", bad_env & DM_ENV_UNSAFE_MATH ? " unsafe math optimizations" : "");
         finish_result(r);
         return r;
     }
@@ -15069,6 +15069,7 @@ static int bk_closest(const plob_baker *b, const bk_ray *r, double tmax, int cul
     hit->k = -1;
     hit->id = -1;
     hit->t = tmax;
+    hit->u = hit->v = hit->det = 0;
     if (!bk_box(&b->nodes[0], r, tmax, &tn)) return 0;
     stack[sp] = 0;
     tst[sp++] = tn;
@@ -15431,8 +15432,8 @@ static void bk_build_bvh(plob_baker *b, const bk_tri *byid, const double *tlo, c
 
 /* ------------------------------------------------------------------ preparation */
 
-static int bk_fail(plob_baker *b, char *err, size_t errlen, const char *msg, const char *arg) {
-    if (err && errlen) snprintf(err, errlen, msg, arg);
+static int bk_fail(plob_baker *b, char *err, size_t errlen, const char *msg, const char *what) {
+    if (err && errlen) snprintf(err, errlen, msg, what);
     if (b) {
         pl_arena_free(&b->A);
         pl_free(b);
@@ -16103,7 +16104,7 @@ void plob_bake_rows(plob_baker *b, int y0, int y1) {
                     int X = x * ss + sx, Y = y * ss + sy, e = own[(size_t)sy * (size_t)Ws + (size_t)X];
                     const bk_entry *E;
                     const bk_low *L;
-                    double w[3], pu, pv;
+                    double w[3] = {0, 0, 0}, pu, pv; /* bk_inside fills w: the sample's owner contains it */
                     uint32_t sh[6];
                     v3 N, val;
                     bk_surf sf;
@@ -18632,7 +18633,7 @@ plob_mat_param plob_mat_param_get(const plob_mat *m, int i) {
     return p;
 }
 
-int plob_mat_set_param(plob_mat *m, const char *name, const double *value, int n, char *err, size_t errlen) {
+int plob_mat_set_param(plob_mat *m, const char *name, const double *values, int n, char *err, size_t errlen) {
     mparam *mp = find_param(m, name);
     int k;
     if (!mp) {
@@ -18643,11 +18644,11 @@ int plob_mat_set_param(plob_mat *m, const char *name, const double *value, int n
         if (err && errlen) snprintf(err, errlen, "parameter '%s' has %d value%s", name, mp->ncomp, mp->ncomp == 1 ? "" : "s");
         return 1;
     }
-    for (k = 0; k < n; k++) mp->value[k] = mp->is_switch ? (value[k] != 0) : value[k];
+    for (k = 0; k < n; k++) mp->value[k] = mp->is_switch ? (values[k] != 0) : values[k];
     mp->overridden = 1;
     instantiate(m);
     if (m->nerrors) {
-        if (err && errlen) snprintf(err, errlen, "with %s = %g the material has errors", name, value[0]);
+        if (err && errlen) snprintf(err, errlen, "with %s = %g the material has errors", name, values[0]);
         return 1;
     }
     return 0;
