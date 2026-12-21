@@ -10969,11 +10969,11 @@ static int cmp_vpos(const void *ctx, int a, int b) {
     return 0;
 }
 
-/* The vertex within 1e-6 (each coordinate) of p: the lowest index in island `isl`, else the lowest
- * index; -1 if none. Vertices are searched through `order`, sorted by position. */
-static int find_vertex(const mesh *m, const int *order, int n, v3 p, const int *island, int isl) {
+/* Append the vertices within 1e-6 (each coordinate) of p to out, ascending. Vertices are searched
+ * through `order`, sorted by position. */
+static void find_candidates(pl_arena *A, const mesh *m, const int *order, int n, v3 p, ivec *out) {
     const double eps = 1e-6;
-    int lo = 0, hi = n, i, best = -1, best_in = -1;
+    int lo = 0, hi = n, i, k0 = out->n, j;
     while (lo < hi) {
         int mid = (lo + hi) / 2;
         if (m->co[order[mid]].x < p.x - eps) lo = mid + 1;
@@ -10981,26 +10981,85 @@ static int find_vertex(const mesh *m, const int *order, int n, v3 p, const int *
     }
     for (i = lo; i < n && m->co[order[i]].x <= p.x + eps; i++) {
         v3 q = m->co[order[i]];
-        int v = order[i];
         if (dm_abs(q.y - p.y) > eps || dm_abs(q.z - p.z) > eps) continue;
-        if (best < 0 || v < best) best = v;
-        if (island[v] == isl && (best_in < 0 || v < best_in)) best_in = v;
+        iv_push(A, out, order[i]);
     }
-    return best_in >= 0 ? best_in : best;
+    for (i = k0 + 1; i < out->n; i++) /* few: insertion sort */
+        for (j = i; j > k0 && out->a[j - 1] > out->a[j]; j--) {
+            int t = out->a[j];
+            out->a[j] = out->a[j - 1];
+            out->a[j - 1] = t;
+        }
 }
 
 /* spec/operations.md 2.22: separately modeled parts often touch, leaving coincident vertices of
- * different parts; a vertex's twin is looked for in its own part first. */
+ * different parts; a vertex's twin is looked for in its own part first, then in the part that
+ * mirrors its part (one with a candidate for every vertex of it), then anywhere. */
 void pl_mirror_twins(pl_ctx *c, int axis, double at, int *twin) {
     mesh *m = &c->m;
-    int *order = PL_NEW(&c->scratch, int, m->nv + 1), *island, i;
-    mesh_islands(m, &c->scratch, &island);
+    pl_arena *A = &c->scratch;
+    int *order = PL_NEW(A, int, m->nv + 1), *start = PL_NEW(A, int, m->nv + 2), *island, *mirror, ni, i, k;
+    ivec cand, *parts;
+    uint8_t *begun;
+    memset(&cand, 0, sizeof cand);
+    ni = mesh_islands(m, A, &island);
     for (i = 0; i < m->nv; i++) order[i] = i;
-    pl_sort_ints(&c->scratch, order, m->nv, cmp_vpos, m->co);
+    pl_sort_ints(A, order, m->nv, cmp_vpos, m->co);
     for (i = 0; i < m->nv; i++) {
         v3 p = m->co[i];
         v3_setcomp(&p, axis, at + (at - v3_comp(p, axis)));
-        twin[i] = find_vertex(m, order, m->nv, p, island, island[i]);
+        start[i] = cand.n;
+        find_candidates(A, m, order, m->nv, p, &cand);
+    }
+    start[m->nv] = cand.n;
+    /* the islands holding a candidate for every vertex of each island so far, ascending */
+    parts = PL_NEW(A, ivec, ni + 1);
+    begun = PL_NEW(A, uint8_t, ni + 1);
+    for (i = 0; i < m->nv; i++) {
+        int I = island[i], j, n = 0;
+        ivec t;
+        memset(&t, 0, sizeof t);
+        for (k = start[i]; k < start[i + 1]; k++) {
+            int J = island[cand.a[k]], pos = t.n;
+            for (j = 0; j < t.n; j++)
+                if (t.a[j] >= J) {
+                    pos = j;
+                    break;
+                }
+            if (pos < t.n && t.a[pos] == J) continue;
+            iv_push(A, &t, J);
+            for (j = t.n - 1; j > pos; j--) t.a[j] = t.a[j - 1];
+            t.a[pos] = J;
+        }
+        if (!begun[I]) {
+            parts[I] = t;
+            begun[I] = 1;
+            continue;
+        }
+        for (j = 0, k = 0; j < parts[I].n; j++) { /* intersect, in place */
+            while (k < t.n && t.a[k] < parts[I].a[j]) k++;
+            if (k < t.n && t.a[k] == parts[I].a[j]) parts[I].a[n++] = parts[I].a[j];
+        }
+        parts[I].n = n;
+    }
+    mirror = PL_NEW(A, int, ni + 1);
+    for (i = 0; i < ni; i++) {
+        mirror[i] = -1;
+        for (k = 0; k < parts[i].n; k++)
+            if (parts[i].a[k] != i) {
+                mirror[i] = parts[i].a[k];
+                break;
+            }
+    }
+    for (i = 0; i < m->nv; i++) {
+        int I = island[i], best = -1, in_own = -1, in_mirror = -1;
+        for (k = start[i]; k < start[i + 1]; k++) { /* ascending: the first of each kind is the lowest */
+            int v = cand.a[k];
+            if (best < 0) best = v;
+            if (in_own < 0 && island[v] == I) in_own = v;
+            if (in_mirror < 0 && mirror[I] >= 0 && island[v] == mirror[I]) in_mirror = v;
+        }
+        twin[i] = in_own >= 0 ? in_own : in_mirror >= 0 ? in_mirror : best;
     }
 }
 

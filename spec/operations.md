@@ -334,10 +334,14 @@ when N's component on its dominant axis (1.2) is negative.
 
 The **mirror twin** of a vertex v across the plane `a = c`: the **candidates** are the vertices
 within 1e-6 (each coordinate) of the point `P(v)` with coordinate a replaced by
-`c + (c - P(v).a)`. The twin is the lowest-index candidate in v's island (model.md), else the
-lowest-index candidate, else v has none. (Parts modeled separately often touch, leaving coincident
-vertices of different parts; looking in v's own part first keeps each part's twins in that part.)
-A vertex that is its own twin lies on the plane.
+`c + (c - P(v).a)`. The **mirror island** of an island I (model.md) is the lowest-numbered island
+other than I that holds a candidate of every vertex of I, if there is one. The twin is the
+lowest-index candidate in v's island, else the lowest-index candidate in the mirror island of v's
+island, else the lowest-index candidate, else v has none. (Parts modeled separately often touch,
+leaving coincident vertices of different parts: looking in v's own part first keeps each part's
+twins in that part, and looking next in the part that is its mirror image pairs a part with its
+mirrored copy rather than with a third part it touches.) A vertex that is its own twin lies on the
+plane.
 
 ### 2.23 Mirror face
 
