@@ -536,6 +536,21 @@ static int orient_loop(pl_ctx *c, int *vs, int n, int closed, int *free_) {
     return -1;
 }
 
+/* A face region's border loop, turned to run against the region's border (2.2) as the faces
+ * around it run it: known from the region's own faces, so it works where none are around. */
+static void orient_by_region(int *vs, int n, const int *pairs, int np) {
+    int i, k;
+    for (i = 0; i < np; i++)
+        if (pairs[2 * i] == vs[0] && pairs[2 * i + 1] == vs[1 % n]) {
+            for (k = 0; k < n / 2; k++) {
+                int t = vs[k];
+                vs[k] = vs[n - 1 - k];
+                vs[n - 1 - k] = t;
+            }
+            return;
+        }
+}
+
 void op_bridge(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
@@ -588,12 +603,12 @@ void op_bridge(pl_ctx *c, const value *a, const uint8_t *g) {
             like = -2;
             /* build below with template attributes */
             {
-                int *va = ch[0].verts.a, *vb = ch[1].verts.a, n = ch[0].verts.n, fa, fb, best = 0, rot;
+                int *va = ch[0].verts.a, *vb = ch[1].verts.a, n = ch[0].verts.n, best = 0, rot;
                 double bd2 = -1;
                 if (ch[0].verts.n != ch[1].verts.n)
                     pl_fail(c, "topology", "bridge: the borders have different vertex counts (%d and %d)", ch[0].verts.n, ch[1].verts.n);
-                orient_loop(c, va, n, 1, &fa);
-                orient_loop(c, vb, n, 1, &fb);
+                orient_by_region(va, n, pairs, np);
+                orient_by_region(vb, n, pairs, np);
                 /* the second loop runs opposite to the first */
                 for (k = 0; k < n / 2; k++) {
                     int t2 = vb[k];

@@ -1,0 +1,10 @@
+plob3d 0.1
+# Conformance: bridging two face regions with no faces around them (two separate plates facing
+# each other): each border loop runs against its own region's border, so the walls run the plates'
+# edges as the plates did and face out, as if the plates had been inner faces of two boxes.
+add.plane rotate: [0, 90, 0], at: [-1, 0, 0], tag: 'a'
+add.plane rotate: [0, 90, 0], at: [1, 0.2, 0], tag: 'b'
+flip
+select.faces where: f => true, expect: 2
+bridge
+select.faces where: f => f.normal.z > 0.9, expect: 1                # the top faces up

@@ -1430,7 +1430,10 @@ exactly two regions (2.1).
 2. Delete the faces of L (vertices stay). C = the vertices those faces used.
 3. The chains (2.6) of the pairs. Fails with `topology` unless there are exactly two (a branch
    counts as not two), then unless they have the same length n. A = chain 0, B = chain 1.
-4. Orient(A) and Orient(B), both as closed loops. Then B is reversed.
+4. Each loop is turned to run against its region's boundary, as the faces around it would run
+   it: if the pairs hold `(L_0, L_1)` as written (the loop runs as its region's faces do), the
+   loop is reversed. This needs no faces around it, so separate plates bridge too. Then B is
+   reversed.
 5. Rotation: for r = 0 … n-1, `d(r) = Σ_i len2(P(A_i) - P(B_((i+r) mod n)))`; the best r is the
    first, replaced only when `d(r) < best - 1e-12`.
 6. For i = 0 … n-1, with `j = (i+1) mod n`, append `[A_j, A_i, B_((i+r) mod n), B_((j+r) mod n)]`
