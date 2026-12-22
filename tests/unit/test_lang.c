@@ -503,6 +503,40 @@ static void test_parts_meeting_on_plane(void) {
     plob_program_free(p);
 }
 
+/* subdivide with edges selected (spec/operations.md): points cut into the edges, the faces around them
+ * keeping them as corners, and the new points selected */
+static void test_subdivide_edges(void) {
+    static const char *cube = "plob3d 0.1\nadd.cube size: 3\n"
+                              "select.edges where: e => e.a.z > 1 and e.b.z > 1 and e.a.y < -1 and e.b.y < -1, expect: 1\n";
+    char src[600];
+    plob_program *p;
+    plob_result *r;
+    plob_mesh m;
+    int f, v, six = 0, sel = 0, at = 0;
+    snprintf(src, sizeof src, "%ssubdivide 2\n", cube);
+    r = run(src, &p);
+    plob_result_mesh(r, &m);
+    for (f = 0; f < m.nfaces; f++) six += m.face_size[f] == 6;
+    for (v = 0; v < m.nverts; v++)
+        if (m.selection_kind == PLOB_VERT && m.vert_selected[v]) {
+            sel++;
+            at += dm_abs_t(dm_abs_t(m.positions[3 * v]) - 0.5) < 1e-12 && m.positions[3 * v + 1] == -1.5 && m.positions[3 * v + 2] == 1.5;
+        }
+    if (!plob_result_ok(r) || m.nverts != 10 || m.nfaces != 6 || six != 2 || sel != 2 || at != 2) {
+        printf("FAIL subdivide of an edge: %d vertices, %d faces (%d with 6 corners), %d selected (%d where cut)\n", m.nverts, m.nfaces, six,
+               sel, at);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    /* then connect splits a face at a new point */
+    snprintf(src, sizeof src, "%ssubdivide\nselect.verts where: v => abs(v.x) < 0.01 or (v.x > 1 and v.y > 1 and v.z > 1), expect: 2\nconnect\n",
+             cube);
+    expect_ok("connect at a point cut into an edge", src, 9, 7);
+    expect_error("subdivide with no edges selected", "plob3d 0.1\nadd.cube\nselect.edges where: e => e.a.x > 5, allowEmpty: true\nsubdivide\n",
+                 "selection", 4);
+}
+
 /* uv.flipbook layers: (spec/operations.md): named layers, shared by faces with different first outlines */
 static void test_flipbook_layers(void) {
     static const char *head = "plob3d 0.1\ntexture 't', size: [64, 64]\nmaterial.define 'm', texture: 't'\n"
@@ -817,6 +851,7 @@ int main(void) {
     test_uv_set_ngon();
     test_mirror_plane();
     test_parts_meeting_on_plane();
+    test_subdivide_edges();
     test_flipbook_layers();
     test_material_animate();
     test_range_map();

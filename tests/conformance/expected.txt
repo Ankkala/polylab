@@ -28,6 +28,7 @@ f59d368aef62c74c  tests/conformance/shading.plob
 0e8dd2e2526bf0c1  tests/conformance/spin.plob
 442025fbac88aac0  tests/conformance/split.plob
 4e01cae54a71c9ee  tests/conformance/subdivide.plob
+6ab56d6ea8b2b7fd  tests/conformance/subdivideedges.plob
 a5d546b663dddb84  tests/conformance/symmetry.plob
 7e7a9c773ae72493  tests/conformance/texturing.plob
 ad930b7aa8ef1185  tests/conformance/transform.plob

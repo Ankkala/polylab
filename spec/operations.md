@@ -1291,8 +1291,20 @@ Group `edges`: the new edges (u, w) in creation order. The selection becomes the
 | --- | --- | --- | --- |
 | cuts | whole number | 1 | pos |
 
-L = need faces. Fails with `arguments` unless cuts is in 1..64, then with `topology` if a face of
-L is not a quad. Let `n = cuts + 1`.
+Fails with `arguments` unless cuts is in 1..64. Let `n = cuts + 1`.
+
+**Edges** (selection kind *edge*): cuts the selected edges, as an editor's subdivide of edges, and
+leaves the faces around them with the new corners (`connect` splits them where wanted). Fails with
+`selection` if SelEdges is empty.
+
+1. For each edge (a, b) of SelEdges in edge order: for k = 1 … cuts append
+   `lerp(P(a), P(b), k / n)`.
+2. For each of those edges in the same order: InsertVerts(a, b, its points) (2.7).
+
+The selection becomes (vert kind) the new vertices. No groups.
+
+**Faces** (any other selection kind): grid-splits quads. L = need faces. Fails with `topology` if
+a face of L is not a quad.
 
 1. **Edge points**: for each edge (a, b) of a face of L, in edge order: for k = 1 … cuts append
    `lerp(P(a), P(b), k / n)` as `E(a,b)[k]`.

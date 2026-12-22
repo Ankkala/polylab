@@ -91,6 +91,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `bridge` | two selected face regions (removed and tunnelled) or two edge loops |
 | `delete`, `dissolve`, `merge`, `weld`, `fill`, `gridFill`, `duplicate`, `flip` | |
 | `connect` | split each face between its two selected corners (select the two vertices): the way to pick which diagonal a quad is split along, keeping its UVs |
+| `select.edges ...` then `subdivide` | cut corners into the selected edges (`cuts:` per edge; the faces on them keep the new corners as n-gons) and select them, to move them where a corner belongs; `connect` then splits the faces at them. With faces selected, `subdivide` grid-splits quads instead |
 | `rotateEdge` | turn each selected edge between its two faces to the next corners (Blender's Rotate Edge): two triangles swap their shared diagonal, so a fan around a `poke` center can be laid out another way without dissolving into a folded polygon |
 | `split` | disconnect the selected faces from the rest where they are (Blender's Y), to move a part away from what it was cut from; `weld` joins it again where it still meets the rest |
 | `subdivide cuts:`, `subsurf levels`, `solidify t`, `bisect z: 0, clear: 'inner'`, `spin`, `circularize` | `solidify` is also the way to make a prism from a profile face (a side drawn as polygons): it keeps the face, adds a copy at the other side and the rim between them, all connected |

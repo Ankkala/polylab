@@ -5933,7 +5933,7 @@ static const opdef OPS[] = {
     {"inset", op_inset, 0, "inset faces", {{"thickness", T_NUM, PR, 0}, {"depth", T_NUM, 0, 0}, {"individual", T_BOOL, 0, 0}}},
     {"loopCut", op_loop_cut, 0, "cut quad rings", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0}, {"z", T_NUMS, 0, 0}, {"near", T_VEC3, 0, 0},
         {"cuts", T_INT, 0, 0}, {"selected", T_BOOL, 0, 0}}},
-    {"subdivide", op_subdivide, 0, "grid-split the selected faces", {{"cuts", T_INT, POS, 0}}},
+    {"subdivide", op_subdivide, 0, "grid-split the selected faces, or cut the selected edges", {{"cuts", T_INT, POS, 0}}},
     {"bevel", op_bevel, 0, "bevel the selected edges", {{"width", T_NUM, PR, 0}, {"segments", T_INT, 0, 0}, {"angle", T_NUM, 0, 0}}},
     {"bridge", op_bridge, 0, "connect two edge loops or two face regions", {{0, 0, 0, 0}}},
     {"fill", op_fill, 0, "close boundary loops with a face", {{0, 0, 0, 0}}},
@@ -11976,16 +11976,41 @@ void op_loop_cut(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ subdivide */
 
+/* subdivide with an edge selection: the edges' points, inserted into every face on them */
+static void subdivide_edges(pl_ctx *c, int cuts) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    ivec es = sel_edge_list(m, A);
+    int n = cuts + 1, i, k, *pairs, *pts;
+    if (es.n == 0) pl_fail(c, "selection", "subdivide: no edges selected");
+    /* the edges by their vertices: inserting changes the adjacency */
+    pairs = PL_NEW(A, int, 2 * es.n);
+    pts = PL_NEW(A, int, es.n * cuts);
+    for (i = 0; i < es.n; i++) {
+        int a0 = m->ev[2 * es.a[i]], b0 = m->ev[2 * es.a[i] + 1];
+        pairs[2 * i] = a0;
+        pairs[2 * i + 1] = b0;
+        for (k = 1; k <= cuts; k++) pts[i * cuts + k - 1] = mesh_add_vert(m, v3_lerp(m->co[a0], m->co[b0], (double)k / n));
+    }
+    for (i = 0; i < es.n; i++) mesh_insert_edge_verts(m, A, pairs[2 * i], pairs[2 * i + 1], pts + i * cuts, cuts);
+    sel_verts(m, A, pts, es.n * cuts);
+}
+
 void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    ivec fs = need_faces(c, "subdivide"), out;
+    ivec fs, out;
     int cuts = opt_int(c, "cuts", 1), n, i, k, e, nfs;
     int *epts, *ef;
     int *edges_of_faces;
     imap eidx;
     memset(&out, 0, sizeof out);
     if (cuts < 1 || cuts > 64) pl_fail(c, "arguments", "cuts must be 1..64");
+    if (m->selkind == K_EDGE) {
+        subdivide_edges(c, cuts);
+        return;
+    }
+    fs = need_faces(c, "subdivide");
     n = cuts + 1;
     for (i = 0; i < fs.n; i++)
         if (m->fn[fs.a[i]] != 4) pl_fail(c, "topology", "subdivide works on quads; a selected face has %d sides", m->fn[fs.a[i]]);

@@ -81,7 +81,7 @@ static const opdef OPS[] = {
     {"inset", op_inset, 0, "inset faces", {{"thickness", T_NUM, PR, 0}, {"depth", T_NUM, 0, 0}, {"individual", T_BOOL, 0, 0}}},
     {"loopCut", op_loop_cut, 0, "cut quad rings", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0}, {"z", T_NUMS, 0, 0}, {"near", T_VEC3, 0, 0},
         {"cuts", T_INT, 0, 0}, {"selected", T_BOOL, 0, 0}}},
-    {"subdivide", op_subdivide, 0, "grid-split the selected faces", {{"cuts", T_INT, POS, 0}}},
+    {"subdivide", op_subdivide, 0, "grid-split the selected faces, or cut the selected edges", {{"cuts", T_INT, POS, 0}}},
     {"bevel", op_bevel, 0, "bevel the selected edges", {{"width", T_NUM, PR, 0}, {"segments", T_INT, 0, 0}, {"angle", T_NUM, 0, 0}}},
     {"bridge", op_bridge, 0, "connect two edge loops or two face regions", {{0, 0, 0, 0}}},
     {"fill", op_fill, 0, "close boundary loops with a face", {{0, 0, 0, 0}}},

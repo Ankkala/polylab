@@ -1,0 +1,12 @@
+plob3d 0.1
+# Conformance: subdivide with edges selected cuts points into them (the faces on them keep the
+# points as corners). A four-sided cone: one side edge cut twice, the base edges beside it once;
+# a side split at two of the points.
+add.cone segments: 4, radius: 1, depth: 2
+select.edges where: e => abs(e.a.x - 1) < 0.01 and abs(e.a.z + 1) < 0.01 and e.b.z > 0.9, expect: 1
+subdivide 2
+select.edges where: e => e.a.z < -0.9 and e.b.z < -0.9 and (e.a.x > 0.9 or e.b.x > 0.9), expect: 2
+subdivide
+select.verts where: v => abs(v.y - 0.5) < 0.01 or abs(v.z + 0.3333) < 0.01, expect: 2
+connect
+select.none
