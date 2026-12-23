@@ -161,6 +161,7 @@ static const opdef OPS[] = {
         {{"name", T_STR, POS, 0}, {"layers", T_STRS, 0, 0}, {"pixels", T_OUTLINES, 0, 0}, {"uv", T_OUTLINES, 0, 0}}},
     {"uv.layer", op_uv_layer, 0, "make a UV layer (a UV map) the one UV operations write", {{"name", T_STR, PR, 0}}},
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
+    {"uv.snap", op_uv_snap, 0, "snap UVs to the texture's pixels", {{"pixels", T_NUM, 0, 0}, {"round", T_ENUM, 0, "nearest|down"}}},
     {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
     {"uv.scale", op_uv_scale, 0, "scale UVs about the origin", {{"factor", T_NUM_OR_VEC2, PR, 0}}},
     {"uv.rotate", op_uv_rotate, 0, "rotate UVs about the origin (clockwise in the image)", {{"degrees", T_NUM, PR, 0}}},

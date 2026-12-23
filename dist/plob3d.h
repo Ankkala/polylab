@@ -1538,6 +1538,7 @@ PLOB_INTERNAL void op_instance(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_texture(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_uv_snap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_pack(pl_ctx *c, const value *a, const uint8_t *g);
@@ -6075,6 +6076,7 @@ static const opdef OPS[] = {
         {{"name", T_STR, POS, 0}, {"layers", T_STRS, 0, 0}, {"pixels", T_OUTLINES, 0, 0}, {"uv", T_OUTLINES, 0, 0}}},
     {"uv.layer", op_uv_layer, 0, "make a UV layer (a UV map) the one UV operations write", {{"name", T_STR, PR, 0}}},
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
+    {"uv.snap", op_uv_snap, 0, "snap UVs to the texture's pixels", {{"pixels", T_NUM, 0, 0}, {"round", T_ENUM, 0, "nearest|down"}}},
     {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
     {"uv.scale", op_uv_scale, 0, "scale UVs about the origin", {{"factor", T_NUM_OR_VEC2, PR, 0}}},
     {"uv.rotate", op_uv_rotate, 0, "rotate UVs about the origin (clockwise in the image)", {{"degrees", T_NUM, PR, 0}}},
@@ -9344,6 +9346,33 @@ void op_rotate_edge(pl_ctx *c, const value *a, const uint8_t *g) {
     sel_edges(m, A, out, np);
 }
 
+/* A face's saved corner attributes with one corner more, number n: the mean of the others. */
+static cattrs with_mean_corner(pl_arena *A, const cattrs *s) {
+    cattrs t = *s;
+    int n = s->n, k, j, l;
+    t.n = n + 1;
+    t.uv = PL_NEW(A, double, 2 * t.n);
+    t.col = PL_NEW(A, double, 4 * t.n);
+    t.luv = PL_NEW(A, double, 2 * t.n * (s->nuvl > 1 ? s->nuvl : 1));
+    for (j = 0; j < 2; j++) {
+        double sum = 0;
+        for (k = 0; k < n; k++) sum += t.uv[2 * k + j] = s->uv[2 * k + j];
+        t.uv[2 * n + j] = sum / n;
+    }
+    for (j = 0; j < 4; j++) {
+        double sum = 0;
+        for (k = 0; k < n; k++) sum += t.col[4 * k + j] = s->col[4 * k + j];
+        t.col[4 * n + j] = sum / n;
+    }
+    for (l = 1; l < s->nuvl; l++)
+        for (j = 0; j < 2; j++) {
+            double sum = 0;
+            for (k = 0; k < n; k++) sum += t.luv[2 * t.n * l + 2 * k + j] = s->luv[2 * n * l + 2 * k + j];
+            t.luv[2 * t.n * l + 2 * n + j] = sum / n;
+        }
+    return t;
+}
+
 void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
@@ -9352,8 +9381,9 @@ void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
     int i, k;
     memset(&out, 0, sizeof out);
     for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i], n = m->fn[f], ctr;
-        int *vs = PL_NEW(A, int, n), tri[3];
+        int f = fs.a[i], n = m->fn[f], ctr, nf;
+        int *vs = PL_NEW(A, int, n), tri[3], src[3];
+        cattrs s = mesh_save_cattrs(m, A, f), with = with_mean_corner(A, &s);
         v3 p = v3_add(mesh_face_center(m, f), v3_scale(mesh_face_normal(m, f), off));
         memcpy(vs, mesh_fverts(m, f), sizeof(int) * (size_t)n);
         ctr = mesh_add_vert(m, p);
@@ -9361,12 +9391,21 @@ void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
             tri[0] = ctr;
             tri[1] = vs[k];
             tri[2] = vs[(k + 1) % n];
-            iv_push(A, &out, mesh_add_face(m, tri, 3, f));
+            nf = mesh_add_face(m, tri, 3, f);
+            src[0] = n; /* the center, then the corners */
+            src[1] = k;
+            src[2] = (k + 1) % n;
+            mesh_put_cattrs(m, nf, &with, src);
+            iv_push(A, &out, nf);
         }
         tri[0] = ctr;
         tri[1] = vs[0];
         tri[2] = vs[1];
         mesh_set_face_verts(m, f, tri, 3);
+        src[0] = n;
+        src[1] = 0;
+        src[2] = 1;
+        mesh_put_cattrs(m, f, &with, src);
         iv_push(A, &out, f);
     }
     pl_sort_ints_asc(A, out.a, out.n);
@@ -14459,6 +14498,30 @@ void op_uv_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
             c->m.cuv[2 * ci] = u * co - v * s;
             c->m.cuv[2 * ci + 1] = u * s + v * co;
         }
+}
+
+/* uv.snap (spec/operations.md): UVs to a grid of the texture's pixels. The 1e-9 makes what is half (or
+ * whole) in the numbers written so, whichever side its binary64 value is on. */
+void op_uv_snap(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = uv_faces(c, "uv.snap");
+    double step = opt_num(c, "pixels", 1);
+    int down = !strcmp(opt_str(c, "round", "nearest"), "down"), i, k;
+    if (!(step > 0)) pl_fail(c, "arguments", "uv.snap: pixels: must be greater than 0");
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        if (tx < 0 || !c->textures[tx].w)
+            pl_fail(c, "arguments", "uv.snap needs the faces' material to have a texture with a declared size");
+        for (k = 0; k < 2 * m->fn[f]; k++) {
+            double *uv = &m->cuv[2 * m->fc[f] + k], size = k % 2 ? c->textures[tx].h : c->textures[tx].w, x = *uv * size / step, s;
+            if (down) s = dm_floor(x + 1e-9);
+            else {
+                s = dm_floor(dm_abs(x) + 0.5 + 1e-9);
+                if (x < 0) s = -s;
+            }
+            *uv = s * step / size;
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ fitting into a region */

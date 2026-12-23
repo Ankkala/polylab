@@ -1012,6 +1012,33 @@ void op_rotate_edge(pl_ctx *c, const value *a, const uint8_t *g) {
     sel_edges(m, A, out, np);
 }
 
+/* A face's saved corner attributes with one corner more, number n: the mean of the others. */
+static cattrs with_mean_corner(pl_arena *A, const cattrs *s) {
+    cattrs t = *s;
+    int n = s->n, k, j, l;
+    t.n = n + 1;
+    t.uv = PL_NEW(A, double, 2 * t.n);
+    t.col = PL_NEW(A, double, 4 * t.n);
+    t.luv = PL_NEW(A, double, 2 * t.n * (s->nuvl > 1 ? s->nuvl : 1));
+    for (j = 0; j < 2; j++) {
+        double sum = 0;
+        for (k = 0; k < n; k++) sum += t.uv[2 * k + j] = s->uv[2 * k + j];
+        t.uv[2 * n + j] = sum / n;
+    }
+    for (j = 0; j < 4; j++) {
+        double sum = 0;
+        for (k = 0; k < n; k++) sum += t.col[4 * k + j] = s->col[4 * k + j];
+        t.col[4 * n + j] = sum / n;
+    }
+    for (l = 1; l < s->nuvl; l++)
+        for (j = 0; j < 2; j++) {
+            double sum = 0;
+            for (k = 0; k < n; k++) sum += t.luv[2 * t.n * l + 2 * k + j] = s->luv[2 * n * l + 2 * k + j];
+            t.luv[2 * t.n * l + 2 * n + j] = sum / n;
+        }
+    return t;
+}
+
 void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
@@ -1020,8 +1047,9 @@ void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
     int i, k;
     memset(&out, 0, sizeof out);
     for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i], n = m->fn[f], ctr;
-        int *vs = PL_NEW(A, int, n), tri[3];
+        int f = fs.a[i], n = m->fn[f], ctr, nf;
+        int *vs = PL_NEW(A, int, n), tri[3], src[3];
+        cattrs s = mesh_save_cattrs(m, A, f), with = with_mean_corner(A, &s);
         v3 p = v3_add(mesh_face_center(m, f), v3_scale(mesh_face_normal(m, f), off));
         memcpy(vs, mesh_fverts(m, f), sizeof(int) * (size_t)n);
         ctr = mesh_add_vert(m, p);
@@ -1029,12 +1057,21 @@ void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
             tri[0] = ctr;
             tri[1] = vs[k];
             tri[2] = vs[(k + 1) % n];
-            iv_push(A, &out, mesh_add_face(m, tri, 3, f));
+            nf = mesh_add_face(m, tri, 3, f);
+            src[0] = n; /* the center, then the corners */
+            src[1] = k;
+            src[2] = (k + 1) % n;
+            mesh_put_cattrs(m, nf, &with, src);
+            iv_push(A, &out, nf);
         }
         tri[0] = ctr;
         tri[1] = vs[0];
         tri[2] = vs[1];
         mesh_set_face_verts(m, f, tri, 3);
+        src[0] = n;
+        src[1] = 0;
+        src[2] = 1;
+        mesh_put_cattrs(m, f, &with, src);
         iv_push(A, &out, f);
     }
     pl_sort_ints_asc(A, out.a, out.n);

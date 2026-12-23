@@ -1784,8 +1784,11 @@ The selection becomes (edge kind) the new edges.
 
 L = need faces. For each face f of L in order (n corners `c0 … c(n-1)`): append the vertex
 `center(f) + normal(f) * offset` (c); append the triangles `[c, c_k, c_(k+1 mod n)]` for
-k = 1 … n-1 with template f; f's corner list becomes `[c, c0, c1]`. The selection becomes the faces
-of L and all new faces. No groups.
+k = 1 … n-1 with template f; f's corner list becomes `[c, c0, c1]`. If f has UVs (and in every layer it
+has), the triangles keep them: a corner its own, the center the mean of f's corners' (their sum in
+corner order, per coordinate, divided by n), so the picture stays where it was as long as it is laid
+on f evenly. The same for f's colors. The selection becomes the faces of L and all new faces. No
+groups.
 
 ### circularize
 
@@ -2426,6 +2429,41 @@ the outline: map the triangles and the quads each with their own. The first corn
 starts at (`fan from:` and `uv.set fan: true` choose it; else as the operation that made the face left
 it). With `fan: true` the faces of L get *fan* too, and with mirror editing on their mirror faces (see
 `fan`). UVs of other layers stay.
+
+### uv.move, uv.scale, uv.rotate
+
+`uv.move offset`, `uv.scale factor`, `uv.rotate degrees`
+
+| op | parameter | type | flags |
+| --- | --- | --- | --- |
+| uv.move | offset | [u, v] | pos, req |
+| uv.scale | factor | number or [su, sv] | pos, req |
+| uv.rotate | degrees | number | pos, req |
+
+Every corner (u, v) of the faces of L, which must have UVs, becomes:
+
+- **uv.move**: `(u + du, v + dv)`;
+- **uv.scale**: `(u * su, v * sv)`, about the origin, the image's top-left corner (a number is both);
+- **uv.rotate**: with `(s, c) = sincosd(degrees)`, `(u * c - v * s, u * s + v * c)`: about the origin
+  too, clockwise as the image is seen.
+
+### uv.snap
+
+`uv.snap pixels:, round:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| pixels | number | 1 | |
+| round | one of `'nearest' \| 'down'` | `'nearest'` | |
+
+Snaps the UVs of the faces of L, which must have them, to the pixels of their texture (Blender's *Snap
+UVs to Pixels*): a small texture's texels then end at the faces' edges. `pixels` is the grid's step in
+pixels, above 0 (`arguments`). Each face's material needs a texture with a declared size W x H
+(`arguments`). Each coordinate u becomes `k * pixels / W`, v with H, where for `x = u * W / pixels`:
+
+- `'nearest'`: `k = floor(abs(x) + 0.5 + 1e-9)`, negated when x < 0, as `snap` rounds;
+- `'down'`: `k = floor(x + 1e-9)`: towards the image's top left, as an old tool that kept whole pixels
+  did.
 
 ### uv.unwrap
 

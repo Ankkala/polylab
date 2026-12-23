@@ -515,6 +515,68 @@ static void test_primitive_material(void) {
     plob_program_free(q);
 }
 
+/* poke: the triangles keep the face's UVs, in every layer, and colors, the center their mean */
+static void test_poke_uvs(void) {
+    static const char *src = "plob3d 0.1\nadd.plane size: 2\nuv.reset uv: [[0, 1], [1, 1], [1, 0.5], [0, 0]]\nuv.layer 'b'\n"
+                             "uv.reset uv: [[0, 0], [4, 0], [4, 4], [0, 4]]\npaint [0.5, 0.25, 1]\npoke 0.5\n";
+    plob_program *p = plob_load(src, strlen(src), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+    plob_mesh m;
+    int f, bad = 0;
+    plob_result_mesh(r, &m);
+    for (f = 0; f < m.nfaces; f++) {
+        int c = m.face_start[f];
+        bad += m.face_size[f] != 3 || m.face_uv_layers[f] != 2 || !(m.face_flags[f] & PLOB_FACE_HAS_UV) || !(m.face_flags[f] & PLOB_FACE_HAS_COLOR) ||
+               m.corner_uvs[2 * c] != 0.5 || m.corner_uvs[2 * c + 1] != 0.625 || m.corner_uv_layers[1][2 * c] != 2 || m.corner_uv_layers[1][2 * c + 1] != 2 ||
+               m.corner_colors[4 * c] != 0.5 || m.corner_colors[4 * c + 1] != 0.25 || m.corner_colors[4 * c + 2] != 1;
+    }
+    /* the third corner of a new triangle is the corner after its second */
+    bad += m.nfaces != 4 || m.corner_uvs[2 * m.face_start[1] + 2] != 1 || m.corner_uvs[2 * m.face_start[1] + 5] != 0.5;
+    if (!plob_result_ok(r) || bad) {
+        printf("FAIL poke with UVs: ok %d, %d faces, %d wrong\n", plob_result_ok(r), m.nfaces, bad);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
+/* uv.snap: to the nearest pixel, halves away from zero, or down */
+static void test_uv_snap(void) {
+#define PAGE "plob3d 0.1\ntexture 't', size: [8, 4]\nmaterial.define 'm', texture: 't'\nadd.face [[0, 0, 0], [1, 0, 0], [0, 1, 0]], material: 'm'\n"
+    static const struct {
+        const char *step;
+        double uv[6]; /* in pixels */
+    } cases[] = {
+        {"uv.snap\n", {2, 1, -2, 4, 5, 0}},
+        {"uv.snap round: 'down'\n", {1, 0, -2, 3, 5, -1}},
+        {"uv.snap pixels: 2\n", {2, 0, -2, 4, 6, 0}},
+        {"uv.snap pixels: 0.5\n", {1.5, 0.5, -1.5, 3.5, 5, 0}},
+    };
+    int i, k;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        char src[600];
+        plob_program *p;
+        plob_result *r;
+        plob_mesh m;
+        int bad = 0;
+        snprintf(src, sizeof src, PAGE "uv.reset pixels: [[1.5, 0.5], [-1.5, 3.5], [5, -0.2]]\n%s", cases[i].step);
+        p = plob_load(src, strlen(src), "t.plob");
+        r = plob_run(p, PLOB_ALL_STEPS);
+        plob_result_mesh(r, &m);
+        for (k = 0; k < 6 && plob_result_ok(r); k++) bad += m.corner_uvs[k] != cases[i].uv[k] / (k % 2 ? 4 : 8);
+        if (!plob_result_ok(r) || bad) {
+            printf("FAIL %s: ok %d, %d coordinates off\n", cases[i].step, plob_result_ok(r), bad);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    expect_error("uv.snap without UVs", PAGE "uv.snap\n", "uv-missing", 5);
+    expect_error("uv.snap without a texture", "plob3d 0.1\nadd.plane\nuv.planar\nuv.snap\n", "arguments", 4);
+    expect_error("uv.snap on no grid", PAGE "uv.reset pixels: [[0, 0], [1, 0], [0, 1]]\nuv.snap pixels: 0\n", "arguments", 6);
+#undef PAGE
+}
+
 /* dissolve: which corners go, and when the merged face keeps the UVs and colors (spec/operations.md) */
 static void test_dissolve(void) {
 #define TWO "plob3d 0.1\nadd.plane size: [2, 1]\nloopCut x: 0\nselect.all\n"
@@ -1201,6 +1263,8 @@ int main(void) {
     test_subdivide_edges();
     test_delete_uv_layers();
     test_dissolve();
+    test_uv_snap();
+    test_poke_uvs();
     test_primitive_material();
     test_marker_props();
     test_fan();

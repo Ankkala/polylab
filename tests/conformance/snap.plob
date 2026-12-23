@@ -10,3 +10,17 @@ add.uvSphere segments: 8, rings: 4, radius: 1.7, at: [0, 6, 0], tag: 'ball'
 symmetry 'x'
 select.verts tag: 'ball', where: v => v.x > 0.1
 snap 0.25
+
+# UVs on whole pixels, after a poke put a corner between them.
+symmetry 'none'
+texture 'page', file: 'images/colors16.png', size: [16, 16]
+material.define 'page', texture: 'page'
+add.face [[-1, 0, 8], [1, 0, 8], [1, 0, 10], [-1, 0, 10]], tag: 'card', material: 'page'
+uv.reset pixels: [[1, 14], [12, 14], [12, 3], [1, 3]]
+poke 0.3
+uv.snap round: 'down'
+duplicate
+move [3, 0, 0]
+uv.rotate 10
+uv.snap pixels: 2
+select.none

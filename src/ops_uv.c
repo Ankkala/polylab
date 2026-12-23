@@ -277,6 +277,30 @@ void op_uv_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
         }
 }
 
+/* uv.snap (spec/operations.md): UVs to a grid of the texture's pixels. The 1e-9 makes what is half (or
+ * whole) in the numbers written so, whichever side its binary64 value is on. */
+void op_uv_snap(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = uv_faces(c, "uv.snap");
+    double step = opt_num(c, "pixels", 1);
+    int down = !strcmp(opt_str(c, "round", "nearest"), "down"), i, k;
+    if (!(step > 0)) pl_fail(c, "arguments", "uv.snap: pixels: must be greater than 0");
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        if (tx < 0 || !c->textures[tx].w)
+            pl_fail(c, "arguments", "uv.snap needs the faces' material to have a texture with a declared size");
+        for (k = 0; k < 2 * m->fn[f]; k++) {
+            double *uv = &m->cuv[2 * m->fc[f] + k], size = k % 2 ? c->textures[tx].h : c->textures[tx].w, x = *uv * size / step, s;
+            if (down) s = dm_floor(x + 1e-9);
+            else {
+                s = dm_floor(dm_abs(x) + 0.5 + 1e-9);
+                if (x < 0) s = -s;
+            }
+            *uv = s * step / size;
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ fitting into a region */
 
 /* Map the selected faces' UVs (projected first unless project: 'none') onto a rectangle of the
