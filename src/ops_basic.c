@@ -120,21 +120,74 @@ void op_symmetry(pl_ctx *c, const value *a, const uint8_t *g) {
     c->sym_at = c->sym_axis >= 0 ? opt_num(c, "at", 0) : 0;
 }
 
+/* A property's value for the result (spec/operations.md, marker), copied to c->keep. */
+static void prop_value(pl_ctx *c, const value *v, int depth, int *count, plob_value *out) {
+    plob_value *items = NULL;
+    int i, j, n = v->k == V_LIST ? v->u.l->n : v->k == V_REC ? v->u.r->n : 0;
+    memset(out, 0, sizeof *out);
+    if (++*count > 4096) pl_fail(c, "arguments", "props: more than 4096 values");
+    switch (v->k) {
+    case V_NUM:
+        out->kind = PLOB_VALUE_NUMBER;
+        out->number = v->u.n;
+        return;
+    case V_BOOL:
+        out->kind = PLOB_VALUE_BOOL;
+        out->number = v->u.b ? 1 : 0;
+        return;
+    case V_STR:
+        out->kind = PLOB_VALUE_STRING;
+        out->string = pl_strndup(&c->keep, v->u.s, strlen(v->u.s));
+        return;
+    case V_LIST: out->kind = PLOB_VALUE_LIST; break;
+    case V_REC: out->kind = PLOB_VALUE_RECORD; break;
+    default: pl_fail(c, "arguments", "props: a property is a number, a boolean, a string, or a list or record of them");
+    }
+    if (depth > 16) pl_fail(c, "arguments", "props: lists and records nested more than 16 deep");
+    if (n > 4096 - *count) pl_fail(c, "arguments", "props: more than 4096 values");
+    items = PL_NEW(&c->keep, plob_value, n + 1);
+    out->count = n;
+    out->items = items;
+    if (v->k == V_LIST) {
+        for (i = 0; i < n; i++) prop_value(c, &v->u.l->items[i], depth + 1, count, &items[i]);
+    } else {
+        const char **keys = PL_NEW(&c->keep, const char *, n + 1);
+        int *order = PL_NEW(&c->scratch, int, n + 1);
+        for (i = 0; i < n; i++) { /* by name (insertion: records are short) */
+            for (j = i; j > 0 && strcmp(v->u.r->keys[i], v->u.r->keys[order[j - 1]]) < 0; j--) order[j] = order[j - 1];
+            order[j] = i;
+        }
+        for (i = 0; i < n; i++) {
+            keys[i] = pl_strndup(&c->keep, v->u.r->keys[order[i]], strlen(v->u.r->keys[order[i]]));
+            prop_value(c, &v->u.r->vals[order[i]], depth + 1, count, &items[i]);
+        }
+        out->keys = keys;
+    }
+}
+
 void op_marker(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *at = opt(c, "at");
     const value *dir = opt(c, "dir");
+    const value *props = opt(c, "props");
+    plob_value *pv = NULL;
     marker *mk;
     int i;
     const char *name = opt_str(c, "name", "");
     for (i = 0; i < c->nmarkers; i++)
         if (c->markers[i].obj == c->curobj && !strcmp(c->markers[i].name, name))
             pl_fail(c, "redefined", "object '%s' already has a marker '%s'", c->objs[c->curobj].name, name);
+    if (props) {
+        int count = 0;
+        pv = PL_NEW(&c->keep, plob_value, 1);
+        prop_value(c, props, 1, &count, pv);
+    }
     PL_ARENA_RESERVE(&c->keep, marker, c->markers, c->capmarkers, c->nmarkers + 1);
     mk = &c->markers[c->nmarkers++];
     mk->name = pl_strndup(&c->keep, name, strlen(name));
     mk->at = at->k == V_STR ? c->cursor : av_vec3(at);
     mk->dir = dir ? av_dir(dir) : V3(0, 0, 0);
     mk->obj = c->curobj;
+    mk->props = pv;
 }
 
 void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g) {

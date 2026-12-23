@@ -28,7 +28,8 @@ itself (`plob_png_decode`, also available to you), so every platform gets the sa
 | the polygons as modeled | `plob_result_mesh` |
 | materials | `plob_mesh.face_material` + `plob_result_material` (color, metallic, roughness, emission, texture name) |
 | parts (hull, turret, wheel) | tags: `plob_result_face_has_tag(r, face, tag)`. Use `tri_face` to split triangles into parts. |
-| attachment points (turret pivot, muzzles, exhausts, lights) | markers: `plob_result_marker` → name, position, direction |
+| attachment points (turret pivot, muzzles, exhausts, lights) | markers: `plob_result_marker` → name, position, direction, properties |
+| the model's own data for the game (what an emitter emits, a light's color) | marker properties: `marker 'smoke', at: ..., props: { rate: 15 }`, read with `plob_value_get(marker.props, "rate")` |
 | hard edges for outlines or effects | `plob_result_edge_flags` (sharp, seam, crease) |
 
 A typical vehicle tags its moving parts (`tag: 'turret'`) and places a marker at each pivot. The

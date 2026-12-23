@@ -171,7 +171,12 @@ u32  bake count
                   f64 sunAngle, f64 aoDistance, u32 samples, u32 supersample,
                   f64 cage, f64 reach, u32 padding, u32 seed low 32 bits, u32 seed high
                   32 bits, u32 floor, f64 range lo, f64 range hi
+     then, per marker that has properties: u32 marker index, value (the record)
 ```
+
+A `value` is a u32 kind, then: 1, a number: f64; 2, a boolean: u32 (0 or 1); 3, a string: str; 4, a
+list: u32 count, then its values; 5, a record: u32 count, then per entry, in strcmp order of the
+names: str name, value.
 
 The selection, the cursor, groups and diagnostics aren't part of the result. Neither is the
 content of image and material files: the result covers their paths (and a material's params),
@@ -182,4 +187,4 @@ does to the model (its tile, in world-space UVs) is in the result like any other
 
 The reference CLI writes Wavefront OBJ and binary glTF. Both are converted to Y up with
 (x, y, z) → (x, z, −y), and glTF positions and normals are stored as 32-bit floats. Markers
-become named empty nodes in glTF. These conversions aren't part of the format.
+become named empty nodes in glTF, their properties the node's `extras`. These conversions aren't part of the format.

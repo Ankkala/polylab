@@ -454,6 +454,23 @@ static void append_mesh(import_ctx *I, const mesh *m, const double *M, int *adde
     (void)v0;
 }
 
+/* Property values (a marker's), copied to an arena. */
+static const plob_value *copy_value(pl_arena *A, const plob_value *v, int n) {
+    plob_value *o = PL_NEW(A, plob_value, n + 1);
+    int i, j;
+    for (i = 0; i < n; i++) {
+        o[i] = v[i];
+        if (v[i].string) o[i].string = pl_strndup(A, v[i].string, strlen(v[i].string));
+        if (v[i].kind == PLOB_VALUE_LIST || v[i].kind == PLOB_VALUE_RECORD) o[i].items = copy_value(A, v[i].items, v[i].count);
+        if (v[i].keys) {
+            const char **keys = PL_NEW(A, const char *, v[i].count + 1);
+            for (j = 0; j < v[i].count; j++) keys[j] = pl_strndup(A, v[i].keys[j], strlen(v[i].keys[j]));
+            o[i].keys = keys;
+        }
+    }
+    return o;
+}
+
 /* Append the referenced run's objects (all exported ones, or the one named) under M, instances
  * within it flattened into geometry; their markers come along (a nested instance's under its
  * name: `lower.top`). */
@@ -499,6 +516,7 @@ static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const
             nm->name = mname;
             nm->obj = c->curobj;
             nm->at = xf_point(M, mk->at);
+            nm->props = mk->props ? copy_value(&c->keep, mk->props, 1) : NULL;
             nm->dir = v3_norm(V3(M[0] * mk->dir.x + M[1] * mk->dir.y + M[2] * mk->dir.z, M[4] * mk->dir.x + M[5] * mk->dir.y + M[6] * mk->dir.z,
                                  M[8] * mk->dir.x + M[9] * mk->dir.y + M[10] * mk->dir.z));
         }

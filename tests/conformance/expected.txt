@@ -15,6 +15,7 @@ c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob
 dd86d65d906c2329  tests/conformance/language.plob
 bbc13b096df97fa3  tests/conformance/loopcut.plob
+7f25e39d4bb274e3  tests/conformance/markerprops.plob
 9d41690c97d46468  tests/conformance/matbake.plob
 5e1c35278da64476  tests/conformance/matfile.plob
 b23f5bc3ecb259cd  tests/conformance/matimport.plob

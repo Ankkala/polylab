@@ -1,0 +1,10 @@
+plob3d 0.1
+# Properties on markers: every kind of value, names in any order, and those an import brings.
+add.cube
+marker 'plain', at: [0, 0, 1]
+marker 'empty', at: [0, 0, 1], props: {}
+let base = { zeta: 1, alpha: 'first', Beta: true }
+marker 'mixed', at: 'cursor', dir: [1, 1, 0], props: { list: [1, 'two', [3, false], { four: 4 }], number: -0.125,
+    record: base, empty: [], text: 'päron' }
+marker 'computed', at: [1, 0, 0], props: { steps: map(range(4), k => k * k / 2), size: [4.5, 2] * 10 }
+object 'lamp', import: 'props/lamp.plob', at: [2, 0, 0.5], rotate: [0, 90, 0], scale: 2, params: { watts: 75 }

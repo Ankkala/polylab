@@ -274,12 +274,26 @@ enum { PLOB_EDGE_SHARP = 1, PLOB_EDGE_SEAM = 2, PLOB_EDGE_CREASE = 4 };
 PLOB_API uint32_t plob_result_edge_flags(const plob_result *r, int a, int b);
 PLOB_API uint32_t plob_result_object_edge_flags(const plob_result *r, int obj, int a, int b);
 
+/* A property's value: a tree, as JSON's. */
+enum { PLOB_VALUE_NUMBER = 1, PLOB_VALUE_BOOL = 2, PLOB_VALUE_STRING = 3, PLOB_VALUE_LIST = 4, PLOB_VALUE_RECORD = 5 };
+typedef struct plob_value {
+    int kind;                  /* PLOB_VALUE_* */
+    double number;             /* NUMBER; a BOOL's 0 or 1 */
+    const char *string;        /* STRING, else NULL */
+    int count;                 /* LIST, RECORD: how many items */
+    const struct plob_value *items;
+    const char *const *keys;   /* RECORD: the items' names, in strcmp order; else NULL */
+} plob_value;
+/* A record's value of that name, or NULL (also when record is NULL or no record). */
+PLOB_API const plob_value *plob_value_get(const plob_value *record, const char *key);
+
 /* Markers: named points (attachment points, pivots). */
 typedef struct plob_marker {
     const char *name;
     int object;                /* the object it belongs to (index), or -1 if that object is empty */
     double at[3];
     double dir[3];             /* unit, or zero when not given */
+    const plob_value *props;   /* its properties (`props:`), a RECORD, or NULL */
 } plob_marker;
 PLOB_API int plob_result_marker_count(const plob_result *r);
 PLOB_API plob_marker plob_result_marker(const plob_result *r, int i);

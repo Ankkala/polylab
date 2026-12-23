@@ -836,7 +836,16 @@ plob_marker plob_result_marker(const plob_result *r, int i) {
     mk.dir[0] = s->dir.x;
     mk.dir[1] = s->dir.y;
     mk.dir[2] = s->dir.z;
+    mk.props = s->props;
     return mk;
+}
+
+const plob_value *plob_value_get(const plob_value *record, const char *key) {
+    int i;
+    if (!record || record->kind != PLOB_VALUE_RECORD) return NULL;
+    for (i = 0; i < record->count; i++)
+        if (!strcmp(record->keys[i], key)) return &record->items[i];
+    return NULL;
 }
 
 static const double *object_corner_normals(plob_result *r, int k) {
@@ -864,6 +873,21 @@ const double *plob_result_object_corner_normals(plob_result *r, int i) {
 }
 
 /* ------------------------------------------------------------------ canonical hash */
+
+static void hash_value(pl_hash *h, const plob_value *v) {
+    int i;
+    ph_u32(h, (uint32_t)v->kind);
+    if (v->kind == PLOB_VALUE_NUMBER) ph_f64(h, v->number);
+    else if (v->kind == PLOB_VALUE_BOOL) ph_u32(h, v->number != 0);
+    else if (v->kind == PLOB_VALUE_STRING) ph_str(h, v->string);
+    else {
+        ph_u32(h, (uint32_t)v->count);
+        for (i = 0; i < v->count; i++) {
+            if (v->keys) ph_str(h, v->keys[i]);
+            hash_value(h, &v->items[i]);
+        }
+    }
+}
 
 static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
     int i;
@@ -1206,6 +1230,11 @@ const char *plob_result_hash(plob_result *r) {
     }
     ph_u32(&h, (uint32_t)c->nbakes);
     for (i = 0; i < c->nbakes; i++) hash_bake(&h, c, &c->bakes[i]);
+    for (i = 0; i < c->nmarkers; i++)
+        if (c->markers[i].props) {
+            ph_u32(&h, (uint32_t)i);
+            hash_value(&h, c->markers[i].props);
+        }
     for (i = 0; i < 16; i++) r->hash[i] = hexd[(h.h >> (60 - 4 * i)) & 15];
     r->hash[16] = 0;
     return r->hash;

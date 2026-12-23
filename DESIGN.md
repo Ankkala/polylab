@@ -25,7 +25,7 @@ Changes:
 | materialab textures (GLSL) | material files (`.plobmat`), evaluated by the library | the same pixels on every platform, without a GPU; see Materials |
 | baking | `bake` steps, computed by the library | the same pixels for every consumer; see Texturing and baking |
 | decals, show film | out of scope for 0.1 | game assets first. These can come back as separate layers later |
-| — | `marker` points | the game needs attachment points (turret pivot, muzzles, exhausts) |
+| — | `marker` points | the game needs attachment points (turret pivot, muzzles, exhausts), with properties for what isn't geometry (Blender's custom properties, glTF's `extras`): the format carries them without giving them a meaning |
 
 ## Determinism
 

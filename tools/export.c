@@ -853,6 +853,7 @@ typedef struct gnode {
     double m[16];          /* column-major */
     int has_t;
     double t[3];
+    const plob_value *props; /* a marker's */
     int *kids, nkids, capkids;
 } gnode;
 
@@ -932,6 +933,27 @@ static void gl_matrix(const double *M, double *out) {
         for (j = 0; j < 4; j++) out[4 * j + i] = B[4 * i + j];
 }
 
+/* A marker's properties as JSON (glTF's extras). */
+static void put_value(buf *b, const plob_value *v) {
+    int i;
+    switch (v->kind) {
+    case PLOB_VALUE_NUMBER: putf(b, "%.17g", v->number); break;
+    case PLOB_VALUE_BOOL: putf(b, "%s", v->number != 0 ? "true" : "false"); break;
+    case PLOB_VALUE_STRING: put_str(b, v->string); break;
+    default:
+        putf(b, "%s", v->keys ? "{" : "[");
+        for (i = 0; i < v->count; i++) {
+            if (i) putf(b, ",");
+            if (v->keys) {
+                put_str(b, v->keys[i]);
+                putf(b, ":");
+            }
+            put_value(b, &v->items[i]);
+        }
+        putf(b, "%s", v->keys ? "}" : "]");
+    }
+}
+
 /* The nodes of a model's exported objects under parent: meshes (written once per model), and
  * instances as nodes with their matrix over the nodes of the model they place. Markers of
  * placed models come along (the root's are added by write_glb). */
@@ -962,6 +984,7 @@ static void gl_model_nodes(glb *g, gtree *T, plob_result *r, const char *model, 
         plob_marker mk = plob_result_marker(r, i);
         int nd = gt_node(T, mk.name);
         T->n[nd].has_t = 1;
+        T->n[nd].props = mk.props;
         conv(mk.at, T->n[nd].t);
         gt_kid(T, parent, nd);
     }
@@ -981,6 +1004,7 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
         plob_marker mk = plob_result_marker(r, i);
         int nd = gt_node(&T, mk.name);
         T.n[nd].has_t = 1;
+        T.n[nd].props = mk.props;
         conv(mk.at, T.n[nd].t);
         gt_kid(&T, root, nd);
     }
@@ -1002,6 +1026,10 @@ static int write_glb(plob_result *r, const char *model, const char *path) {
             putf(&js, "]");
         }
         if (n->has_t) putf(&js, ",\"translation\":[%.9g,%.9g,%.9g]", n->t[0], n->t[1], n->t[2]);
+        if (n->props) {
+            putf(&js, ",\"extras\":");
+            put_value(&js, n->props);
+        }
         if (n->nkids) {
             putf(&js, ",\"children\":[");
             for (k = 0; k < n->nkids; k++) putf(&js, "%s%d", k ? "," : "", n->kids[k]);

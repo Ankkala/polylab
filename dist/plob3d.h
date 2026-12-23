@@ -284,12 +284,26 @@ enum { PLOB_EDGE_SHARP = 1, PLOB_EDGE_SEAM = 2, PLOB_EDGE_CREASE = 4 };
 PLOB_API uint32_t plob_result_edge_flags(const plob_result *r, int a, int b);
 PLOB_API uint32_t plob_result_object_edge_flags(const plob_result *r, int obj, int a, int b);
 
+/* A property's value: a tree, as JSON's. */
+enum { PLOB_VALUE_NUMBER = 1, PLOB_VALUE_BOOL = 2, PLOB_VALUE_STRING = 3, PLOB_VALUE_LIST = 4, PLOB_VALUE_RECORD = 5 };
+typedef struct plob_value {
+    int kind;                  /* PLOB_VALUE_* */
+    double number;             /* NUMBER; a BOOL's 0 or 1 */
+    const char *string;        /* STRING, else NULL */
+    int count;                 /* LIST, RECORD: how many items */
+    const struct plob_value *items;
+    const char *const *keys;   /* RECORD: the items' names, in strcmp order; else NULL */
+} plob_value;
+/* A record's value of that name, or NULL (also when record is NULL or no record). */
+PLOB_API const plob_value *plob_value_get(const plob_value *record, const char *key);
+
 /* Markers: named points (attachment points, pivots). */
 typedef struct plob_marker {
     const char *name;
     int object;                /* the object it belongs to (index), or -1 if that object is empty */
     double at[3];
     double dir[3];             /* unit, or zero when not given */
+    const plob_value *props;   /* its properties (`props:`), a RECORD, or NULL */
 } plob_marker;
 PLOB_API int plob_result_marker_count(const plob_result *r);
 PLOB_API plob_marker plob_result_marker(const plob_result *r, int i);
@@ -1108,6 +1122,7 @@ typedef struct marker {
     const char *name;
     v3 at, dir;
     int obj;              /* the object it belongs to (c->objs index) */
+    const plob_value *props; /* a record, or NULL */
 } marker;
 
 typedef struct matdef {
@@ -5906,7 +5921,8 @@ static const opdef OPS[] = {
     {"seed", op_seed, 0, "seed for the random operations that follow", {{"value", T_INT, PR, 0}}},
     {"symmetry", op_symmetry, 0, "mirror editing on or off: transforms also move the mirror-image vertices",
         {{"axis", T_ENUM, PR, "x|y|z|none"}, {"at", T_NUM, 0, 0}}},
-    {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0}}},
+    {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0},
+        {"props", T_REC, 0, 0}}},
     {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0},
         {"import", T_PATH, 0, 0}, {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"scale", T_NUM_OR_VEC3, 0, 0}, {"prefix", T_STR, 0, 0},
         {"params", T_REC, 0, 0}}},
@@ -6968,7 +6984,16 @@ plob_marker plob_result_marker(const plob_result *r, int i) {
     mk.dir[0] = s->dir.x;
     mk.dir[1] = s->dir.y;
     mk.dir[2] = s->dir.z;
+    mk.props = s->props;
     return mk;
+}
+
+const plob_value *plob_value_get(const plob_value *record, const char *key) {
+    int i;
+    if (!record || record->kind != PLOB_VALUE_RECORD) return NULL;
+    for (i = 0; i < record->count; i++)
+        if (!strcmp(record->keys[i], key)) return &record->items[i];
+    return NULL;
 }
 
 static const double *object_corner_normals(plob_result *r, int k) {
@@ -6996,6 +7021,21 @@ const double *plob_result_object_corner_normals(plob_result *r, int i) {
 }
 
 /* ------------------------------------------------------------------ canonical hash */
+
+static void hash_value(pl_hash *h, const plob_value *v) {
+    int i;
+    ph_u32(h, (uint32_t)v->kind);
+    if (v->kind == PLOB_VALUE_NUMBER) ph_f64(h, v->number);
+    else if (v->kind == PLOB_VALUE_BOOL) ph_u32(h, v->number != 0);
+    else if (v->kind == PLOB_VALUE_STRING) ph_str(h, v->string);
+    else {
+        ph_u32(h, (uint32_t)v->count);
+        for (i = 0; i < v->count; i++) {
+            if (v->keys) ph_str(h, v->keys[i]);
+            hash_value(h, &v->items[i]);
+        }
+    }
+}
 
 static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
     int i;
@@ -7338,6 +7378,11 @@ const char *plob_result_hash(plob_result *r) {
     }
     ph_u32(&h, (uint32_t)c->nbakes);
     for (i = 0; i < c->nbakes; i++) hash_bake(&h, c, &c->bakes[i]);
+    for (i = 0; i < c->nmarkers; i++)
+        if (c->markers[i].props) {
+            ph_u32(&h, (uint32_t)i);
+            hash_value(&h, c->markers[i].props);
+        }
     for (i = 0; i < 16; i++) r->hash[i] = hexd[(h.h >> (60 - 4 * i)) & 15];
     r->hash[16] = 0;
     return r->hash;
@@ -9723,21 +9768,74 @@ void op_symmetry(pl_ctx *c, const value *a, const uint8_t *g) {
     c->sym_at = c->sym_axis >= 0 ? opt_num(c, "at", 0) : 0;
 }
 
+/* A property's value for the result (spec/operations.md, marker), copied to c->keep. */
+static void prop_value(pl_ctx *c, const value *v, int depth, int *count, plob_value *out) {
+    plob_value *items = NULL;
+    int i, j, n = v->k == V_LIST ? v->u.l->n : v->k == V_REC ? v->u.r->n : 0;
+    memset(out, 0, sizeof *out);
+    if (++*count > 4096) pl_fail(c, "arguments", "props: more than 4096 values");
+    switch (v->k) {
+    case V_NUM:
+        out->kind = PLOB_VALUE_NUMBER;
+        out->number = v->u.n;
+        return;
+    case V_BOOL:
+        out->kind = PLOB_VALUE_BOOL;
+        out->number = v->u.b ? 1 : 0;
+        return;
+    case V_STR:
+        out->kind = PLOB_VALUE_STRING;
+        out->string = pl_strndup(&c->keep, v->u.s, strlen(v->u.s));
+        return;
+    case V_LIST: out->kind = PLOB_VALUE_LIST; break;
+    case V_REC: out->kind = PLOB_VALUE_RECORD; break;
+    default: pl_fail(c, "arguments", "props: a property is a number, a boolean, a string, or a list or record of them");
+    }
+    if (depth > 16) pl_fail(c, "arguments", "props: lists and records nested more than 16 deep");
+    if (n > 4096 - *count) pl_fail(c, "arguments", "props: more than 4096 values");
+    items = PL_NEW(&c->keep, plob_value, n + 1);
+    out->count = n;
+    out->items = items;
+    if (v->k == V_LIST) {
+        for (i = 0; i < n; i++) prop_value(c, &v->u.l->items[i], depth + 1, count, &items[i]);
+    } else {
+        const char **keys = PL_NEW(&c->keep, const char *, n + 1);
+        int *order = PL_NEW(&c->scratch, int, n + 1);
+        for (i = 0; i < n; i++) { /* by name (insertion: records are short) */
+            for (j = i; j > 0 && strcmp(v->u.r->keys[i], v->u.r->keys[order[j - 1]]) < 0; j--) order[j] = order[j - 1];
+            order[j] = i;
+        }
+        for (i = 0; i < n; i++) {
+            keys[i] = pl_strndup(&c->keep, v->u.r->keys[order[i]], strlen(v->u.r->keys[order[i]]));
+            prop_value(c, &v->u.r->vals[order[i]], depth + 1, count, &items[i]);
+        }
+        out->keys = keys;
+    }
+}
+
 void op_marker(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *at = opt(c, "at");
     const value *dir = opt(c, "dir");
+    const value *props = opt(c, "props");
+    plob_value *pv = NULL;
     marker *mk;
     int i;
     const char *name = opt_str(c, "name", "");
     for (i = 0; i < c->nmarkers; i++)
         if (c->markers[i].obj == c->curobj && !strcmp(c->markers[i].name, name))
             pl_fail(c, "redefined", "object '%s' already has a marker '%s'", c->objs[c->curobj].name, name);
+    if (props) {
+        int count = 0;
+        pv = PL_NEW(&c->keep, plob_value, 1);
+        prop_value(c, props, 1, &count, pv);
+    }
     PL_ARENA_RESERVE(&c->keep, marker, c->markers, c->capmarkers, c->nmarkers + 1);
     mk = &c->markers[c->nmarkers++];
     mk->name = pl_strndup(&c->keep, name, strlen(name));
     mk->at = at->k == V_STR ? c->cursor : av_vec3(at);
     mk->dir = dir ? av_dir(dir) : V3(0, 0, 0);
     mk->obj = c->curobj;
+    mk->props = pv;
 }
 
 void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -19989,6 +20087,23 @@ static void append_mesh(import_ctx *I, const mesh *m, const double *M, int *adde
     (void)v0;
 }
 
+/* Property values (a marker's), copied to an arena. */
+static const plob_value *copy_value(pl_arena *A, const plob_value *v, int n) {
+    plob_value *o = PL_NEW(A, plob_value, n + 1);
+    int i, j;
+    for (i = 0; i < n; i++) {
+        o[i] = v[i];
+        if (v[i].string) o[i].string = pl_strndup(A, v[i].string, strlen(v[i].string));
+        if (v[i].kind == PLOB_VALUE_LIST || v[i].kind == PLOB_VALUE_RECORD) o[i].items = copy_value(A, v[i].items, v[i].count);
+        if (v[i].keys) {
+            const char **keys = PL_NEW(A, const char *, v[i].count + 1);
+            for (j = 0; j < v[i].count; j++) keys[j] = pl_strndup(A, v[i].keys[j], strlen(v[i].keys[j]));
+            o[i].keys = keys;
+        }
+    }
+    return o;
+}
+
 /* Append the referenced run's objects (all exported ones, or the one named) under M, instances
  * within it flattened into geometry; their markers come along (a nested instance's under its
  * name: `lower.top`). */
@@ -20034,6 +20149,7 @@ static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const
             nm->name = mname;
             nm->obj = c->curobj;
             nm->at = xf_point(M, mk->at);
+            nm->props = mk->props ? copy_value(&c->keep, mk->props, 1) : NULL;
             nm->dir = v3_norm(V3(M[0] * mk->dir.x + M[1] * mk->dir.y + M[2] * mk->dir.z, M[4] * mk->dir.x + M[5] * mk->dir.y + M[6] * mk->dir.z,
                                  M[8] * mk->dir.x + M[9] * mk->dir.y + M[10] * mk->dir.z));
         }

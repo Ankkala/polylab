@@ -426,6 +426,70 @@ static void test_delete_uv_layers(void) {
     plob_program_free(p);
 }
 
+/* A property as text, to compare: numbers %g, true/false, strings as they are, [ ] and { }. */
+static void prop_text(const plob_value *v, char *out, size_t cap) {
+    size_t n = strlen(out);
+    int i;
+    if (v->kind == PLOB_VALUE_NUMBER) snprintf(out + n, cap - n, "%g", v->number);
+    else if (v->kind == PLOB_VALUE_BOOL) snprintf(out + n, cap - n, "%s", v->number != 0 ? "true" : "false");
+    else if (v->kind == PLOB_VALUE_STRING) snprintf(out + n, cap - n, "%s", v->string);
+    else {
+        snprintf(out + n, cap - n, "%s", v->keys ? "{" : "[");
+        for (i = 0; i < v->count; i++) {
+            n = strlen(out);
+            snprintf(out + n, cap - n, "%s%s%s", i ? "," : "", v->keys ? v->keys[i] : "", v->keys ? ":" : "");
+            prop_text(&v->items[i], out, cap);
+        }
+        n = strlen(out);
+        snprintf(out + n, cap - n, "%s", v->keys ? "}" : "]");
+    }
+}
+
+/* marker props: the values, in order of their names, and what can't be one */
+static void test_marker_props(void) {
+    static const struct {
+        const char *props, *want;
+    } cases[] = {
+        {"{}", "{}"},
+        {"{ rate: 15, size: [4.5, 2] }", "{rate:15,size:[4.5,2]}"},
+        {"{ b: true, a: 'x', B: false }", "{B:false,a:x,b:true}"},
+        {"{ list: [1, 'two', [], { z: 1, y: [2] }] }", "{list:[1,two,[],{y:[2],z:1}]}"},
+        {"{ squares: map(range(3), k => k * k) }", "{squares:[0,1,4]}"},
+    };
+    int i;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        char src[400], got[400] = "";
+        plob_program *p;
+        plob_result *r;
+        plob_marker mk;
+        snprintf(src, sizeof src, "plob3d 0.1\nmarker 'm', at: [0, 0, 0], props: %s\nmarker 'n', at: [0, 0, 0]\n", cases[i].props);
+        p = plob_load(src, strlen(src), "t.plob");
+        r = plob_run(p, PLOB_ALL_STEPS);
+        mk = plob_result_marker(r, 0);
+        if (mk.props) prop_text(mk.props, got, sizeof got);
+        if (!plob_result_ok(r) || strcmp(got, cases[i].want) || plob_result_marker(r, 1).props) {
+            printf("FAIL marker props %s: %s\n", cases[i].props, got);
+            failures++;
+        }
+        if (i == 1 && (plob_value_get(mk.props, "rate") != &mk.props->items[0] || plob_value_get(mk.props, "none") ||
+                       plob_value_get(NULL, "rate") || plob_value_get(&mk.props->items[0], "rate"))) {
+            printf("FAIL plob_value_get\n");
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    expect_error("props: a function", "plob3d 0.1\nmarker 'm', at: [0, 0, 0], props: { f: x => x }\n", "arguments", 2);
+    expect_error("props: too many", "plob3d 0.1\nmarker 'm', at: [0, 0, 0], props: { a: range(4095) }\n", "arguments", 2);
+    expect_error("props: too deep",
+                 "plob3d 0.1\nlet a = [[[[1]]]]\nlet b = [[[[a]]]]\nlet c = [[[[b]]]]\nmarker 'm', at: [0, 0, 0], props: { d: [[[[c]]]] }\n",
+                 "arguments", 5);
+    expect_error("props: many through shared lists",
+                 "plob3d 0.1\nlet a = [0, 0, 0, 0, 0, 0, 0, 0]\nlet b = [a, a, a, a, a, a, a, a]\nlet c = [b, b, b, b, b, b, b, b]\n"
+                 "marker 'm', at: [0, 0, 0], props: { d: [c, c, c, c, c, c, c, c] }\n",
+                 "arguments", 5);
+}
+
 /* dissolve: which corners go, and when the merged face keeps the UVs and colors (spec/operations.md) */
 static void test_dissolve(void) {
 #define TWO "plob3d 0.1\nadd.plane size: [2, 1]\nloopCut x: 0\nselect.all\n"
@@ -1104,6 +1168,7 @@ int main(void) {
     test_subdivide_edges();
     test_delete_uv_layers();
     test_dissolve();
+    test_marker_props();
     test_fan();
     test_material_import();
     test_flipbook_layers();

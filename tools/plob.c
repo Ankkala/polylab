@@ -92,6 +92,24 @@ static int count_tris(const plob_mesh *m) {
     return t;
 }
 
+/* A property's value as the language writes it. */
+static void print_value(FILE *o, const plob_value *v) {
+    int i;
+    switch (v->kind) {
+    case PLOB_VALUE_NUMBER: fprintf(o, "%.6g", v->number); break;
+    case PLOB_VALUE_BOOL: fprintf(o, "%s", v->number != 0 ? "true" : "false"); break;
+    case PLOB_VALUE_STRING: fprintf(o, "'%s'", v->string); break;
+    default:
+        fprintf(o, v->keys ? "{ " : "[");
+        for (i = 0; i < v->count; i++) {
+            if (i) fprintf(o, ", ");
+            if (v->keys) fprintf(o, "%s: ", v->keys[i]);
+            print_value(o, &v->items[i]);
+        }
+        fprintf(o, v->keys ? " }" : "]");
+    }
+}
+
 static void summary(FILE *o, plob_result *r, const plob_program *p) {
     plob_mesh m;
     int i;
@@ -129,8 +147,13 @@ static void summary(FILE *o, plob_result *r, const plob_program *p) {
     for (i = 0; i < plob_result_marker_count(r); i++) {
         plob_marker mk = plob_result_marker(r, i);
         if (plob_result_object_count(r) > 1 && mk.object >= 0)
-            fprintf(o, "marker %s (%s) at [%.4g, %.4g, %.4g]\n", mk.name, plob_result_object(r, mk.object).name, mk.at[0], mk.at[1], mk.at[2]);
-        else fprintf(o, "marker %s at [%.4g, %.4g, %.4g]\n", mk.name, mk.at[0], mk.at[1], mk.at[2]);
+            fprintf(o, "marker %s (%s) at [%.4g, %.4g, %.4g]", mk.name, plob_result_object(r, mk.object).name, mk.at[0], mk.at[1], mk.at[2]);
+        else fprintf(o, "marker %s at [%.4g, %.4g, %.4g]", mk.name, mk.at[0], mk.at[1], mk.at[2]);
+        if (mk.props) {
+            fprintf(o, " ");
+            print_value(o, mk.props);
+        }
+        fprintf(o, "\n");
     }
 }
 

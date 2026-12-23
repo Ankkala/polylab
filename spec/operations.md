@@ -437,7 +437,8 @@ isn't a selection or attribute step or `symmetry`).
    that declared it: its file is relative to that model, and a bake target stays that model's
    (marked baked, so this file can't bake into it). A material file likewise.
 4. The markers of the copied objects are added to the new object: position `P·at`, direction
-   `norm(A·dir)` with A the 3x3 part (`redefined` if the object already has a marker of the name).
+   `norm(A·dir)` with A the 3x3 part, and its properties as they are (`redefined` if the object
+   already has a marker of the name).
    A marker of a model placed by an instance within it is named `instance.marker`.
 5. The copied faces are selected. Imports and their materials are part of the result like any
    geometry: the result hash covers the copy, not the reference.
@@ -532,17 +533,27 @@ on.
 
 ### marker
 
-`marker name, at:, dir:`
+`marker name, at:, dir:, props:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | name | string | | pos, req |
 | at | point or cursor | | req |
 | dir | direction | (0, 0, 0) | |
+| props | record | – | |
 
 Fails with `redefined` if the current object has a marker with this name. Otherwise appends a
 marker belonging to the current object: its position is `at` (the current cursor for
 `'cursor'`), its direction the unit vector of `dir`, or (0, 0, 0) when absent.
+
+`props` are the marker's **properties**, data for whoever uses the model (what an emitter emits, which
+light hangs there), like Blender's custom properties and glTF's `extras`: PLOB3D carries them and gives
+them no meaning. A property is a number, a boolean, a string, or a list or record of such values,
+nested as needed. A record keeps its entries in strcmp order of their names. Fails with `arguments` if
+a value is something else (a function), if lists and records nest more than 16 deep (the `props`
+record is the first), or if there are more than 4096 values in all, each list, each record and each of
+their items counted wherever it appears. A property's numbers are taken as they are: placing or
+scaling an imported marker doesn't change them.
 
 ### cursorTo
 

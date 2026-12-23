@@ -507,6 +507,7 @@ typedef struct marker {
     const char *name;
     v3 at, dir;
     int obj;              /* the object it belongs to (c->objs index) */
+    const plob_value *props; /* a record, or NULL */
 } marker;
 
 typedef struct matdef {

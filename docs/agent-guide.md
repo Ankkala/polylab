@@ -101,7 +101,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `paint [r, g, b], alpha:` | corner colors (linear), multiplying the material's color and texture: with faces selected each face is one flat color; with vertices selected they are colored on every face around them, blending across. Painting comes after the topology, like UV mapping: operations that drop UVs drop colors. |
 | `tag 'name'`, `smooth angle: 35`, `flat`, `markSharp` | |
 | `fan`, `fan from: [x, y, z]` | how a face is triangulated, without cutting it: the fan from its first corner (or from the one at that point), so which diagonal a quad is split along. It shows where the quad isn't flat or its picture isn't an affine image of it. `fan false` goes back to the shape's own. |
-| `marker 'name', at: [x, y, z], dir: '-y'` | attachment points for the game: turret pivots, muzzles, exhausts |
+| `marker 'name', at: [x, y, z], dir: '-y'` | attachment points for the game: turret pivots, muzzles, exhausts. `props: { rate: 15, size: [4.5, 2] }` puts data there for the game to read: what an emitter emits, a light's color |
 | `expect closed: true, maxTris: 2000` | checks on the finished model |
 
 ## Habits that work

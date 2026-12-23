@@ -83,8 +83,8 @@ edges are kept as vertex pairs. At the start the kind is *face* and the set is e
 off, or on across a plane `axis = at` (`symmetry`); initially off. It isn't part of the result.
 **Expectations**:
 `closed` (false) and `maxTris` (none). **Allowed codes**: warnings downgraded to info.
-**Markers**: named points with an optional direction, each belonging to the object that was
-current when it was made. Names are unique per object.
+**Markers**: named points with an optional direction and properties, each belonging to the object that
+was current when it was made. Names are unique per object.
 
 **Groups**: named sets of elements that the most recent modeling operation exposes to
 `select.last`, such as `sides` after `extrude`.
