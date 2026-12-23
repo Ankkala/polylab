@@ -138,7 +138,7 @@ static const opdef OPS[] = {
         {{"color", T_VEC3, PR, 0}, {"alpha", T_NUM, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
     {"fan", op_fan, 0, "triangulate the selected faces as fans from their first corner (which diagonal a quad is split along)",
-        {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}}},
+        {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}, {"corner", T_INT, 0, 0}}},
     {"markSharp", op_mark_sharp, 0, "mark the selected edges sharp", {{"on", T_BOOL, POS, 0}}},
     {"markSeam", op_mark_seam, 0, "mark the selected edges as UV seams", {{"on", T_BOOL, POS, 0}}},
     {"crease", op_crease, 0, "mark the selected edges creased (subsurf keeps them sharp)", {{"on", T_BOOL, POS, 0}}},

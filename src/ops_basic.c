@@ -670,9 +670,19 @@ void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on) {
 void op_fan(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "fan");
-    const value *from = opt(c, "from");
+    const value *from = opt(c, "from"), *corner = opt(c, "corner");
     int on = opt_bool(c, "on", 1), i, k, j, *start = NULL;
-    if (!on && from) pl_fail(c, "arguments", "fan false: takes no from: (the faces are triangulated by their shape again)");
+    if (!on && (from || corner))
+        pl_fail(c, "arguments", "fan false: takes no from: or corner: (the faces are triangulated by their shape again)");
+    if (from && corner) pl_fail(c, "arguments", "fan: takes from: or corner:, not both");
+    if (corner) {
+        start = PL_NEW(&c->scratch, int, fs.n + 1);
+        for (i = 0; i < fs.n; i++) {
+            int n = m->fn[fs.a[i]];
+            k = opt_int(c, "corner", 0) % n;
+            start[i] = k < 0 ? k + n : k;
+        }
+    }
     if (from) {
         start = PL_NEW(&c->scratch, int, fs.n + 1);
         for (i = 0; i < fs.n; i++) {

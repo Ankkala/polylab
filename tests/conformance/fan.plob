@@ -51,4 +51,17 @@ uv.reset pixels: [[1, 2], [3, 14], [15, 7]]
 select.faces tag: 'cone', where: f => f.sides == 4, expect: 1
 uv.reset uv: [[0, 0], [0, 1], [1, 1], [1, 0]], fan: true
 uv.flipbook layers: 'second', uv: [[[0, 0], [0, 1], [1, 1], [1, 0]], [[0, 0], [0, 0.5], [0.5, 0.5], [0.5, 0]]]
+
+# By the corner's number: a tube's sides, all alike, and their backs from the other end.
+add.face [[-1, 0, 0.5], [-1, 0, -0.5], [1, 0, -1], [1, 0, 0.5]], at: [13, 0, 0], tag: 'tube'
+extrude [0, 2, 0]
+delete
+select.tagged 'tube', expect: 4
+fan corner: 1
+material 'glow'
+uv.reset pixels: [[1, 2], [3, 14], [15, 13], [12, 1]], fan: true
+duplicate
+flip
+fan corner: 1
+uv.reset pixels: [[1, 2], [3, 14], [15, 13], [12, 1]], fan: true
 select.none

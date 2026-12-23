@@ -609,6 +609,10 @@ static void test_fan(void) {
         {"as made", PLANE, 0, 0, 0},
         {"fan from a corner", PLANE "fan from: [1, -1, 0]\n", 1, 1, 1},
         {"fan from the other end", PLANE "fan from: [-1, 1, 0]\n", 1, 3, 1},
+        {"fan from a corner's number", PLANE "fan corner: 1\n", 1, 1, 1},
+        {"counted round, back", PLANE "fan corner: -1\n", 1, 3, 1},
+        {"counted from where it starts", PLANE "fan corner: 3\nfan corner: 7\n", 0, 2, 1},
+        {"the back of a card from its other end", PLANE "flip\nfan corner: 1\nflip\n", 1, 3, 1},
         {"fan from one of several points", PLANE "fan from: [[9, 9, 9], [1, 1, 0]]\n", 0, 2, 1},
         {"a kite by its shape", KITE, 1, 0, 0},
         {"a kite as a fan", KITE "fan\n", 0, 0, 1},
@@ -686,6 +690,8 @@ static void test_fan(void) {
     expect_error("add.face of points in a line", "plob3d 0.1\nadd.face [[0, 0, 0], [1, 0, 0], [2, 0, 0]]\n", "zero-area", 2);
     expect_error("fan from a point that is no corner", PLANE "fan from: [0, 0, 0]\n", "arguments", 3);
     expect_error("fan false takes no from", PLANE "fan false, from: [1, 1, 0]\n", "arguments", 3);
+    expect_error("fan false takes no corner", PLANE "fan false, corner: 1\n", "arguments", 3);
+    expect_error("fan by a point and a number", PLANE "fan from: [1, 1, 0], corner: 1\n", "arguments", 3);
     expect_error("fan without a selection", PLANE "select.none\nfan\n", "selection", 4);
     expect_error("uv.set fan on another polygon", PLANE "uv.set at: [[1, -1, 0], [1, 1, 0], [-1, 1, 0]], uv: [[0, 0], [1, 0], [1, 1]], fan: true\n",
                  "arguments", 3);
