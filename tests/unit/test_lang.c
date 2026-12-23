@@ -577,6 +577,33 @@ static void test_uv_snap(void) {
 #undef PAGE
 }
 
+/* add.faces: as add.face one after the other */
+static void test_add_faces(void) {
+    static const char *src =
+        "plob3d 0.1\nlet at = (k, z) => [cosd(90 * k), sind(90 * k), z]\n"
+        "add.faces map(range(4), k => [at(k, 0), at(k + 1, 0), at(k + 1, 1), at(k, 1)]), at: [1, 0, 0], rotate: [0, 0, 30], tag: 'side', material: 'm'\n"
+        "add.faces [[[0, 0, 0], [1, 0, 0], [0, 1, 0]]]\n";
+    static const char *longer =
+        "plob3d 0.1\nlet at = (k, z) => [cosd(90 * k), sind(90 * k), z]\nlet side = k => [at(k, 0), at(k + 1, 0), at(k + 1, 1), at(k, 1)]\n"
+        "add.face side(0), at: [1, 0, 0], rotate: [0, 0, 30], tag: 'side', material: 'm'\n"
+        "add.face side(1), at: [1, 0, 0], rotate: [0, 0, 30], tag: 'side', material: 'm'\n"
+        "add.face side(2), at: [1, 0, 0], rotate: [0, 0, 30], tag: 'side', material: 'm'\n"
+        "add.face side(3), at: [1, 0, 0], rotate: [0, 0, 30], tag: 'side', material: 'm'\n"
+        "add.face [[0, 0, 0], [1, 0, 0], [0, 1, 0]]\n";
+    plob_program *p = plob_load(src, strlen(src), "t.plob"), *q = plob_load(longer, strlen(longer), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS), *s = plob_run(q, PLOB_ALL_STEPS);
+    if (!plob_result_ok(r) || !plob_result_ok(s) || strcmp(plob_result_hash(r), plob_result_hash(s))) {
+        printf("FAIL add.faces isn't add.face repeated\n");
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    plob_result_free(s);
+    plob_program_free(q);
+    expect_error("add.faces of one face's points", "plob3d 0.1\nadd.faces [[0, 0, 0], [1, 0, 0], [0, 1, 0]]\n", "type", 2);
+    expect_error("add.faces with a face of two", "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0]]]\n", "arguments", 2);
+}
+
 /* dissolve: which corners go, and when the merged face keeps the UVs and colors (spec/operations.md) */
 static void test_dissolve(void) {
 #define TWO "plob3d 0.1\nadd.plane size: [2, 1]\nloopCut x: 0\nselect.all\n"
@@ -1263,6 +1290,7 @@ int main(void) {
     test_subdivide_edges();
     test_delete_uv_layers();
     test_dissolve();
+    test_add_faces();
     test_uv_snap();
     test_poke_uvs();
     test_primitive_material();

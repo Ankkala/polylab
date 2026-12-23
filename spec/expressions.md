@@ -140,6 +140,8 @@ fit is the load error `type`, naming the parameter and the expected form.
 | axis | `'x'`, `'y'` or `'z'` |
 | point or cursor | a 3-vector, or `'cursor'` |
 | points | a 3-vector (taken as a list of one) or a non-empty list of 3-vectors |
+| faces | a non-empty list of non-empty lists of 3-vectors |
+| outlines | a non-empty list of non-empty lists of 2-vectors |
 | predicate | a function of one parameter |
 | numbers | a number (taken as a list of one) or a non-empty list of numbers |
 | strings | a string (taken as a list of one) or a list of strings |

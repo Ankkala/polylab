@@ -66,14 +66,25 @@ void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g) {
     finish(c, v0, f0, c->m.nw);
 }
 
-/* add.face corners: one face through the points, in order */
-void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
-    const value *pts = opt(c, "corners");
-    int v0 = c->m.nv, f0 = c->m.nf, n = pts->u.l->n, i, *vs;
-    if (n < 3 || n > 1000) pl_fail(c, "arguments", "add.face takes 3 to 1000 corners");
+/* One face through the points, in order, with vertices of its own. */
+static void face_through(pl_ctx *c, const value *pts, const char *what) {
+    int n = pts->u.l->n, i, *vs;
+    if (n < 3 || n > 1000) pl_fail(c, "arguments", "%s takes 3 to 1000 corners%s", what, what[8] ? " a face" : "");
     vs = PL_NEW(&c->scratch, int, n);
     for (i = 0; i < n; i++) vs[i] = mesh_add_vert(&c->m, av_vec3(&pts->u.l->items[i]));
     mesh_add_face(&c->m, vs, n, -1);
+}
+
+void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
+    int v0 = c->m.nv, f0 = c->m.nf;
+    face_through(c, opt(c, "corners"), "add.face");
+    finish(c, v0, f0, c->m.nw);
+}
+
+void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g) {
+    const value *faces = opt(c, "faces");
+    int v0 = c->m.nv, f0 = c->m.nf, i;
+    for (i = 0; i < faces->u.l->n; i++) face_through(c, &faces->u.l->items[i], "add.faces");
     finish(c, v0, f0, c->m.nw);
 }
 

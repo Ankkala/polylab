@@ -658,6 +658,19 @@ placing vertices and pressing F makes a face in Blender): for cards and plates w
 known. Fails with `arguments` for fewer than 3 or more than 1000 points. Vertices: the points in
 order; face `[v0, v0+1, …, v0+n-1]`.
 
+### add.faces
+
+`add.faces faces, at:, rotate:, tag:, material:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| faces | list of faces (lists of points) | | pos, req |
+
+A face for each list of points, in order, each made as `add.face` makes one, with vertices of its own
+(`weld` joins them where they meet): for faces computed with `map`, such as the sides between two rings
+of corners, `add.faces map(range(8), k => [low[k], low[(k + 1) % 8], high[(k + 1) % 8], high[k]])`.
+Fails with `arguments` if one has fewer than 3 or more than 1000 points.
+
 ### add.grid
 
 `add.grid size:, divisions:, at:, rotate:, tag:`

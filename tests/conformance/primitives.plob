@@ -15,3 +15,7 @@ add.circle fill: 'ngon', radius: 0.25, at: [6, 6, 1]
 add.uvSphere segments: 10, rings: 6, at: [9, 6, 0]
 add.quadSphere divisions: 3, at: [0, 9, 0]
 add.torus at: [3, 9, 0], rotate: [30, 45, 60]
+# Faces computed: the sides between two rings of corners.
+let low = map(range(5), k => [cosd(72 * k), sind(72 * k), 0])
+let high = map(range(5), k => [0.5 * cosd(72 * k + 36), 0.5 * sind(72 * k + 36), 1])
+add.faces map(range(5), k => [low[k], low[(k + 1) % 5], high[k]]), at: [6, 9, 0], tag: 'crown', material: 'gold'

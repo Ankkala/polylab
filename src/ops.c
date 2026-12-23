@@ -36,6 +36,7 @@ static const opdef OPS[] = {
     /* ---------------------------------------------------------------- primitives */
     {"add.plane", op_add_plane, 0, "a quad facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, PLACE}},
     {"add.face", op_add_face, 0, "one face through the given corners", {{"corners", T_POINTS, PR, 0}, PLACE}},
+    {"add.faces", op_add_faces, 0, "a face for each list of corners", {{"faces", T_FACES, PR, 0}, PLACE}},
     {"add.grid", op_add_grid, 0, "a grid of quads facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, {"divisions", T_INT_OR_VEC2, 0, 0}, PLACE}},
     {"add.cube", op_add_cube, 0, "a box", {{"size", T_NUM_OR_VEC3, 0, 0}, {"divisions", T_INT_OR_VEC3, 0, 0}, PLACE}},
     {"add.cylinder", op_add_cylinder, 0, "a cylinder", {{"segments", T_INT, 0, 0}, {"radius", T_NUM, 0, 0}, {"depth", T_NUM, 0, 0},
@@ -221,6 +222,7 @@ static const char *type_name(const pdef *p) {
     case T_RECT: return "[x0, y0, x1, y1]";
     case T_VEC2S: return "[[x, y], ...]";
     case T_OUTLINES: return "[[[x, y], ...], ...]";
+    case T_FACES: return "[[[x, y, z], ...], ...]";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";

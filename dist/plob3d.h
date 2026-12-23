@@ -1087,7 +1087,7 @@ typedef struct program {
 typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
-    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES,
+    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES,
     T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;
 
@@ -1451,6 +1451,7 @@ PLOB_INTERNAL void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_cursor_to_selected(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_face(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_grid(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cube(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cylinder(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5451,6 +5452,7 @@ static const char *type_desc(const pdef *pd) {
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
     case T_RECT: return "a rectangle [x0, y0, x1, y1]";
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
+    case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
     case T_PATH: return "a path, as a string literal";
     case T_PIVOT: return "a pivot: 'median', 'bounds', 'origin', 'individual', 'cursor' or a point [x, y, z]";
@@ -5524,6 +5526,7 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         for (i = 0; i < v->u.l->n; i++)
             if (!is_vecn(v->u.l->items[i], 2)) return 0;
         return 1;
+    case T_FACES:
     case T_OUTLINES:
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
         for (i = 0; i < v->u.l->n; i++) {
@@ -5531,7 +5534,7 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
             int j;
             if (o->k != V_LIST || o->u.l->n == 0) return 0;
             for (j = 0; j < o->u.l->n; j++)
-                if (!is_vecn(o->u.l->items[j], 2)) return 0;
+                if (!is_vecn(o->u.l->items[j], pd->type == T_FACES ? 3 : 2)) return 0;
         }
         return 1;
     case T_INT_OR_VEC2:
@@ -5951,6 +5954,7 @@ static const opdef OPS[] = {
     /* ---------------------------------------------------------------- primitives */
     {"add.plane", op_add_plane, 0, "a quad facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, PLACE}},
     {"add.face", op_add_face, 0, "one face through the given corners", {{"corners", T_POINTS, PR, 0}, PLACE}},
+    {"add.faces", op_add_faces, 0, "a face for each list of corners", {{"faces", T_FACES, PR, 0}, PLACE}},
     {"add.grid", op_add_grid, 0, "a grid of quads facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, {"divisions", T_INT_OR_VEC2, 0, 0}, PLACE}},
     {"add.cube", op_add_cube, 0, "a box", {{"size", T_NUM_OR_VEC3, 0, 0}, {"divisions", T_INT_OR_VEC3, 0, 0}, PLACE}},
     {"add.cylinder", op_add_cylinder, 0, "a cylinder", {{"segments", T_INT, 0, 0}, {"radius", T_NUM, 0, 0}, {"depth", T_NUM, 0, 0},
@@ -6136,6 +6140,7 @@ static const char *type_name(const pdef *p) {
     case T_RECT: return "[x0, y0, x1, y1]";
     case T_VEC2S: return "[[x, y], ...]";
     case T_OUTLINES: return "[[[x, y], ...], ...]";
+    case T_FACES: return "[[[x, y, z], ...], ...]";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";
@@ -10498,14 +10503,25 @@ void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g) {
     finish(c, v0, f0, c->m.nw);
 }
 
-/* add.face corners: one face through the points, in order */
-void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
-    const value *pts = opt(c, "corners");
-    int v0 = c->m.nv, f0 = c->m.nf, n = pts->u.l->n, i, *vs;
-    if (n < 3 || n > 1000) pl_fail(c, "arguments", "add.face takes 3 to 1000 corners");
+/* One face through the points, in order, with vertices of its own. */
+static void face_through(pl_ctx *c, const value *pts, const char *what) {
+    int n = pts->u.l->n, i, *vs;
+    if (n < 3 || n > 1000) pl_fail(c, "arguments", "%s takes 3 to 1000 corners%s", what, what[8] ? " a face" : "");
     vs = PL_NEW(&c->scratch, int, n);
     for (i = 0; i < n; i++) vs[i] = mesh_add_vert(&c->m, av_vec3(&pts->u.l->items[i]));
     mesh_add_face(&c->m, vs, n, -1);
+}
+
+void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
+    int v0 = c->m.nv, f0 = c->m.nf;
+    face_through(c, opt(c, "corners"), "add.face");
+    finish(c, v0, f0, c->m.nw);
+}
+
+void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g) {
+    const value *faces = opt(c, "faces");
+    int v0 = c->m.nv, f0 = c->m.nf, i;
+    for (i = 0; i < faces->u.l->n; i++) face_through(c, &faces->u.l->items[i], "add.faces");
     finish(c, v0, f0, c->m.nw);
 }
 
