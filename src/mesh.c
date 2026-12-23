@@ -430,6 +430,7 @@ void mesh_delete(mesh *m, pl_arena *A, const uint8_t *vdead, const uint8_t *fdea
         m->fn[nfi] = m->fn[f];
         m->fmat[nfi] = m->fmat[f];
         m->fflags[nfi] = m->fflags[f];
+        m->fuvl[nfi] = m->fuvl[f];
         if (m->tagw) memmove(m->ftags + nfi * m->tagw, m->ftags + f * m->tagw, sizeof(uint64_t) * (size_t)m->tagw);
         m->fsel[nfi] = m->fsel[f];
     }

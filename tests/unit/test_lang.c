@@ -409,6 +409,23 @@ static void test_models_using_models(void) {
     plob_program_free(p);
 }
 
+/* A deleted face takes its UV layers with it: the faces after it keep their own. */
+static void test_delete_uv_layers(void) {
+    static const char *src =
+        "plob3d 0.1\nadd.plane size: 1, tag: 'a'\nuv.layer 'one'\nuv.planar\nadd.plane size: 1, at: [2, 0, 0], tag: 'b'\n"
+        "uv.layer 'two'\nuv.planar\nadd.plane size: 1, at: [4, 0, 0], tag: 'c'\nselect.tagged 'a'\ndelete\n";
+    plob_program *p = plob_load(src, strlen(src), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+    plob_mesh m;
+    plob_result_mesh(r, &m);
+    if (!plob_result_ok(r) || m.nfaces != 2 || m.face_uv_layers[0] != 4 || m.face_uv_layers[1] != 0 || m.corner_uv_layers[2][0] != 1.5) {
+        printf("FAIL delete with UV layers: layers %u and %u (want 4 and 0)\n", (unsigned)m.face_uv_layers[0], (unsigned)m.face_uv_layers[1]);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 /* uv.set with a hexagon: the corners get their UVs, inside points the fan triangles' (spec/operations.md) */
 static void test_uv_set_ngon(void) {
     static const char *src =
@@ -1040,6 +1057,7 @@ int main(void) {
     test_mirror_plane();
     test_parts_meeting_on_plane();
     test_subdivide_edges();
+    test_delete_uv_layers();
     test_fan();
     test_material_import();
     test_flipbook_layers();
