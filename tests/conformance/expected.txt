@@ -27,6 +27,7 @@ b23f5bc3ecb259cd  tests/conformance/matimport.plob
 92df97fc92110f83  tests/conformance/scene.plob
 853b3e0e491c1000  tests/conformance/select.plob
 f59d368aef62c74c  tests/conformance/shading.plob
+abe93c482277e80a  tests/conformance/snap.plob
 0e8dd2e2526bf0c1  tests/conformance/spin.plob
 442025fbac88aac0  tests/conformance/split.plob
 4e01cae54a71c9ee  tests/conformance/subdivide.plob

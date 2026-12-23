@@ -537,6 +537,23 @@ static void test_fan(void) {
     }
     expect_warning("a folded quad", PLANE "select.verts where: v => v.x > 0 and v.y > 0\nmove [0, 0, 1]\n", "non-planar");
     expect_no_warning("a folded quad as a fan", PLANE "fan\nselect.verts where: v => v.x > 0 and v.y > 0\nmove [0, 0, 1]\n", "non-planar");
+    { /* snap: the numbers one would write, and mirror editing */
+        plob_program *p;
+        plob_result *r = run("plob3d 0.1\nadd.cube size: 0.64, tag: 'a'\nselect.all\nsnap 0.1\nadd.cube size: 1, at: [0, 0, 5]\nsymmetry 'x'\n"
+                             "select.verts where: v => v.x > 0 and v.z > 4\nsnap 0.75\n", &p);
+        plob_mesh m;
+        plob_result_mesh(r, &m);
+        if (!plob_result_ok(r) || m.positions[0] != -0.3 || m.positions[3 * 8] != -0.75 || m.positions[3 * 8 + 2] != 4.5) {
+            printf("FAIL snap: %.17g, %.17g, %.17g\n", m.positions[0], m.positions[3 * 8], m.positions[3 * 8 + 2]);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    expect_ok("snap of decimal halves", "plob3d 0.1\nadd.face [[0.35, 0.45, 2.95], [-0.15, 0.55, -2.95], [1.25, -0.65, 0.85]]\nsnap 0.1\n"
+                                        "select.verts near: [[0.4, 0.5, 3], [-0.2, 0.6, -3], [1.3, -0.7, 0.9]], expect: 3\n"
+                                        "select.verts where: v => v.x == 0.4 and v.y == 0.5 and v.z == 3 or v.x == -0.2 and v.z == -3 or v.y == -0.7, expect: 3\n", 3, 1);
+    expect_error("snap to no grid", PLANE "snap 0\n", "arguments", 3);
     expect_ok("add.face", "plob3d 0.1\nadd.face [[0, 0, 0], [2, 0, 0], [1, 1, 0.5]], at: [0, 0, 1], tag: 'card'\nselect.tagged 'card', expect: 1\n", 3, 1);
     expect_error("add.face of two points", "plob3d 0.1\nadd.face [[0, 0, 0], [2, 0, 0]]\n", "arguments", 2);
     expect_error("add.face of points in a line", "plob3d 0.1\nadd.face [[0, 0, 0], [1, 0, 0], [2, 0, 0]]\n", "zero-area", 2);

@@ -440,6 +440,27 @@ void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
     }
 }
 
+/* snap grid: each coordinate to the nearest multiple of the grid, as k / n when n steps make 1. The
+ * 1e-9 makes a half in decimals (0.35 on 0.1) a half, whichever side its binary64 value is on. */
+void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec vs = need_verts(c, "snap");
+    double grid = opt_num(c, "grid", 0), n;
+    int i, k, whole;
+    if (!(grid > 0)) pl_fail(c, "arguments", "snap needs a grid greater than 0");
+    n = dm_round(1 / grid);
+    whole = n >= 1 && dm_abs(n * grid - 1) <= 1e-12;
+    for (i = 0; i < vs.n; i++) {
+        double p[3];
+        for (k = 0; k < 3; k++) {
+            double x = v3_comp(m->co[vs.a[i]], k), s = dm_floor(dm_abs(x / grid) + 0.5 + 1e-9);
+            if (x < 0) s = -s;
+            p[k] = whole ? s / n : s * grid;
+        }
+        m->co[vs.a[i]] = V3(p[0], p[1], p[2]);
+    }
+}
+
 void op_move_to(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec vs = need_verts(c, "moveTo");

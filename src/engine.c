@@ -385,7 +385,7 @@ static void canonicalize(pl_ctx *c) {
 
 /* The operations that only move vertices: mirror editing (`symmetry`) applies to them. */
 static int moves_vertices(const char *op) {
-    static const char *const names[] = {"move", "scale", "rotate", "align", "moveTo", "push", "randomize",
+    static const char *const names[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "push", "randomize",
                                         "circularize", "twist", "taper", "bend"};
     size_t i;
     for (i = 0; i < sizeof names / sizeof names[0]; i++)

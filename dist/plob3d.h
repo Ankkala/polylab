@@ -1463,6 +1463,7 @@ PLOB_INTERNAL void op_move(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_scale(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_rotate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_align(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_snap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_move_to(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_push(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_randomize(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5956,6 +5957,7 @@ static const opdef OPS[] = {
     {"scale", op_scale, 0, "scale the selection", {{"factor", T_NUM_OR_VEC3, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"align", op_align, 0, "set a coordinate of every selected vertex", {{"x", T_NUM, 0, 0}, {"y", T_NUM, 0, 0}, {"z", T_NUM, 0, 0}}},
+    {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}}},
     {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point", {{"target", T_POINT_OR_CURSOR, PR, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}}},
     {"push", op_push, 0, "move selected vertices along their normals", {{"distance", T_NUM, PR, 0}}},
     {"randomize", op_randomize, 0, "jitter selected vertices (seeded)", {{"amount", T_NUM, PR, 0}, {"seed", T_INT, 0, 0}, {"normal", T_BOOL, 0, 0}}},
@@ -6514,7 +6516,7 @@ static void canonicalize(pl_ctx *c) {
 
 /* The operations that only move vertices: mirror editing (`symmetry`) applies to them. */
 static int moves_vertices(const char *op) {
-    static const char *const names[] = {"move", "scale", "rotate", "align", "moveTo", "push", "randomize",
+    static const char *const names[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "push", "randomize",
                                         "circularize", "twist", "taper", "bend"};
     size_t i;
     for (i = 0; i < sizeof names / sizeof names[0]; i++)
@@ -11728,6 +11730,27 @@ void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
         if (x) p->x = x->u.n;
         if (y) p->y = y->u.n;
         if (z) p->z = z->u.n;
+    }
+}
+
+/* snap grid: each coordinate to the nearest multiple of the grid, as k / n when n steps make 1. The
+ * 1e-9 makes a half in decimals (0.35 on 0.1) a half, whichever side its binary64 value is on. */
+void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec vs = need_verts(c, "snap");
+    double grid = opt_num(c, "grid", 0), n;
+    int i, k, whole;
+    if (!(grid > 0)) pl_fail(c, "arguments", "snap needs a grid greater than 0");
+    n = dm_round(1 / grid);
+    whole = n >= 1 && dm_abs(n * grid - 1) <= 1e-12;
+    for (i = 0; i < vs.n; i++) {
+        double p[3];
+        for (k = 0; k < 3; k++) {
+            double x = v3_comp(m->co[vs.a[i]], k), s = dm_floor(dm_abs(x / grid) + 0.5 + 1e-9);
+            if (x < 0) s = -s;
+            p[k] = whole ? s / n : s * grid;
+        }
+        m->co[vs.a[i]] = V3(p[0], p[1], p[2]);
     }
 }
 

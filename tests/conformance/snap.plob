@@ -1,0 +1,12 @@
+plob3d 0.1
+# Conformance: vertices snapped to a grid (snap): one whose steps make a meter, one whose don't, and
+# one side of a symmetric shape with mirror editing on.
+add.cylinder segments: 12, radius: 1.37, depth: 2.04, cap: 'fan', tag: 'ring'
+select.verts tag: 'ring'
+snap 0.1
+add.cube size: 3, rotate: [17, 33, 5], at: [5, 0, 0]
+snap 0.3
+add.uvSphere segments: 8, rings: 4, radius: 1.7, at: [0, 6, 0], tag: 'ball'
+symmetry 'x'
+select.verts tag: 'ball', where: v => v.x > 0.1
+snap 0.25

@@ -1035,7 +1035,7 @@ smallest `dist(P(u), P(v))` over v in V (in order, replaced only by a strictly s
 While mirror editing is on (`symmetry a, at: c`, section 3), an edit of one side of a mesh that
 is symmetric across the plane `a = c` is made on both sides, the way a modeler's mirror editing
 works. This covers the operations that only move vertices (`move`, `scale`, `rotate`, `align`,
-`moveTo`, `push`, `randomize`, `circularize`, `twist`, `taper`, `bend`):
+`snap`, `moveTo`, `push`, `randomize`, `circularize`, `twist`, `taper`, `bend`):
 
 1. Before the operation, every vertex v gets its **twin**: its mirror twin across `a = c` (2.22),
    or none.
@@ -1116,6 +1116,22 @@ For each moved vertex u in order, with pivot c: `r = P(u) - c`; `q = c + r ⊙ f
 
 Fails with `arguments` if none is given (after need verts). Each vertex of V gets the given
 coordinates.
+
+### snap
+
+`snap grid`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| grid | number | | pos, req |
+
+Snaps the selected vertices to a grid (Blender's *Selection to Grid*): a turned or round shape on the
+round numbers a hand-made model has. Fails with `arguments` unless grid > 0. Each coordinate x of each
+vertex of V becomes `k * grid` with `k = floor(abs(x / grid) + 0.5 + 1e-9)`, negated when x < 0: half
+away from zero, and what is half in decimals counts as half (0.35 on a grid of 0.1 goes to 0.4, though
+binary64 has neither exactly). When a whole number n of
+steps makes a meter, that is, `n = round(1 / grid)` is at least 1 and `|n * grid - 1| <= 1e-12`, it is
+`k / n` instead: the number one would write, 0.3 and not 3 * 0.1.
 
 ### moveTo
 
