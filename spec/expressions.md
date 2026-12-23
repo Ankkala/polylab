@@ -75,6 +75,7 @@ degrees.
 | `dist(a, b)` | `length(a - b)` for 3-vectors |
 | `range(n)` `range(a, b)` | the whole numbers `a, a + 1, …` below `b` (`a` defaults to 0): `range(3)` is `[0, 1, 2]`; empty when `b <= a`. Arguments that aren't whole numbers, or more than 65536 numbers, are an error. |
 | `map(list, f)` | `[f(x0), f(x1), …]`, in order; with a function of two parameters, `f(x, i)` with i the index. `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })` is a frame list. |
+| `concat(a, b, ...)` | one list of the items of the lists, in order. An argument that isn't a list, or more than 65536 items, is an error. |
 
 ## Predicates and element views
 

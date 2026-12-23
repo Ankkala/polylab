@@ -79,7 +79,7 @@ static double finite_or_fail(pl_eval *E, double x, int line, int col) {
 enum {
     B_ABS, B_SQRT, B_HYPOT, B_MIN, B_MAX, B_FLOOR, B_CEIL, B_ROUND, B_TRUNC, B_SIGN, B_POW, B_EXP, B_LOG,
     B_SIND, B_COSD, B_TAND, B_ASIND, B_ACOSD, B_ATAND, B_ATAN2D, B_CLAMP, B_LERP, B_LEN, B_LENGTH, B_DOT,
-    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_COUNT
+    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_CONCAT, B_COUNT
 };
 
 static const struct {
@@ -117,6 +117,7 @@ static const struct {
     {"dist", 2, 2, "dist(a, b)"},
     {"range", 1, 2, "range(n) or range(a, b)"},
     {"map", 2, 2, "map(list, f)"},
+    {"concat", 1, 64, "concat(a, b, ...), lists to join"},
 };
 
 static const struct {
@@ -210,6 +211,19 @@ static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, in
             args[1] = vnum(i);
             r.u.l->items[i] = pl_call(E, a[1], args, two ? 2 : 1, line, col);
         }
+        return r;
+    }
+    case B_CONCAT: {
+        value r;
+        int i, j, cnt = 0;
+        for (i = 0; i < n; i++) {
+            if (a[i].k != V_LIST) eerr(E, line, col, "concat joins lists, not a %s", pl_vkind_name(a[i].k));
+            if (a[i].u.l->n > 65536 - cnt) eerr(E, line, col, "concat makes a list of more than 65536 items");
+            cnt += a[i].u.l->n;
+        }
+        r = vlist_of(E->A, cnt);
+        for (i = 0, cnt = 0; i < n; i++)
+            for (j = 0; j < a[i].u.l->n; j++) r.u.l->items[cnt++] = a[i].u.l->items[j];
         return r;
     }
     case B_LEN:

@@ -455,6 +455,7 @@ static void test_marker_props(void) {
         {"{ b: true, a: 'x', B: false }", "{B:false,a:x,b:true}"},
         {"{ list: [1, 'two', [], { z: 1, y: [2] }] }", "{list:[1,two,[],{y:[2],z:1}]}"},
         {"{ squares: map(range(3), k => k * k) }", "{squares:[0,1,4]}"},
+        {"{ joined: concat(['a'], [], map(range(2), k => 'b'), [[1, 2]]) }", "{joined:[a,b,b,[1,2]]}"},
     };
     int i;
     for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
@@ -942,6 +943,8 @@ static void test_range_map(void) {
     plob_program_free(p);
     expect_error("range of fractions", "plob3d 0.1\nlet a = range(1.5)\nadd.plane\n", "type", 2);
     expect_error("map of a number", "plob3d 0.1\nlet a = map(3, k => k)\nadd.plane\n", "type", 2);
+    expect_error("concat of a number", "plob3d 0.1\nlet a = concat([1], 2)\nadd.plane\n", "type", 2);
+    expect_error("concat too long", "plob3d 0.1\nlet a = range(40000)\nlet b = concat(a, a)\nadd.plane\n", "type", 3);
     expect_error("range too long", "plob3d 0.1\nlet a = range(100000)\nadd.plane\n", "type", 2);
 }
 
