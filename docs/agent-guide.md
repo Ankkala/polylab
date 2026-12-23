@@ -124,6 +124,17 @@ render shows the six, instead of silently extruding the wrong faces later.
   it off (`symmetry 'none'`) before asymmetric edits, or to map or paint the two sides
   differently (a texture that must read the right way round on both sides, one side lit darker).
   Unlike modeling a half and mirroring it, it adds no edges along the center line.
+- **Symmetric parts first, then the rest.** Model and map every symmetric part with `symmetry` on,
+  each on its own plane (`at:`), then turn it off once and do everything that isn't symmetric at
+  the end: an antenna, a hatch off the middle, lettering. Turning it off and on in the middle of a
+  part makes the file hard to follow.
+- **Watch for corners on straight edges.** A cut that ends at a neighbouring face leaves that face
+  a corner in the middle of a straight edge, which triangulates into slivers. `plob check` doesn't
+  report it. To find most of them, `select.faces where: f => f.sides > 4, allowEmpty: true` and
+  render. Ways to avoid it: run the cut on across the neighbours, make an outline inside a face
+  with `inset`, or make the part a separate piece standing on the other. Which is best depends on
+  the model: one body stays closed, and shades and subdivides across the join; separate pieces can
+  be simpler when the outlines have little in common.
 - **Bevel last**, with `angle: 30` on a whole tagged part. Bevels multiply the face count and
   make later selections harder.
 - **Name the intent in comments** above each block. People read the file as a recipe.

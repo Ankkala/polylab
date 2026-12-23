@@ -58,8 +58,10 @@ compiled with warnings as errors, in Docker (colima works). CI's `sanitize` job 
 
 - `src/`: the library. parse.c and eval.c are the language. ops.c is the operation table (names,
   parameters). The operations are in ops_basic.c, ops_prim.c, ops_select.c, ops_xform.c,
-  topo.c, ops_cut.c, ops_mod.c and ops_bevel.c. mesh.c is storage and adjacency, validate.c the
-  checks, tri.c the triangulation and normals, engine.c the runner and API, dmath.c the numerics.
+  topo.c, ops_cut.c, ops_mod.c, ops_bevel.c and ops_uv.c (UVs, and declaring bakes). mesh.c is
+  storage and adjacency, validate.c the checks, intersect.c the finished model's intersection
+  checks, tri.c the triangulation and normals, engine.c the runner and API, dmath.c the numerics,
+  util.c memory, containers, sorting and hashing.
   bake.c is the baker, image.c the PNG decoder, mat.c the material language (its nodes and the
   staged evaluator), refs.c imports and instances (models using models, the reference cache,
   flattening).
@@ -74,8 +76,9 @@ compiled with warnings as errors, in Docker (colima works). CI's `sanitize` job 
 - `tests/unit/`: test_lang (language and diagnostics), test_conformance (models, bakes and
   materials), test_dmath, test_render, test_bake, test_image (PNG decoding), test_mat (materials).
 - `docs/agent-guide.md`: how to write models (give it to agents doing modeling work).
-- `docs/design/`: designs agreed in direction but not built yet (file references and instances,
-  the material language). Read them before working in those areas.
+- `docs/design/`: the designs of file references and instances and of the material language, both
+  mostly built. Their status lines say what isn't yet and what was built differently; where they
+  differ from `spec/`, the spec holds. Read them before working in those areas.
 
 ## Writing models
 

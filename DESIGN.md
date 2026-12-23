@@ -22,7 +22,9 @@ Changes:
 | `sin(radians(x))` | `sind(x)` etc., degrees only | operations speak degrees; degree reduction is exact (`sind(90)` is exactly 1). There are no radian trig functions, so `sin(radians(x))` can't be written by habit and silently mean something else |
 | any number literal | at most 15 significant digits, exponent within ±22 | makes the decimal-to-binary conversion one exact IEEE operation (Clinger's fast path), so it is trivially identical everywhere |
 | implicit element order | every operation specifies the order of the elements it creates | output arrays are part of the result, so they have to be bit-identical too |
-| materialab textures, baking, decals, show film | out of scope for 0.1 | game assets first. These can come back as separate layers later |
+| materialab textures (GLSL) | material files (`.plobmat`), evaluated by the library | the same pixels on every platform, without a GPU; see Materials |
+| baking | `bake` steps, computed by the library | the same pixels for every consumer; see Texturing and baking |
+| decals, show film | out of scope for 0.1 | game assets first. These can come back as separate layers later |
 | — | `marker` points | the game needs attachment points (turret pivot, muzzles, exhausts) |
 
 ## Determinism
