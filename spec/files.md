@@ -9,8 +9,8 @@ how images are decoded, and how the build hash covers them.
 ## References
 
 A **path argument** (a parameter of type *path* in [operations.md](operations.md): `texture`'s
-`file`, `material.define`'s `from`, `object`'s `import` and `instance`'s `of`; in a material
-file, `image`'s path) must be written as a **string literal**, not an expression, so the files a
+`file`, `material.define`'s `from`, `material.import`'s `file`, `object`'s `import` and `instance`'s `of`; in a
+material file, `image`'s path) must be written as a **string literal**, not an expression, so the files a
 model uses are known from its text, whatever its params. The **references** of a file are its
 path arguments in text order, each with its kind (*image*, *material* or *model*) and its path as
 written. In `import:`, a `#` ends the path and names one object of the model
@@ -42,7 +42,8 @@ exactly, including case, and that the file stays inside the project (the nearest
 the model that contains `.git`).
 
 Running a model reads the material files it defines materials from (`material.define ...,
-from:`) and the models it imports or places (and theirs), each at its step, and no images. A bake reads the file textures it samples
+from:`) and the models it imports, places or takes materials from (and theirs), each at its step, and
+no images. A bake reads the file textures it samples
 ([bake.md](bake.md)), evaluating a material file reads the images it uses, and the build hash
 reads every reference, transitively.
 

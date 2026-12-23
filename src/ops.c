@@ -125,6 +125,8 @@ static const opdef OPS[] = {
     {"material.define", op_material_define, 0, "set a material's properties", {{"name", T_STR, PR, 0}, {"color", T_VEC3, 0, 0},
         {"metallic", T_NUM, 0, 0}, {"roughness", T_NUM, 0, 0}, {"emit", T_VEC3, 0, 0}, {"texture", T_STR, 0, 0},
         {"alpha", T_ENUM, 0, "opaque|cutout|blend|add"}, {"from", T_PATH, 0, 0}, {"params", T_REC, 0, 0}}},
+    {"material.import", op_material_import, 0, "bring in another model's materials, with their textures and animations",
+        {{"file", T_PATH, PR, 0}, {"names", T_STRS, 0, 0}, {"prefix", T_STR, 0, 0}}},
     {"material.animate", op_material_animate, 0, "animate a material's UVs: a scroll, or a looping flipbook of frames",
         {{"name", T_STR, PR, 0}, {"scroll", T_VEC2, 0, 0}, {"frames", T_ANY, 0, 0}, {"pixels", T_BOOL, 0, 0}}},
     {"tag", op_tag, 0, "tag the selected faces", {{"name", T_STR, PR, 0}}},

@@ -4,3 +4,4 @@ c68ab5af29de63b7  tests/conformance/matfile.plob
 38c0f672b6f1c5b3  tests/conformance/matbake.plob
 f60d11a5337c3718  models/wall.plob
 187ffae4c1b0a3b8  tests/conformance/scene.plob
+7c70ddc8ea20911f  tests/conformance/matimport.plob

@@ -232,7 +232,7 @@ void op_instance(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 int pl_instance_allows(const char *op) {
-    static const char *const ok[] = {"object", "instance", "move", "rotate", "scale", "moveTo", "marker", "cursorTo", "material.define",
+    static const char *const ok[] = {"object", "instance", "move", "rotate", "scale", "moveTo", "marker", "cursorTo", "material.define", "material.import",
                                      "texture", "symmetry", "seed", "expect", "allow", "select.none", NULL};
     int i;
     for (i = 0; ok[i]; i++)
@@ -505,6 +505,45 @@ static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const
     }
 }
 
+/* An import's context for the referenced run, whose materials, textures and tags come along by name. */
+static void import_begin(pl_ctx *c, import_ctx *I, plob_result *res, const char *id, const char *path) {
+    int i;
+    memset(I, 0, sizeof *I);
+    I->c = c;
+    I->path = path;
+    I->rc = pl_result_ctx(res);
+    I->rid = id;
+    I->prefix = opt_str(c, "prefix", "");
+    I->matmap = PL_NEW(&c->scratch, int, I->rc->nmats + 1);
+    I->texmap = PL_NEW(&c->scratch, int, I->rc->ntextures + 1);
+    I->tagmap = PL_NEW(&c->scratch, int, I->rc->ntags + 1);
+    for (i = 0; i < I->rc->nmats; i++) I->matmap[i] = -1;
+    for (i = 0; i < I->rc->ntextures; i++) I->texmap[i] = -1;
+}
+
+/* material.import 'file.plob', names:, prefix: -- another model's materials, without its geometry */
+void op_material_import(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *path = opt_str(c, "file", ""), *id;
+    const value *names = opt(c, "names");
+    plob_result *res = ref_model(c, path, 0, NULL, NULL, NULL, &id);
+    import_ctx I;
+    int i, k, n = 0;
+    import_begin(c, &I, res, id, path);
+    if (!names) {
+        for (i = 0; i < I.rc->nmats; i++)
+            if (I.rc->matdefs[i].defined) import_material(&I, i), n++;
+        if (!n) pl_fail(c, "arguments", "model '%s' defines no materials to import", path);
+        return;
+    }
+    for (k = 0; k < names->u.l->n; k++) {
+        const char *name = names->u.l->items[k].u.s;
+        for (i = 0; i < I.rc->nmats; i++)
+            if (I.rc->matdefs[i].defined && !strcmp(I.rc->mats[i], name)) break;
+        if (i == I.rc->nmats) pl_fail(c, "unknown-material", "model '%s' defines no material '%s'", path, name);
+        import_material(&I, i);
+    }
+}
+
 /* object 'name', import: 'file.plob#object', at:, rotate:, scale:, prefix:, params: (the new
  * object is current). The copied faces end up selected. */
 void pl_import(pl_ctx *c, int obj, const char *spec) {
@@ -522,17 +561,7 @@ void pl_import(pl_ctx *c, int obj, const char *spec) {
     n = ref_params(c, pn, pnc, pvals);
     placement(c, M, &at, &R, &s);
     res = ref_model(c, path, n, pn, pnc, pvals, &id);
-    memset(&I, 0, sizeof I);
-    I.c = c;
-    I.path = path;
-    I.rc = pl_result_ctx(res);
-    I.rid = id;
-    I.prefix = opt_str(c, "prefix", "");
-    I.matmap = PL_NEW(&c->scratch, int, I.rc->nmats + 1);
-    I.texmap = PL_NEW(&c->scratch, int, I.rc->ntextures + 1);
-    I.tagmap = PL_NEW(&c->scratch, int, I.rc->ntags + 1);
-    for (i = 0; i < I.rc->nmats; i++) I.matmap[i] = -1;
-    for (i = 0; i < I.rc->ntextures; i++) I.texmap[i] = -1;
+    import_begin(c, &I, res, id, path);
     for (i = 0; i < I.rc->ntags; i++) I.tagmap[i] = pl_tag(c, I.rc->tags[i], 1);
     {
         int f0 = c->m.nf;

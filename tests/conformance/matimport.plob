@@ -1,0 +1,16 @@
+plob3d 0.1
+# Conformance: another model's materials (material.import), with their texture, their animations and
+# the UV layer one of them shows: some by name, then all of them under a prefix.
+material.import 'props/glows.plob', names: ['glow', 'plain']
+material.import 'props/glows.plob', prefix: 'x_'
+
+add.cube tag: 'box'
+select.faces '+z', expect: 1
+material 'glow'
+uv.reset pixels: [[0, 0], [0, 8], [8, 8], [8, 0]]
+select.faces '-z', expect: 1
+material 'x_flicker'
+uv.reset uv: [[0, 0], [0, 1], [1, 1], [1, 0]]
+uv.flipbook layers: 'flicker1', uv: [[[0, 0], [0, 1], [1, 1], [1, 0]], [[0, 0], [0, 0.5], [0.5, 0.5], [0.5, 0]]]
+select.faces where: f => abs(f.normal.z) < 0.5, expect: 4
+material 'x_plain'

@@ -552,6 +552,60 @@ static void test_fan(void) {
 #undef KITE
 }
 
+/* material.import: another model's materials, with their textures and animations, and no geometry */
+static void test_material_import(void) {
+    static const char *LIB = "plob3d 0.1\ntexture 'page', file: 'page.png', size: [16, 16]\nmaterial.define 'red', color: [1, 0, 0]\n"
+                             "material.define 'glow', texture: 'page', alpha: 'add'\n"
+                             "material.animate 'glow', frames: [{ duration: 0.1 }, { duration: 0.1, uv: 'second' }]\n";
+    static const struct {
+        const char *what, *src, *code;
+    } errs[] = {
+        {"a name it doesn't define", "plob3d 0.1\nmaterial.import 'lib.plob', names: ['red', 'blue']\n", "unknown-material"},
+        {"no materials", "plob3d 0.1\nmaterial.import 'bare.plob'\n", "arguments"},
+        {"defined otherwise here", "plob3d 0.1\nmaterial.define 'red', color: [0, 1, 0]\nmaterial.import 'lib.plob'\n", "redefined"},
+        {"a missing model", "plob3d 0.1\nmaterial.import 'nope.plob'\n", "unresolved"},
+    };
+    plob_program *p;
+    plob_result *r;
+    int i, glow = -1, red = -1;
+    memset(&FH, 0, sizeof FH);
+    FH.names[0] = "lib.plob", FH.data[0] = LIB;
+    FH.names[1] = "bare.plob", FH.data[1] = "plob3d 0.1\nadd.cube\n";
+    for (i = 0; i < (int)(sizeof errs / sizeof errs[0]); i++) {
+        r = run_files(errs[i].src, &p);
+        if (strcmp(first_error_code(r), errs[i].code) != 0) {
+            printf("FAIL material.import, %s: expected %s, got '%s'\n", errs[i].what, errs[i].code, first_error_code(r));
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    /* twice: the same definitions, so nothing clashes */
+    r = run_files("plob3d 0.1\nmaterial.import 'lib.plob', prefix: 'fx_'\nmaterial.import 'lib.plob', names: 'fx_none'\n", &p);
+    if (strcmp(first_error_code(r), "unknown-material") != 0) {
+        printf("FAIL material.import: names are the model's own, not prefixed\n");
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    r = run_files("plob3d 0.1\nmaterial.import 'lib.plob'\nmaterial.import 'lib.plob', names: 'glow'\nadd.cube\nmaterial 'glow'\n", &p);
+    for (i = 0; i < plob_result_material_count(r); i++) {
+        if (!strcmp(plob_result_material(r, i).name, "glow")) glow = i;
+        if (!strcmp(plob_result_material(r, i).name, "red")) red = i;
+    }
+    if (!plob_result_ok(r) || glow < 0 || red < 0 || plob_result_material(r, glow).nframes != 2 || plob_result_material(r, glow).texture_index != 0 ||
+        plob_result_material(r, glow).frames[1].uv_layer != 1 || plob_result_material(r, red).color[0] != 1 || plob_result_object_count(r) != 1) {
+        printf("FAIL material.import: %s (glow %d, red %d)\n", first_error_code(r), glow, red);
+        failures++;
+    }
+    if (plob_program_reference_count(p) != 2 || plob_program_reference(p, 0).kind != PLOB_REF_MODEL) {
+        printf("FAIL material.import: %d references\n", plob_program_reference_count(p));
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
 /* mirror and uv.mirror without at: mirror editing's plane on the same axis, else 0 */
 static void test_mirror_plane(void) {
     static const struct {
@@ -970,6 +1024,7 @@ int main(void) {
     test_parts_meeting_on_plane();
     test_subdivide_edges();
     test_fan();
+    test_material_import();
     test_flipbook_layers();
     test_material_animate();
     test_range_map();

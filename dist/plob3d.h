@@ -1501,6 +1501,7 @@ PLOB_INTERNAL void op_taper(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_bend(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_material(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_material_define(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_material_import(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_material_animate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_tag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_untag(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5625,7 +5626,8 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
     }
     PL_ARENA_RESERVE(&p->arena, plob_reference, p->refs, p->caprefs, p->nrefs + 1);
     p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL
-                           : !strcmp(d->name, "object") || !strcmp(d->name, "instance") ? PLOB_REF_MODEL : PLOB_REF_IMAGE;
+                           : !strcmp(d->name, "object") || !strcmp(d->name, "instance") || !strcmp(d->name, "material.import") ? PLOB_REF_MODEL
+                                                                                                                      : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
     p->refs[p->nrefs].line = a->line;
     p->refs[p->nrefs].step = s->step;
@@ -6006,6 +6008,8 @@ static const opdef OPS[] = {
     {"material.define", op_material_define, 0, "set a material's properties", {{"name", T_STR, PR, 0}, {"color", T_VEC3, 0, 0},
         {"metallic", T_NUM, 0, 0}, {"roughness", T_NUM, 0, 0}, {"emit", T_VEC3, 0, 0}, {"texture", T_STR, 0, 0},
         {"alpha", T_ENUM, 0, "opaque|cutout|blend|add"}, {"from", T_PATH, 0, 0}, {"params", T_REC, 0, 0}}},
+    {"material.import", op_material_import, 0, "bring in another model's materials, with their textures and animations",
+        {{"file", T_PATH, PR, 0}, {"names", T_STRS, 0, 0}, {"prefix", T_STR, 0, 0}}},
     {"material.animate", op_material_animate, 0, "animate a material's UVs: a scroll, or a looping flipbook of frames",
         {{"name", T_STR, PR, 0}, {"scroll", T_VEC2, 0, 0}, {"frames", T_ANY, 0, 0}, {"pixels", T_BOOL, 0, 0}}},
     {"tag", op_tag, 0, "tag the selected faces", {{"name", T_STR, PR, 0}}},
@@ -19657,7 +19661,7 @@ void op_instance(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 int pl_instance_allows(const char *op) {
-    static const char *const ok[] = {"object", "instance", "move", "rotate", "scale", "moveTo", "marker", "cursorTo", "material.define",
+    static const char *const ok[] = {"object", "instance", "move", "rotate", "scale", "moveTo", "marker", "cursorTo", "material.define", "material.import",
                                      "texture", "symmetry", "seed", "expect", "allow", "select.none", NULL};
     int i;
     for (i = 0; ok[i]; i++)
@@ -19930,6 +19934,45 @@ static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const
     }
 }
 
+/* An import's context for the referenced run, whose materials, textures and tags come along by name. */
+static void import_begin(pl_ctx *c, import_ctx *I, plob_result *res, const char *id, const char *path) {
+    int i;
+    memset(I, 0, sizeof *I);
+    I->c = c;
+    I->path = path;
+    I->rc = pl_result_ctx(res);
+    I->rid = id;
+    I->prefix = opt_str(c, "prefix", "");
+    I->matmap = PL_NEW(&c->scratch, int, I->rc->nmats + 1);
+    I->texmap = PL_NEW(&c->scratch, int, I->rc->ntextures + 1);
+    I->tagmap = PL_NEW(&c->scratch, int, I->rc->ntags + 1);
+    for (i = 0; i < I->rc->nmats; i++) I->matmap[i] = -1;
+    for (i = 0; i < I->rc->ntextures; i++) I->texmap[i] = -1;
+}
+
+/* material.import 'file.plob', names:, prefix: -- another model's materials, without its geometry */
+void op_material_import(pl_ctx *c, const value *a, const uint8_t *g) {
+    const char *path = opt_str(c, "file", ""), *id;
+    const value *names = opt(c, "names");
+    plob_result *res = ref_model(c, path, 0, NULL, NULL, NULL, &id);
+    import_ctx I;
+    int i, k, n = 0;
+    import_begin(c, &I, res, id, path);
+    if (!names) {
+        for (i = 0; i < I.rc->nmats; i++)
+            if (I.rc->matdefs[i].defined) import_material(&I, i), n++;
+        if (!n) pl_fail(c, "arguments", "model '%s' defines no materials to import", path);
+        return;
+    }
+    for (k = 0; k < names->u.l->n; k++) {
+        const char *name = names->u.l->items[k].u.s;
+        for (i = 0; i < I.rc->nmats; i++)
+            if (I.rc->matdefs[i].defined && !strcmp(I.rc->mats[i], name)) break;
+        if (i == I.rc->nmats) pl_fail(c, "unknown-material", "model '%s' defines no material '%s'", path, name);
+        import_material(&I, i);
+    }
+}
+
 /* object 'name', import: 'file.plob#object', at:, rotate:, scale:, prefix:, params: (the new
  * object is current). The copied faces end up selected. */
 void pl_import(pl_ctx *c, int obj, const char *spec) {
@@ -19947,17 +19990,7 @@ void pl_import(pl_ctx *c, int obj, const char *spec) {
     n = ref_params(c, pn, pnc, pvals);
     placement(c, M, &at, &R, &s);
     res = ref_model(c, path, n, pn, pnc, pvals, &id);
-    memset(&I, 0, sizeof I);
-    I.c = c;
-    I.path = path;
-    I.rc = pl_result_ctx(res);
-    I.rid = id;
-    I.prefix = opt_str(c, "prefix", "");
-    I.matmap = PL_NEW(&c->scratch, int, I.rc->nmats + 1);
-    I.texmap = PL_NEW(&c->scratch, int, I.rc->ntextures + 1);
-    I.tagmap = PL_NEW(&c->scratch, int, I.rc->ntags + 1);
-    for (i = 0; i < I.rc->nmats; i++) I.matmap[i] = -1;
-    for (i = 0; i < I.rc->ntextures; i++) I.texmap[i] = -1;
+    import_begin(c, &I, res, id, path);
     for (i = 0; i < I.rc->ntags; i++) I.tagmap[i] = pl_tag(c, I.rc->tags[i], 1);
     {
         int f0 = c->m.nf;

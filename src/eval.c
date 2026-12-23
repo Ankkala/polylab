@@ -1032,7 +1032,8 @@ static void bind_path(program *p, const stmt *s, const opdef *d, const arg *a, c
     }
     PL_ARENA_RESERVE(&p->arena, plob_reference, p->refs, p->caprefs, p->nrefs + 1);
     p->refs[p->nrefs].kind = !strcmp(d->name, "material.define") ? PLOB_REF_MATERIAL
-                           : !strcmp(d->name, "object") || !strcmp(d->name, "instance") ? PLOB_REF_MODEL : PLOB_REF_IMAGE;
+                           : !strcmp(d->name, "object") || !strcmp(d->name, "instance") || !strcmp(d->name, "material.import") ? PLOB_REF_MODEL
+                                                                                                                      : PLOB_REF_IMAGE;
     p->refs[p->nrefs].path = path;
     p->refs[p->nrefs].line = a->line;
     p->refs[p->nrefs].step = s->step;

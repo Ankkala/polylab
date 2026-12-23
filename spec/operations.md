@@ -462,7 +462,7 @@ models**). The instance becomes current. Its geometry is the model's exported ob
 transform; it can be moved, rotated and scaled, but not edited.
 
 **On an instance**, only these operations run: `object`, `instance`, `marker`, `cursorTo`,
-`material.define`, `texture`, `symmetry`, `seed`, `expect`, `allow`, `select.none`, and
+`material.define`, `material.import`, `texture`, `symmetry`, `seed`, `expect`, `allow`, `select.none`, and
 `move`, `rotate`, `scale`, `moveTo`, which change the transform instead of vertices: the new
 transform is `T·M` with T the operation's transform about its pivot. Every other operation fails
 with `instance`. The pivots: `'origin'`, `'cursor'`, a point, `'median'` (the default: the
@@ -2023,6 +2023,25 @@ in place of a texture's `tile:`. The step fails with:
   version than a material file loaded earlier in the run (one material version per run);
 - `material` when the file has errors, or gets one with a parameter set; the message gives the
   first, with its line in the material file.
+
+### material.import
+
+`material.import file, names:, prefix:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| file | path (a model) | | pos, req |
+| names | string or list of strings | – (all) | |
+| prefix | string | `''` | |
+
+Brings another model's materials here, without its geometry, like Blender's *Append* of materials: a
+file of materials (texture pages, glows, their animations) that several models use is written once.
+The model is run (`object`, **Referenced models**; it may have no geometry). Its defined materials, in
+the order of its material table, or those named, in the order given, come along as an import's do
+(`object`, Import, step 3): by name, with `prefix` put in front, with their textures and the UV
+layers their frames name; a material or texture already here under that name must have the same
+definition (`redefined`). Fails with `arguments` if the model defines no materials, and
+with `unknown-material` for a name it defines no material by.
 
 ### material.animate
 

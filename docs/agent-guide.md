@@ -162,6 +162,7 @@ object 'low'                                             # switch back
 | `uv.layer 'name'` | the UV layer (a UV map) the UV operations write from now on; `uv.layer 'default'` goes back. Other operations carry every layer. For flipbooks that move each corner on its own (an old game's animation lists the polygon's corners on the page per frame): one layer per frame, and frames with `uv: 'name'`. |
 | `uv.flipbook 'f', pixels: [outline0, outline1, ...]` | such a flipbook's layers at once: map the faces as frame 0 shows them, and each corner, found in outline0 by its UV, takes the same point of each later outline into layers `f1`, `f2`, ... (select every face that shows the flipbook, both sides). `layers: ['a', 'b', ...]` names them instead: flipbooks that show the same pictures from different first frames can share layers, each written from its own first outline |
 | `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, or each an `outline` (the frame's polygon on the page: the map from frame 0's outline is the frame; for a quad turned on the page, say), and optionally another `texture` and `uv` layer. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. Build frame lists with `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })`. |
+| `material.import 'pages.plob'` | another model's materials with their textures and animations, no geometry (`names: [...]` for some of them): texture pages and effects that several models share, defined once |
 | `uv.box`, `uv.planar`, `uv.cylinder` | world-space projections, one repeat per `tile` meters: for tiling textures |
 | `uv.unwrap angle: 45, margin: 2` | cut the faces into flat charts and pack them without overlap: the layout for a bake |
 | `uv.mirror 'x'` | the selected faces take the UVs of their mirror images, so both halves share texels |
@@ -336,6 +337,10 @@ object 'wheel', import: 'props/cart.plob#wheel'                          # one o
   `rotate`, `scale`. Its materials and textures come along; `prefix:` renames them when the names
   clash with this file's (`redefined`). Markers come along (a nested instance's as
   `lower.top`), and the copied faces are left selected.
+- **Variants** of a model (the same vehicle standing still, firing, wrecked) import it and change what
+  differs: `object 'tank', import: 'tank.plob'`, then select by material or tag and assign another
+  material, delete or move parts, or import a shared effect next to it. A fix to the model reaches all of
+  them, and a face mapped with `fan: true` stays whole for the variant to map again.
 - **Params** make one prop file serve many variants: `param size = 0.6, range: [0.3, 1.2]` at
   the top of the prop, `params: { size: 0.8 }` where it's used. Each set of params is its own
   asset; the prop runs once per set however often it is placed.

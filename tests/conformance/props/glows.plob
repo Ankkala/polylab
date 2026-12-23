@@ -1,0 +1,10 @@
+plob3d 0.1
+# Conformance: a file of materials for others to import (matimport.plob), without geometry: a page,
+# a glow whose frames are outlines, and one whose frames are UV layers.
+texture 'page', file: '../images/colors16.png', size: [16, 16]
+material.define 'plain', color: [0.2, 0.3, 0.4]
+material.define 'glow', texture: 'page', alpha: 'add'
+material.animate 'glow', pixels: true, frames: [{ duration: 0.1, outline: [[0, 0], [0, 8], [8, 8], [8, 0]] },
+    { duration: 0.2, outline: [[8, 0], [8, 8], [16, 8], [16, 0]] }]
+material.define 'flicker', texture: 'page'
+material.animate 'flicker', frames: [{ duration: 0.1 }, { duration: 0.1, uv: 'flicker1' }]
