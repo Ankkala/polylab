@@ -46,7 +46,7 @@ extrude 0.1                                          # positional argument
 - There are no loops, conditionals or procedures. For repeated parts, model one and copy it with
   `duplicate` + `move`, `mirror` or `array`.
 - Built-ins: `abs sqrt hypot min max floor ceil round trunc sign pow exp log sind cosd tand
-  asind acosd atand atan2d clamp lerp len length dot cross normalize dist PI`.
+  asind acosd atand atan2d clamp lerp len length dot cross normalize dist range map concat PI`.
 - Predicates (`where:`) get an element:
   - face: `f.x f.y f.z` (center), `f.normal`, `f.area`, `f.sides`, `f.material`,
     `f.has('tag')`, `f.facing('-z')`, `f.facing([0, 1, 0], 10)`
@@ -78,7 +78,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 
 | operation | |
 | --- | --- |
-| `add.cube size:, at:, divisions:, tag:` | also `add.plane`, `add.grid`, `add.cylinder` (segments, radius, depth, cap, axis), `add.cone`, `add.uvSphere`, `add.quadSphere`, `add.torus`, `add.circle` (a loose ring to extrude or fill), `add.face [p0, p1, p2, ...]` (one face through given corners, as F makes in Blender: cards and plates) |
+| `add.cube size:, at:, divisions:, tag:, material:` | also `add.plane`, `add.grid`, `add.cylinder` (segments, radius, depth, cap, axis), `add.cone`, `add.uvSphere`, `add.quadSphere`, `add.torus`, `add.circle` (a loose ring to extrude or fill), `add.face [p0, p1, p2, ...]` (one face through given corners, as F makes in Blender: cards and plates) |
 | `loopCut x: [..]` / `y:` / `z:` | cut every quad ring crossing those planes, exactly on them. `near:` picks one ring, `selected: true` cuts only the selected parts. `loopCut near: p, cuts: 3` spaces cuts evenly. |
 | `extrude d` | selected faces along their region normal. `mode: 'individual'` per face, `mode: 'normals'` keeps an even thickness. `extrude [x, y, z]` extrudes by a vector (also border or loose edges). |
 | `inset t, depth:` | inner faces stay selected. `individual: true` insets each face separately. |

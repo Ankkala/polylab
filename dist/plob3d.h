@@ -5922,7 +5922,7 @@ void pl_bind_program(program *p) {
 #define PR (P_POS | P_REQ)
 
 /* Parameter groups */
-#define PLACE {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"tag", T_STR, 0, 0}
+#define PLACE {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"tag", T_STR, 0, 0}, {"material", T_STR, 0, 0}
 #define ROUND PLACE, {"axis", T_AXIS, 0, 0}, {"spin", T_NUM, 0, 0}
 #define COMBINE {"add", T_BOOL, 0, 0}, {"sub", T_BOOL, 0, 0}, {"and", T_BOOL, 0, 0}, {"expect", T_INT, 0, 0}, {"allowEmpty", T_BOOL, 0, 0}
 #define FALLOFF {"falloff", T_NUM, 0, 0}, {"curve", T_ENUM, 0, "smooth|linear|sharp|root|sphere|constant"}
@@ -9716,12 +9716,12 @@ v3 sel_pivot_point(pl_ctx *c, const char *pivot, const int *verts, int n) {
 }
 
 /* New geometry made by a primitive: rotate (Euler XYZ degrees) about its origin, then move to
- * `at`; tag its faces. */
+ * `at`; tag its faces and give them their material. */
 void place_new(pl_ctx *c, int v0, int f0, int w0) {
     mesh *m = &c->m;
     const value *rot = opt(c, "rotate");
     v3 at = opt_vec3(c, "at", V3(0, 0, 0));
-    const char *tag = opt_str(c, "tag", NULL);
+    const char *tag = opt_str(c, "tag", NULL), *material = opt_str(c, "material", NULL);
     int i;
     (void)w0;
     if (rot) {
@@ -9732,6 +9732,10 @@ void place_new(pl_ctx *c, int v0, int f0, int w0) {
     if (tag) {
         int t = pl_tag(c, tag, 1);
         for (i = f0; i < m->nf; i++) mesh_face_set_tag(m, i, t, 1);
+    }
+    if (material) {
+        int k = pl_material(c, material);
+        for (i = f0; i < m->nf; i++) m->fmat[i] = k;
     }
 }
 

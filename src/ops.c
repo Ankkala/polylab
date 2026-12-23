@@ -8,7 +8,7 @@
 #define PR (P_POS | P_REQ)
 
 /* Parameter groups */
-#define PLACE {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"tag", T_STR, 0, 0}
+#define PLACE {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"tag", T_STR, 0, 0}, {"material", T_STR, 0, 0}
 #define ROUND PLACE, {"axis", T_AXIS, 0, 0}, {"spin", T_NUM, 0, 0}
 #define COMBINE {"add", T_BOOL, 0, 0}, {"sub", T_BOOL, 0, 0}, {"and", T_BOOL, 0, 0}, {"expect", T_INT, 0, 0}, {"allowEmpty", T_BOOL, 0, 0}
 #define FALLOFF {"falloff", T_NUM, 0, 0}, {"curve", T_ENUM, 0, "smooth|linear|sharp|root|sphere|constant"}

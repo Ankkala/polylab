@@ -54,12 +54,12 @@ v3 sel_pivot_point(pl_ctx *c, const char *pivot, const int *verts, int n) {
 }
 
 /* New geometry made by a primitive: rotate (Euler XYZ degrees) about its origin, then move to
- * `at`; tag its faces. */
+ * `at`; tag its faces and give them their material. */
 void place_new(pl_ctx *c, int v0, int f0, int w0) {
     mesh *m = &c->m;
     const value *rot = opt(c, "rotate");
     v3 at = opt_vec3(c, "at", V3(0, 0, 0));
-    const char *tag = opt_str(c, "tag", NULL);
+    const char *tag = opt_str(c, "tag", NULL), *material = opt_str(c, "material", NULL);
     int i;
     (void)w0;
     if (rot) {
@@ -70,6 +70,10 @@ void place_new(pl_ctx *c, int v0, int f0, int w0) {
     if (tag) {
         int t = pl_tag(c, tag, 1);
         for (i = f0; i < m->nf; i++) mesh_face_set_tag(m, i, t, 1);
+    }
+    if (material) {
+        int k = pl_material(c, material);
+        for (i = f0; i < m->nf; i++) m->fmat[i] = k;
     }
 }
 

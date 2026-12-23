@@ -589,7 +589,9 @@ Every primitive builds new geometry around the local origin, then places it:
    becomes `euler(rotate) p` (1.2); then every new vertex p becomes `p + at` (at defaults to
    (0, 0, 0)).
 3. **Tag**: if `tag` is given, the tag is created if new, and every new face gets it.
-4. **Selection**: the new faces, face kind. (`add.circle` without fill selects its edges
+4. **Material**: if `material` is given, it is looked up by name and appended to the material table
+   if new, as by `material`, and every new face gets it. Otherwise they have `'default'`.
+5. **Selection**: the new faces, face kind. (`add.circle` without fill selects its edges
    instead.) Primitives expose no groups.
 
 | parameter | type | default | flags |
@@ -597,6 +599,7 @@ Every primitive builds new geometry around the local origin, then places it:
 | at | [x, y, z] | (0, 0, 0) | |
 | rotate | [x, y, z] (Euler degrees) | – | |
 | tag | string | – | |
+| material | string | – | |
 
 The round primitives (cylinder, cone, circle, UV sphere, torus) also take:
 

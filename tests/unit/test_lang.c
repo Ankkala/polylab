@@ -491,6 +491,30 @@ static void test_marker_props(void) {
                  "arguments", 5);
 }
 
+/* material: on a primitive: its faces alone, and the same as a material step after it */
+static void test_primitive_material(void) {
+    static const char *src =
+        "plob3d 0.1\nadd.plane\nadd.cube at: [2, 0, 0], material: 'steel'\nadd.face [[0, 0, 3], [1, 0, 3], [0, 1, 3]], tag: 'a', material: 'steel'\n"
+        "add.circle at: [5, 0, 0], material: 'steel'\n";
+    static const char *longer =
+        "plob3d 0.1\nadd.plane\nadd.cube at: [2, 0, 0]\nmaterial 'steel'\nadd.face [[0, 0, 3], [1, 0, 3], [0, 1, 3]], tag: 'a'\nmaterial 'steel'\n"
+        "add.circle at: [5, 0, 0]\n";
+    plob_program *p = plob_load(src, strlen(src), "t.plob"), *q = plob_load(longer, strlen(longer), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS), *s = plob_run(q, PLOB_ALL_STEPS);
+    plob_mesh m;
+    int f, wrong = 0;
+    plob_result_mesh(r, &m);
+    for (f = 0; f < m.nfaces; f++) wrong += strcmp(m.materials[m.face_material[f]], f ? "steel" : "default") != 0;
+    if (!plob_result_ok(r) || !plob_result_ok(s) || m.nfaces != 8 || wrong || strcmp(plob_result_hash(r), plob_result_hash(s))) {
+        printf("FAIL material: on primitives (%d faces, %d wrong)\n", m.nfaces, wrong);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    plob_result_free(s);
+    plob_program_free(q);
+}
+
 /* dissolve: which corners go, and when the merged face keeps the UVs and colors (spec/operations.md) */
 static void test_dissolve(void) {
 #define TWO "plob3d 0.1\nadd.plane size: [2, 1]\nloopCut x: 0\nselect.all\n"
@@ -1177,6 +1201,7 @@ int main(void) {
     test_subdivide_edges();
     test_delete_uv_layers();
     test_dissolve();
+    test_primitive_material();
     test_marker_props();
     test_fan();
     test_material_import();
