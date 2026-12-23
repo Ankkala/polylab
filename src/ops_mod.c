@@ -711,6 +711,33 @@ void op_bridge(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ dissolve */
 
+/* Which of the corner attributes the faces agree on: FF_HAS_UV if all have UVs, in the same layers
+ * and the same at the corners they share, FF_HAS_COLOR likewise. at[v], -1 before, becomes a corner
+ * (in the pool) of v. */
+static uint32_t shared_attrs(const mesh *m, const int *faces, int n, int *at) {
+    uint32_t has = FF_CORNER;
+    int i, k, j;
+    for (i = 0; i < n; i++) {
+        int f = faces[i];
+        has &= m->fflags[f];
+        if (m->fuvl[f] != m->fuvl[faces[0]]) has &= ~(uint32_t)FF_HAS_UV;
+        for (k = 0; k < m->fn[f]; k++) {
+            int v = mesh_fv(m, f, k), x = m->fc[f] + k, y = at[v];
+            if (y < 0) {
+                at[v] = x;
+                continue;
+            }
+            for (j = 0; j < 2; j++)
+                if (m->cuv[2 * x + j] != m->cuv[2 * y + j]) has &= ~(uint32_t)FF_HAS_UV;
+            for (j = 2; j < 2 * m->nuvl; j++)
+                if (m->luv[j / 2][2 * x + j % 2] != m->luv[j / 2][2 * y + j % 2]) has &= ~(uint32_t)FF_HAS_UV;
+            for (j = 0; j < 4; j++)
+                if (m->ccol[4 * x + j] != m->ccol[4 * y + j]) has &= ~(uint32_t)FF_HAS_COLOR;
+        }
+    }
+    return has;
+}
+
 /* Replace a face set by one face along its border (which must be a single loop). */
 static int merge_faces(pl_ctx *c, const int *faces, int n, uint8_t *fdead) {
     mesh *m = &c->m;
@@ -740,10 +767,65 @@ static int merge_faces(pl_ctx *c, const int *faces, int n, uint8_t *fdead) {
         for (i = 0; i < cnt; i++)
             if (loop[i] == f0v) s = i;
         for (i = 0; i < cnt; i++) rl[i] = loop[(s + i) % cnt];
-        mesh_set_face_verts(m, keep, rl, cnt);
+        /* the corners as they were, each vertex's: saved before the face takes its new list */
+        {
+            int *at = PL_NEW(A, int, m->nv + 1), j;
+            uint32_t has, layers = m->fuvl[keep];
+            double *uv = PL_NEW(A, double, 2 * cnt * (m->nuvl > 1 ? m->nuvl : 1)), *col = PL_NEW(A, double, 4 * cnt);
+            for (i = 0; i < m->nv; i++) at[i] = -1;
+            has = shared_attrs(m, faces, n, at);
+            for (i = 0; i < cnt; i++) {
+                int x = at[rl[i]];
+                for (j = 0; j < 2; j++) uv[2 * i + j] = m->cuv[2 * x + j];
+                for (j = 2; j < 2 * m->nuvl; j++) uv[2 * cnt * (j / 2) + 2 * i + j % 2] = m->luv[j / 2][2 * x + j % 2];
+                for (j = 0; j < 4; j++) col[4 * i + j] = m->ccol[4 * x + j];
+            }
+            mesh_set_face_verts(m, keep, rl, cnt);
+            for (i = 0; i < cnt; i++) {
+                int x = m->fc[keep] + i;
+                for (j = 0; j < 2; j++) m->cuv[2 * x + j] = uv[2 * i + j];
+                for (j = 2; j < 2 * m->nuvl; j++) m->luv[j / 2][2 * x + j % 2] = uv[2 * cnt * (j / 2) + 2 * i + j % 2];
+                for (j = 0; j < 4; j++) m->ccol[4 * x + j] = col[4 * i + j];
+            }
+            m->fflags[keep] = (m->fflags[keep] & ~(uint32_t)FF_CORNER) | has;
+            m->fuvl[keep] = has & FF_HAS_UV ? layers : 0;
+        }
     }
     for (i = 1; i < n; i++) fdead[faces[i]] = 1;
     return keep;
+}
+
+/* Take the vertices of drop out of a face, the other corners keeping their UVs and colors. */
+static void drop_corners(mesh *m, pl_arena *A, int f, const uint8_t *drop, uint8_t *fdead) {
+    int n = m->fn[f], k, w = 0, *nv = PL_NEW(A, int, n), *src = PL_NEW(A, int, n);
+    cattrs s;
+    for (k = 0; k < n; k++)
+        if (!drop[mesh_fv(m, f, k)]) {
+            src[w] = k;
+            nv[w++] = mesh_fv(m, f, k);
+        }
+    if (w == n) return;
+    if (w < 3) {
+        fdead[f] = 1;
+        return;
+    }
+    s = mesh_save_cattrs(m, A, f);
+    mesh_set_face_verts(m, f, nv, w);
+    mesh_put_cattrs(m, f, &s, src);
+}
+
+/* Whether a vertex with two edges lies on the straight line between its neighbours. */
+static int straight_at(const mesh *m, int v) {
+    int e0, e1, a, b;
+    v3 p, q;
+    if (m->ve_off[v + 1] - m->ve_off[v] != 2) return 0;
+    e0 = m->ve[m->ve_off[v]];
+    e1 = m->ve[m->ve_off[v] + 1];
+    a = m->ev[2 * e0] == v ? m->ev[2 * e0 + 1] : m->ev[2 * e0];
+    b = m->ev[2 * e1] == v ? m->ev[2 * e1 + 1] : m->ev[2 * e1];
+    p = v3_sub(m->co[v], m->co[a]);
+    q = v3_sub(m->co[b], m->co[v]);
+    return v3_dot(p, q) > 0 && v3_len(v3_cross(p, q)) <= 0.000001 * v3_len(p) * v3_len(q);
 }
 
 void op_dissolve(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -781,12 +863,14 @@ void op_dissolve(pl_ctx *c, const value *a, const uint8_t *g) {
         ivec es = sel_edge_list(m, A);
         int *uf = PL_NEW(A, int, m->nf + 1), e;
         uint8_t *fdead = PL_NEW(A, uint8_t, m->nf + 1), *touched = PL_NEW(A, uint8_t, m->nf + 1);
+        uint8_t *mid = PL_NEW(A, uint8_t, m->nv + 1);
         if (es.n == 0) pl_fail(c, "selection", "dissolve: nothing selected");
         for (i = 0; i < m->nf; i++) uf[i] = i;
         for (i = 0; i < es.n; i++) {
             e = es.a[i];
             cand[m->ev[2 * e]] = cand[m->ev[2 * e + 1]] = 1;
             if (mesh_edge_nfaces(m, e) != 2) continue;
+            mid[m->ev[2 * e]] = mid[m->ev[2 * e + 1]] = 1;
             {
                 int f0 = m->ef[m->ef_off[e]], f1 = m->ef[m->ef_off[e] + 1];
                 while (uf[f0] != f0) f0 = uf[f0];
@@ -814,6 +898,12 @@ void op_dissolve(pl_ctx *c, const value *a, const uint8_t *g) {
             if (grp.n > 1) merge_faces(c, grp.a, grp.n, fdead);
         }
         mesh_delete(m, A, NULL, fdead, NULL, NULL, NULL);
+        /* the corners the edges leave in the middle of a straight side */
+        mesh_adj(m);
+        for (i = 0; i < m->nv; i++) mid[i] = (uint8_t)(mid[i] && straight_at(m, i));
+        memset(fdead, 0, (size_t)m->nf + 1);
+        for (i = 0; i < m->nf; i++) drop_corners(m, A, i, mid, fdead);
+        mesh_delete(m, A, NULL, fdead, NULL, NULL, NULL);
         mesh_drop_unused_in(m, A, cand);
         sel_clear(m, K_EDGE);
         return;
@@ -821,35 +911,27 @@ void op_dissolve(pl_ctx *c, const value *a, const uint8_t *g) {
     {
         /* vertices, in descending order (deleting a vertex renumbers only higher ones): a vertex
          * on one face or with two edges leaves its faces; otherwise the faces around it merge
-         * into one without it. Faces left with fewer than 3 corners are deleted. */
+         * into one, and it leaves that too if it is on its border. Faces left with fewer than 3
+         * corners are deleted. */
         ivec vs = sel_vert_list(m, A);
         if (vs.n == 0) pl_fail(c, "selection", "dissolve: nothing selected");
         for (i = vs.n - 1; i >= 0; i--) {
-            int v = vs.a[i], j, nfv;
+            int v = vs.a[i], j, nfv, *fl;
             uint8_t *fdead, *one;
             mesh_adj(m);
             nfv = m->vf_off[v + 1] - m->vf_off[v];
             if (nfv == 0) continue;
             fdead = PL_NEW(A, uint8_t, m->nf + 1);
-            if (nfv == 1 || (m->ve_off[v + 1] - m->ve_off[v] == 2)) {
-                int *fl = PL_NEW(A, int, nfv);
-                memcpy(fl, m->vf + m->vf_off[v], sizeof(int) * (size_t)nfv);
-                for (j = 0; j < nfv; j++) {
-                    int f = fl[j], fn = m->fn[f], t, w = 0;
-                    int *nv = PL_NEW(A, int, fn);
-                    for (t = 0; t < fn; t++)
-                        if (mesh_fv(m, f, t) != v) nv[w++] = mesh_fv(m, f, t);
-                    if (w < 3) fdead[f] = 1;
-                    else mesh_set_face_verts(m, f, nv, w);
-                }
-            } else {
-                int *fl = PL_NEW(A, int, nfv);
-                memcpy(fl, m->vf + m->vf_off[v], sizeof(int) * (size_t)nfv);
-                merge_faces(c, fl, nfv, fdead);
-            }
-            mesh_delete(m, A, NULL, fdead, NULL, NULL, NULL);
             one = PL_NEW(A, uint8_t, m->nv + 1);
             one[v] = 1;
+            fl = PL_NEW(A, int, nfv);
+            memcpy(fl, m->vf + m->vf_off[v], sizeof(int) * (size_t)nfv);
+            if (nfv > 1 && m->ve_off[v + 1] - m->ve_off[v] != 2) {
+                fl[0] = merge_faces(c, fl, nfv, fdead);
+                nfv = 1;
+            }
+            for (j = 0; j < nfv; j++) drop_corners(m, A, fl[j], one, fdead);
+            mesh_delete(m, A, NULL, fdead, NULL, NULL, NULL);
             mesh_drop_unused_in(m, A, one);
         }
         sel_clear(m, K_VERT);

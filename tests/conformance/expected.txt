@@ -6,6 +6,7 @@ dc8681bd486d18e3  tests/conformance/bevel.plob
 b88b66850189e8ab  tests/conformance/bridge.plob
 65323b1fedb67b17  tests/conformance/bridgeplates.plob
 a78e21fab5f53c41  tests/conformance/connect.plob
+29a115657ea83f0a  tests/conformance/dissolve.plob
 804cccee2a245748  tests/conformance/edit.plob
 46263bfbf0409e87  tests/conformance/extrude.plob
 7ef26be5b0f80c48  tests/conformance/fan.plob

@@ -1566,25 +1566,39 @@ border: B = boundary of L (2.2); fails with `topology` if B has fewer than 3 edg
 edges of B start at the same vertex. The loop starts at `a` of B's first edge and follows the
 edge starting at the current vertex; fails with `topology` unless it uses all of B before
 returning. The loop is rotated to start at L[0]'s corner 0 vertex if that vertex is on it, and
-becomes L[0]'s corner list (*has-UV* cleared). L[1 …] are marked dead.
+becomes L[0]'s corner list. L[1 …] are marked dead.
+
+The merged face keeps the mapping when L was mapped as one: if all faces of L have UVs, in the same
+layers, and any two of their corners at one vertex have the same UVs in every layer, each corner gets
+its vertex's; otherwise *has-UV* and the layers are cleared. The same for the colors, apart from the
+UVs.
+
+**DropCorners(f, D)** removes the corners of face f whose vertex is in the set D; the others keep
+their UVs and colors. If fewer than 3 would remain, f is marked dead instead.
 
 By selection kind:
 
 - **face**: L = need faces; C = the vertices of L's faces. For each region (2.1) in order,
   MergeFaces(region). Then the dead faces are deleted, the selection becomes the kept faces, and
   DropUnusedIn(C) (2.11).
-- **edge**: fails with `selection` if SelEdges is empty; C = the ends of all edges of SelEdges.
-  Union the two faces of every selected edge that has exactly two faces (the lower root wins). For
-  each face i that touched such an edge and is its group's root (ascending): MergeFaces(touched
-  faces of the group, ascending), when the group has more than one face. Then the dead faces are
-  deleted, DropUnusedIn(C), and the selection is emptied (edge kind).
+- **edge**: fails with `selection` if SelEdges is empty; C = the ends of all edges of SelEdges, D =
+  those of the ones with exactly two faces. Union the two faces of every selected edge that has
+  exactly two faces (the lower root wins). For each face i that touched such an edge and is its
+  group's root (ascending): MergeFaces(touched faces of the group, ascending), when the group has
+  more than one face. Then the dead faces are deleted. The vertices of D that are left in the
+  middle of a straight side, those with exactly two edges now, (a, v) and (v, b), where with
+  `p = P(v) - P(a)` and `q = P(b) - P(v)`: `dot(p, q) > 0` and
+  `len(cross(p, q)) <= 0.000001 * len(p) * len(q)`: DropCorners(f, those) for every face f that has
+  one, and the dead faces are deleted. Then DropUnusedIn(C), and the selection is emptied (edge kind).
 - **vert**: fails with `selection` if SelVerts is empty. For each v of SelVerts in descending
   order (deleting v renumbers only higher vertices, so the lower ones keep their index): skip v
-  if no face uses it. If one face uses v, or v has exactly two edges: for each face using v
-  (ascending), the corner list without v replaces the face's corners (*has-UV* cleared), or, if
-  fewer than 3 corners would remain, the face is marked dead. Otherwise MergeFaces(faces using
-  v). The dead faces are deleted, then DropUnusedIn({v}). Finally the selection is emptied (vert
-  kind).
+  if no face uses it. If one face uses v, or v has exactly two edges: DropCorners(f, {v}) for each
+  face f using v (ascending). Otherwise MergeFaces(faces using v), then, if v is on the border of
+  the merged face, DropCorners(it, {v}). The dead faces are deleted, then DropUnusedIn({v}).
+  Finally the selection is emptied (vert kind).
+
+So a dissolved vertex is always gone, on an open border too, and a dissolved edge takes the corners
+along that it cut into straight sides, but none where the outline bends: the shape stays.
 
 No groups.
 

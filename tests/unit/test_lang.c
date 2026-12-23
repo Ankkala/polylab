@@ -426,6 +426,51 @@ static void test_delete_uv_layers(void) {
     plob_program_free(p);
 }
 
+/* dissolve: which corners go, and when the merged face keeps the UVs and colors (spec/operations.md) */
+static void test_dissolve(void) {
+#define TWO "plob3d 0.1\nadd.plane size: [2, 1]\nloopCut x: 0\nselect.all\n"
+#define MAPPED TWO "uv.planar\npaint [1, 0, 0]\n"
+    static const struct {
+        const char *what, *src;
+        int faces, verts;
+        unsigned has_uv, has_color; /* of face 0 */
+    } cases[] = {
+        {"an edge, its ends on a border", TWO "select.edges boundary: false\ndissolve\n", 1, 4, 0, 0},
+        {"a vertex on a border", TWO "select.verts near: [0, 0.5, 0]\ndissolve\n", 1, 5, 0, 0},
+        {"both vertices of the cut", TWO "select.verts where: v => v.x == 0\ndissolve\n", 1, 4, 0, 0},
+        {"faces: the border as it is", TWO "dissolve\n", 1, 6, 0, 0},
+        {"mapped and painted as one", MAPPED "select.edges boundary: false\ndissolve\n", 1, 4, 1, 1},
+        {"by its faces", MAPPED "dissolve\n", 1, 6, 1, 1},
+        {"by a vertex", MAPPED "select.verts near: [0, 0.5, 0]\ndissolve\n", 1, 5, 1, 1},
+        {"mapped apart", MAPPED "select.faces near: [1, 0, 0]\nuv.move [3, 0]\nselect.edges boundary: false\ndissolve\n", 1, 4, 0, 1},
+        {"painted apart", MAPPED "select.faces near: [1, 0, 0]\npaint [0, 1, 0]\nselect.edges boundary: false\ndissolve\n", 1, 4, 1, 0},
+        {"one of them unmapped", TWO "select.faces near: [1, 0, 0]\nuv.planar\nselect.edges boundary: false\ndissolve\n", 1, 4, 0, 0},
+        {"another UV layer apart", MAPPED "uv.layer 'b'\nselect.faces near: [1, 0, 0]\nuv.planar\nselect.edges boundary: false\ndissolve\n", 1, 4, 0, 1},
+        {"a corner keeps the others' mapping", MAPPED "select.verts near: [1, 0.5, 0]\ndissolve\n", 2, 5, 1, 1},
+        {"a triangle's corner takes it along", "plob3d 0.1\nadd.face [[0, 0, 0], [1, 0, 0], [0, 1, 0]]\nselect.verts near: [1, 0, 0]\ndissolve\n", 0, 2, 0, 0},
+        {"an edge, where the outline bends", TWO "select.verts near: [0, 0.5, 0]\nmove [0, 0.1, 0]\nselect.edges boundary: false\ndissolve\n", 1, 5, 0, 0},
+        {"a border edge stays", TWO "select.edges near: [-0.5, 0.5, 0]\ndissolve\n", 2, 6, 0, 0},
+    };
+    int i;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        plob_program *p = plob_load(cases[i].src, strlen(cases[i].src), "t.plob");
+        plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+        plob_mesh m;
+        unsigned flags;
+        plob_result_mesh(r, &m);
+        flags = m.nfaces ? (unsigned)m.face_flags[0] : 0;
+        if (!plob_result_ok(r) || m.nfaces != cases[i].faces || m.nverts != cases[i].verts ||
+            !(flags & PLOB_FACE_HAS_UV) != !cases[i].has_uv || !(flags & PLOB_FACE_HAS_COLOR) != !cases[i].has_color) {
+            printf("FAIL dissolve %s: ok %d, %d faces, %d vertices, flags %x\n", cases[i].what, plob_result_ok(r), m.nfaces, m.nverts, flags);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+#undef TWO
+#undef MAPPED
+}
+
 /* uv.set with a hexagon: the corners get their UVs, inside points the fan triangles' (spec/operations.md) */
 static void test_uv_set_ngon(void) {
     static const char *src =
@@ -1058,6 +1103,7 @@ int main(void) {
     test_parts_meeting_on_plane();
     test_subdivide_edges();
     test_delete_uv_layers();
+    test_dissolve();
     test_fan();
     test_material_import();
     test_flipbook_layers();

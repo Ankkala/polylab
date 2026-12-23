@@ -1,0 +1,26 @@
+plob3d 0.1
+# dissolve: the corners that go with an edge or a vertex, and the mapping a merged face keeps.
+# A wall in one piece again: its cuts dissolved, the mapping it had kept.
+add.plane size: [3, 7.5], rotate: [0, 90, 0], tag: 'wall'
+loopCut y: [-1, 1.2], selected: true
+select.tagged 'wall'
+uv.planar
+paint [0.4, 0.5, 0.6]
+select.edges boundary: false
+dissolve
+# Mapped in two: the merged face has no UVs.
+add.plane size: [4, 1], at: [6, 0, 0], tag: 'apart'
+loopCut x: 6.5, selected: true
+select.tagged 'apart'
+uv.planar
+select.faces near: [8, 0, 0]
+uv.rotate 90
+select.tagged 'apart'
+dissolve
+# Corners on a border and in the middle, one after the other.
+add.grid size: 3, divisions: 3, at: [0, 0, 4], tag: 'grid'
+select.tagged 'grid'
+uv.box
+select.verts near: [[-0.5, -1.5, 4], [0.5, 0.5, 4]], expect: 2
+dissolve
+select.none
