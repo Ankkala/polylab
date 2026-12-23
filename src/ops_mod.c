@@ -631,7 +631,7 @@ void op_bridge(pl_ctx *c, const value *a, const uint8_t *g) {
                     q[3] = vb[(j + best) % n];
                     f = mesh_add_face(m, q, 4, -1);
                     m->fmat[f] = lmat;
-                    m->fflags[f] = lflags & ~(uint32_t)FF_CORNER;
+                    m->fflags[f] = lflags & ~(uint32_t)FF_LIST;
                     for (t = 0; t < tw; t++) m->ftags[f * m->tagw + t] = ltags[t];
                     iv_push(A, &made, f);
                 }

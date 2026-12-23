@@ -34,6 +34,7 @@ static const opdef OPS[] = {
 
     /* ---------------------------------------------------------------- primitives */
     {"add.plane", op_add_plane, 0, "a quad facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, PLACE}},
+    {"add.face", op_add_face, 0, "one face through the given corners", {{"corners", T_POINTS, PR, 0}, PLACE}},
     {"add.grid", op_add_grid, 0, "a grid of quads facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, {"divisions", T_INT_OR_VEC2, 0, 0}, PLACE}},
     {"add.cube", op_add_cube, 0, "a box", {{"size", T_NUM_OR_VEC3, 0, 0}, {"divisions", T_INT_OR_VEC3, 0, 0}, PLACE}},
     {"add.cylinder", op_add_cylinder, 0, "a cylinder", {{"segments", T_INT, 0, 0}, {"radius", T_NUM, 0, 0}, {"depth", T_NUM, 0, 0},
@@ -132,6 +133,8 @@ static const opdef OPS[] = {
     {"paint", op_paint, 0, "color the selected faces, or the selected vertices on every face around them",
         {{"color", T_VEC3, PR, 0}, {"alpha", T_NUM, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
+    {"fan", op_fan, 0, "triangulate the selected faces as fans from their first corner (which diagonal a quad is split along)",
+        {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}}},
     {"markSharp", op_mark_sharp, 0, "mark the selected edges sharp", {{"on", T_BOOL, POS, 0}}},
     {"markSeam", op_mark_seam, 0, "mark the selected edges as UV seams", {{"on", T_BOOL, POS, 0}}},
     {"crease", op_crease, 0, "mark the selected edges creased (subsurf keeps them sharp)", {{"on", T_BOOL, POS, 0}}},
@@ -143,7 +146,9 @@ static const opdef OPS[] = {
     {"uv.fit", op_uv_fit, 0, "map the selected faces onto a rectangle of the texture", {{"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0},
         {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}}},
     {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
-        {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}}},
+        {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}, {"fan", T_BOOL, 0, 0}}},
+    {"uv.reset", op_uv_reset, 0, "every face shows the same picture, corner by corner from its first corner", {{"pixels", T_VEC2S, 0, 0},
+        {"uv", T_VEC2S, 0, 0}, {"fan", T_BOOL, 0, 0}}},
     {"uv.unwrap", op_uv_unwrap, 0, "cut charts by angle and seams, project and pack them", {{"angle", T_NUM, 0, 0}, {"margin", T_NUM, 0, 0},
         {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},

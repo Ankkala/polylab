@@ -6,7 +6,7 @@ The result of a run is the state described in [model.md](model.md): the non-empt
 in creation order, each with its export flag and mesh:
 
 - vertex positions;
-- faces with their corners, material, flags (smooth 1, has-UV 2, weighted 4, has-color 8), tags,
+- faces with their corners, material, flags (smooth 1, has-UV 2, weighted 4, has-color 8, fan 16), tags,
   corner UVs and corner colors;
 - loose edges;
 - edge attributes (sharp 1, seam 2, crease 4);
@@ -24,6 +24,10 @@ them as below. The derivation is part of the format, so every consumer gets the 
 Each face splits into triangles of its own corners, given as corner indices within the face:
 
 - **3 corners**: (0, 1, 2).
+- **A *fan* face** (4 or more corners, the flag *fan* set by `fan`, `uv.set` or `uv.reset`): the fan
+  from its first corner, (0, j, j + 1) for j = 1 … n − 2, whatever its shape. This is the hidden
+  diagonal of a quad that modeling programs let one turn, and how renderers that draw polygons as
+  fans cut them.
 - **4 corners**: project the face to 2D (below), and let `ck` be the 2D cross product at corner
   k, `cross(p(k−1), pk, p(k+1))`, where `cross(a, b, c) = (b.x − a.x) * (c.y − a.y) − (b.y − a.y) * (c.x − a.x)`.
   - If `c0 <= 0` or `c2 <= 0`, split along 0–2: (0, 1, 2), (0, 2, 3).

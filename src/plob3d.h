@@ -196,7 +196,9 @@ typedef struct plob_mesh {
     const uint32_t *face_uv_layers;      /* per face: bit k when it has UVs in layer k (k >= 1) */
 } plob_mesh;
 
-enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2, PLOB_FACE_HAS_COLOR = 8 };
+/* PLOB_FACE_FAN: the face's triangles are the fan from its first corner (`fan`, `uv.set fan: true`),
+ * for consumers that keep polygons and cut them so themselves */
+enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2, PLOB_FACE_HAS_COLOR = 8, PLOB_FACE_FAN = 16 };
 
 PLOB_API void plob_result_mesh(const plob_result *r, plob_mesh *out);
 PLOB_API void plob_result_object_mesh(const plob_result *r, int obj, plob_mesh *out);

@@ -157,7 +157,7 @@ int mesh_add_face(mesh *m, const int *verts, int n, int like) {
     m->fuvl[f] = 0;
     if (like >= 0) {
         m->fmat[f] = m->fmat[like];
-        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_CORNER;
+        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_LIST;
         if (m->tagw) memcpy(m->ftags + f * m->tagw, m->ftags + like * m->tagw, sizeof(uint64_t) * (size_t)m->tagw);
     } else {
         m->fmat[f] = 0;
@@ -181,7 +181,7 @@ void mesh_set_face_verts(mesh *m, int f, const int *verts, int n) {
         pl_free(tmp);
     }
     m->fn[f] = n;
-    m->fflags[f] &= ~(uint32_t)FF_CORNER;
+    m->fflags[f] &= ~(uint32_t)FF_LIST;
     m->fuvl[f] = 0;
     mesh_touch(m);
 }
@@ -190,6 +190,7 @@ cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f) {
     cattrs s;
     int k;
     s.has = m->fflags[f] & FF_CORNER;
+    s.fan = m->fflags[f] & FF_FAN;
     s.layers = m->fuvl[f];
     s.n = m->fn[f];
     s.nuvl = m->nuvl;
@@ -213,8 +214,25 @@ void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src) {
             m->luv[j][2 * c + 1] = s->luv[2 * s->n * j + 2 * sk + 1];
         }
     }
-    m->fflags[g] = (m->fflags[g] & ~(uint32_t)FF_CORNER) | s->has;
+    m->fflags[g] = (m->fflags[g] & ~(uint32_t)FF_LIST) | s->has | (m->fn[g] == s->n && (!src || src[0] == 0) ? s->fan : 0);
     m->fuvl[g] = s->layers;
+}
+
+void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k) {
+    int n = m->fn[f], j, *vs, *src;
+    uint32_t fan = m->fflags[f] & FF_FAN;
+    cattrs s;
+    if (k == 0) return;
+    vs = PL_NEW(A, int, n);
+    src = PL_NEW(A, int, n);
+    s = mesh_save_cattrs(m, A, f);
+    for (j = 0; j < n; j++) {
+        src[j] = (k + j) % n;
+        vs[j] = mesh_fv(m, f, src[j]);
+    }
+    mesh_set_face_verts(m, f, vs, n);
+    mesh_put_cattrs(m, f, &s, src);
+    m->fflags[f] |= fan;
 }
 
 void mesh_swap_corners(mesh *m, int ca, int cb) {

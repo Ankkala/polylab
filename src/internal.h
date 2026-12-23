@@ -183,8 +183,9 @@ PLOB_INTERNAL v3 m3_apply(m3 r, v3 p);
 enum { K_NONE = 0, K_VERT = 1, K_EDGE = 2, K_FACE = 3 };
 
 /* Face flags */
-enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4, FF_HAS_COLOR = 8 };
+enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4, FF_HAS_COLOR = 8, FF_FAN = 16 }; /* FF_FAN: triangulated from corner 0 */
 #define FF_CORNER (FF_HAS_UV | FF_HAS_COLOR) /* the corner attributes, which travel together */
+#define FF_LIST (FF_CORNER | FF_FAN)         /* what a face loses when it gets other corners */
 /* Edge attribute flags */
 enum { EA_SHARP = 1, EA_SEAM = 2, EA_CREASE = 4 };
 
@@ -248,14 +249,16 @@ PLOB_INTERNAL int mesh_add_vert(mesh *m, v3 p);
 PLOB_INTERNAL int mesh_add_face(mesh *m, const int *verts, int n, int like);
 PLOB_INTERNAL void mesh_set_face_verts(mesh *m, int f, const int *verts, int n); /* drops UVs and colors */
 /* Corner attributes (UVs and colors): a face's, saved; and put on face g, corner k taking the
- * saved corner src[k] (src NULL: corner k), with the saved face's FF_HAS_UV / FF_HAS_COLOR. */
+ * saved corner src[k] (src NULL: corner k), with the saved face's FF_HAS_UV / FF_HAS_COLOR, and its
+ * FF_FAN when g has all of its corners, the first one first. */
 typedef struct cattrs {
-    uint32_t has, layers;
+    uint32_t has, layers, fan;
     int n, nuvl;
     double *uv, *col, *luv; /* luv: 2 * n per layer 1 .. nuvl-1 */
 } cattrs;
 PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
 PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
+PLOB_INTERNAL void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k); /* corner k becomes the first */
 PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */
 PLOB_INTERNAL void mesh_ensure_uvl(mesh *m, int k);  /* storage for UV layer k (>= 1) */
 PLOB_INTERNAL void mesh_swap_uvl(mesh *m, int k);    /* exchange layer k with layer 0 (cuv, FF_HAS_UV) */

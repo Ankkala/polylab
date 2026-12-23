@@ -78,7 +78,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 
 | operation | |
 | --- | --- |
-| `add.cube size:, at:, divisions:, tag:` | also `add.plane`, `add.grid`, `add.cylinder` (segments, radius, depth, cap, axis), `add.cone`, `add.uvSphere`, `add.quadSphere`, `add.torus`, `add.circle` (a loose ring to extrude or fill) |
+| `add.cube size:, at:, divisions:, tag:` | also `add.plane`, `add.grid`, `add.cylinder` (segments, radius, depth, cap, axis), `add.cone`, `add.uvSphere`, `add.quadSphere`, `add.torus`, `add.circle` (a loose ring to extrude or fill), `add.face [p0, p1, p2, ...]` (one face through given corners, as F makes in Blender: cards and plates) |
 | `loopCut x: [..]` / `y:` / `z:` | cut every quad ring crossing those planes, exactly on them. `near:` picks one ring, `selected: true` cuts only the selected parts. `loopCut near: p, cuts: 3` spaces cuts evenly. |
 | `extrude d` | selected faces along their region normal. `mode: 'individual'` per face, `mode: 'normals'` keeps an even thickness. `extrude [x, y, z]` extrudes by a vector (also border or loose edges). |
 | `inset t, depth:` | inner faces stay selected. `individual: true` insets each face separately. |
@@ -99,6 +99,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `material 'name'`, `material.define 'name', color: [r, g, b]` | |
 | `paint [r, g, b], alpha:` | corner colors (linear), multiplying the material's color and texture: with faces selected each face is one flat color; with vertices selected they are colored on every face around them, blending across. Painting comes after the topology, like UV mapping: operations that drop UVs drop colors. |
 | `tag 'name'`, `smooth angle: 35`, `flat`, `markSharp` | |
+| `fan`, `fan from: [x, y, z]` | how a face is triangulated, without cutting it: the fan from its first corner (or from the one at that point), so which diagonal a quad is split along. It shows where the quad isn't flat or its picture isn't an affine image of it. `fan false` goes back to the shape's own. |
 | `marker 'name', at: [x, y, z], dir: '-y'` | attachment points for the game: turret pivots, muzzles, exhausts |
 | `expect closed: true, maxTris: 2000` | checks on the finished model |
 
@@ -156,7 +157,8 @@ object 'low'                                             # switch back
 | operation | |
 | --- | --- |
 | `uv.fit pixels: [x0, y0, x1, y1]` | the selected faces, projected flat, fill that rectangle of the texture (`rect:` in 0..1 units; values past 1 repeat the texture). `rotate: 90`, `flip: 'u'` when the image is turned. The way to place a polygon on a texture page. |
-| `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its 3 to 16 corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data. |
+| `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its 3 to 16 corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data; with `fan: true` the face also starts at the polygon's first corner and is triangulated from it, as an engine that draws polygons as fans does: the exact original, still one face. |
+| `uv.reset pixels: [[x, y], ...]` | every selected face shows the same picture, corner by corner from its first corner (Blender's Reset UVs): an effect laid over a whole model. Quads and triangles each take an outline of their own. |
 | `uv.layer 'name'` | the UV layer (a UV map) the UV operations write from now on; `uv.layer 'default'` goes back. Other operations carry every layer. For flipbooks that move each corner on its own (an old game's animation lists the polygon's corners on the page per frame): one layer per frame, and frames with `uv: 'name'`. |
 | `uv.flipbook 'f', pixels: [outline0, outline1, ...]` | such a flipbook's layers at once: map the faces as frame 0 shows them, and each corner, found in outline0 by its UV, takes the same point of each later outline into layers `f1`, `f2`, ... (select every face that shows the flipbook, both sides). `layers: ['a', 'b', ...]` names them instead: flipbooks that show the same pictures from different first frames can share layers, each written from its own first outline |
 | `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, or each an `outline` (the frame's polygon on the page: the map from frame 0's outline is the frame; for a quad turned on the page, say), and optionally another `texture` and `uv` layer. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. Build frame lists with `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })`. |

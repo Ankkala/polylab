@@ -590,6 +590,57 @@ void op_flat(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) c->m.fflags[fs.a[i]] &= ~(uint32_t)(FF_SMOOTH | FF_WEIGHTED);
 }
 
+void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int *twin = mirror_twins(c), i, k;
+    int *mirrored = PL_NEW(A, int, fs->n + 1), *from = PL_NEW(A, int, fs->n + 1);
+    uint8_t *taken = PL_NEW(A, uint8_t, m->nf + 1);
+    for (i = 0; i < fs->n; i++) taken[fs->a[i]] = 1;
+    for (i = 0; i < fs->n; i++) { /* found before any face is turned: turning one drops the adjacency */
+        mirrored[i] = twin ? pl_mirror_face(m, twin, fs->a[i]) : -1;
+        if (mirrored[i] >= 0 && taken[mirrored[i]]) mirrored[i] = -1;
+        if (mirrored[i] < 0) continue;
+        taken[mirrored[i]] = 1;
+        from[i] = twin[mesh_fv(m, fs->a[i], start ? start[i] : 0)];
+    }
+    for (i = 0; i < fs->n; i++)
+        for (k = 0; k < 2; k++) {
+            int f = k ? mirrored[i] : fs->a[i];
+            if (f < 0) continue;
+            if (on) mesh_start_face_at(m, A, f, k ? mesh_face_corner(m, f, from[i]) : start ? start[i] : 0);
+            m->fflags[f] = on ? m->fflags[f] | FF_FAN : m->fflags[f] & ~(uint32_t)FF_FAN;
+        }
+}
+
+/* fan on, from: (spec/operations.md): the faces' triangulation, the fan from their first corner */
+void op_fan(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "fan");
+    const value *from = opt(c, "from");
+    int on = opt_bool(c, "on", 1), i, k, j, *start = NULL;
+    if (!on && from) pl_fail(c, "arguments", "fan false: takes no from: (the faces are triangulated by their shape again)");
+    if (from) {
+        start = PL_NEW(&c->scratch, int, fs.n + 1);
+        for (i = 0; i < fs.n; i++) {
+            start[i] = -1;
+            for (k = 0; k < m->fn[fs.a[i]] && start[i] < 0; k++) {
+                v3 p = m->co[mesh_fv(m, fs.a[i], k)];
+                for (j = 0; j < from->u.l->n && start[i] < 0; j++) {
+                    v3 q = av_vec3(&from->u.l->items[j]);
+                    if (dm_abs(p.x - q.x) <= 0.001 && dm_abs(p.y - q.y) <= 0.001 && dm_abs(p.z - q.z) <= 0.001) start[i] = k;
+                }
+            }
+            if (start[i] < 0) {
+                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "fan: a selected face has no corner at a point of from:");
+                pl_diag_elems(c, d, K_FACE, &fs.a[i], 1);
+                longjmp(c->jb, 1);
+            }
+        }
+    }
+    set_fans(c, &fs, start, on);
+}
+
 /* markSharp, markSeam, crease: the selected edges, and with mirror editing their mirror edges (the
  * edges between the twins of their ends). */
 static void mark_edges(pl_ctx *c, uint32_t flag, const char *what) {

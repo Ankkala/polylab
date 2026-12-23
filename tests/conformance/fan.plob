@@ -1,0 +1,54 @@
+plob3d 0.1
+# Conformance: faces triangulated as fans from their first corner (fan, uv.set fan:, uv.reset), the
+# first corner they start at, and what keeps or clears it.
+texture 'page', file: 'images/colors16.png', size: [16, 16]
+material.define 'glow', texture: 'page', alpha: 'add'
+
+# A box taken in at the top: its sides are trapezoids, whose diagonal shows.
+add.cube size: [2, 2, 1], tag: 'box'
+select.faces '+z', expect: 1
+scale [0.5, 0.7, 1]
+symmetry 'x'
+select.faces where: f => f.normal.x > 0.5, expect: 1       # and its mirror face
+material 'glow'
+uv.set at: [[1, 1, -0.5], [0.5, 0.7, 0.5], [0.5, -0.7, 0.5], [1, -1, -0.5]], pixels: [[0, 0], [0, 8], [8, 8], [8, 0]], fan: true
+select.faces where: f => f.normal.y > 0.5, expect: 1
+fan from: [[-1, 1, -0.5], [0.5, 0.7, 0.5]]
+symmetry 'none'
+select.faces where: f => f.normal.y < -0.5, expect: 1
+fan from: [0.5, -0.7, 0.5]
+select.faces '-z', expect: 1
+fan
+fan false
+
+# Kept by what keeps the corners: moved, duplicated, flipped, mirrored.
+select.faces where: f => f.normal.x > 0.5, expect: 1
+duplicate
+flip
+move [0, 0, 2]
+mirror 'y', at: 2, selected: true
+
+# Cleared by what gives a face other corners: extruded, cut across.
+select.faces where: f => f.normal.x < -0.5 and f.z < 1, expect: 1
+extrude 0.1
+select.faces where: f => f.normal.y < -0.5 and abs(f.x) < 0.1 and f.z < 1, expect: 1
+bisect z: 0
+
+# A card with corners of its own: a fan from the first of them, on both sides.
+add.face [[8, -2.8, 0.7], [8, -1.5, 0.6], [8, -1.9, 0.2], [8, -2.9, 0.2]], tag: 'card'
+fan
+duplicate
+flip
+move [0.5, 0, 0]
+add.face [[0, 0, 0], [1, 0, 0], [1.5, 1, 0], [0.5, 2, 0], [-0.5, 1, 0]], at: [9, 0, 0], rotate: [90, 0, 0]
+fan from: [9.5, 0, 2]
+
+# The same picture on every face, from its first corner: quads and triangles each their outline.
+add.cone segments: 4, radius: 1, depth: 1, at: [5, 0, 0], tag: 'cone', cap: 'ngon'
+select.faces tag: 'cone', where: f => f.sides == 3, expect: 4
+material 'glow'
+uv.reset pixels: [[1, 2], [3, 14], [15, 7]]
+select.faces tag: 'cone', where: f => f.sides == 4, expect: 1
+uv.reset uv: [[0, 0], [0, 1], [1, 1], [1, 0]], fan: true
+uv.flipbook layers: 'second', uv: [[[0, 0], [0, 1], [1, 1], [1, 0]], [[0, 0], [0, 0.5], [0.5, 0.5], [0.5, 0]]]
+select.none

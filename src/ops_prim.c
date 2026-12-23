@@ -66,6 +66,17 @@ void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g) {
     finish(c, v0, f0, c->m.nw);
 }
 
+/* add.face corners: one face through the points, in order */
+void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
+    const value *pts = opt(c, "corners");
+    int v0 = c->m.nv, f0 = c->m.nf, n = pts->u.l->n, i, *vs;
+    if (n < 3 || n > 1000) pl_fail(c, "arguments", "add.face takes 3 to 1000 corners");
+    vs = PL_NEW(&c->scratch, int, n);
+    for (i = 0; i < n; i++) vs[i] = mesh_add_vert(&c->m, av_vec3(&pts->u.l->items[i]));
+    mesh_add_face(&c->m, vs, n, -1);
+    finish(c, v0, f0, c->m.nw);
+}
+
 void op_add_grid(pl_ctx *c, const value *a, const uint8_t *g) {
     v3 s = opt_num_or_vec(c, "size", V3(1, 1, 1));
     const value *dv = opt(c, "divisions");

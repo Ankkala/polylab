@@ -8,6 +8,7 @@ b88b66850189e8ab  tests/conformance/bridge.plob
 a78e21fab5f53c41  tests/conformance/connect.plob
 804cccee2a245748  tests/conformance/edit.plob
 46263bfbf0409e87  tests/conformance/extrude.plob
+7ef26be5b0f80c48  tests/conformance/fan.plob
 77e37bbb633cc393  tests/conformance/filebake.plob
 c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob

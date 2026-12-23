@@ -45,6 +45,14 @@ int triangulate_face(const mesh *m, int f, int *out, pl_arena *A) {
         out[2] = 2;
         return 1;
     }
+    if (m->fflags[f] & FF_FAN) { /* from its first corner, whatever its shape */
+        for (nt = 0; nt < n - 2; nt++) {
+            out[3 * nt] = 0;
+            out[3 * nt + 1] = nt + 1;
+            out[3 * nt + 2] = nt + 2;
+        }
+        return nt;
+    }
     if (n == 4) {
         double xy[8];
         int split02;

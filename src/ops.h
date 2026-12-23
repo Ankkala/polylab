@@ -18,6 +18,9 @@ PLOB_INTERNAL v3 opt_num_or_vec(pl_ctx *c, const char *name, v3 dflt);
 PLOB_INTERNAL pl_eval pl_run_eval(pl_ctx *c, jmp_buf *jb, char *errbuf);
 PLOB_INTERNAL void pl_eval_failed(pl_ctx *c, pl_eval *E) PL_NORETURN;
 PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, error if none */
+/* The faces fs each start at their corner start[i] (NULL: as they do) and are fans from it (on), or
+ * stop being fans; with mirror editing, their mirror faces do the same. */
+PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
 PLOB_INTERNAL v3 sel_pivot_point(pl_ctx *c, const char *pivot, const int *verts, int n);
 PLOB_INTERNAL void place_new(pl_ctx *c, int v0, int f0, int w0); /* apply at/rotate/tag to new geometry */
@@ -32,6 +35,7 @@ PLOB_INTERNAL void op_marker(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_cursor_to_selected(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_add_face(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_grid(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cube(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cylinder(pl_ctx *c, const value *a, const uint8_t *g);
@@ -102,6 +106,7 @@ PLOB_INTERNAL void op_tag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_untag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_smooth(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flat(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_fan(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_mark_sharp(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_mark_seam(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_crease(pl_ctx *c, const value *a, const uint8_t *g);
@@ -115,6 +120,7 @@ PLOB_INTERNAL void op_object(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_instance(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_texture(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_pack(pl_ctx *c, const value *a, const uint8_t *g);

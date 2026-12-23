@@ -33,7 +33,8 @@ seen from outside. A face also has:
 
 - a **material**: an index into the material table;
 - **flags**: *smooth* (shade smooth), *weighted* (smooth normals weighted by face area),
-  *has-UV* and *has-color*;
+  *has-UV*, *has-color* and *fan* (the face is triangulated as the fan from its first corner,
+  whatever its shape: [output.md](output.md), Triangulation);
 - a set of **tags**: indices into the tag table;
 - one UV pair (u, v) per corner, meaningful only while *has-UV* is set. UVs are normalized
   texture coordinates: u to the right, v **down**, (0, 0) at the image's top-left corner, so
@@ -135,8 +136,10 @@ Each reading lists elements in ascending order (edges in edge order).
 - A new face takes its attributes from a *template* face that the operation names: the material,
   the *smooth* and *weighted* flags, and the tags. It never takes UVs or colors. With no template it gets
   material `default`, flat shading and no tags.
-- Changing a face's corner list clears its *has-UV* and *has-color* flags, unless the operation
-  says otherwise.
+- Changing a face's corner list clears its *has-UV*, *has-color* and *fan* flags, unless the
+  operation says otherwise. An operation that keeps or copies a face's UVs does the same with its
+  *fan* when the face it gives them to has all of the old one's corners, the first one first;
+  otherwise *fan* is cleared (a piece of a split face, a face with a corner cut in).
 - **Deletion** keeps the survivors in their relative order and renumbers them. Corner lists,
   loose edges, edge attributes and selected edges are remapped. Entries that refer to a deleted
   vertex are dropped.
@@ -148,7 +151,7 @@ Loading parses the file, evaluates every `let` and argument, and checks the type
 statements are the **steps**, numbered from 1 in file order. Step *k* runs as follows:
 
 1. **Groups**: unless the operation is a `select.*` operation, `material`, `tag`, `untag`,
-   `smooth`, `flat` or `symmetry`, the groups are cleared. So `select.last` can read the groups
+   `smooth`, `flat`, `fan` or `symmetry`, the groups are cleared. So `select.last` can read the groups
    of the last modeling operation even after a selection or attribute step.
 2. **The operation** runs ([operations.md](operations.md)). If it fails, the run stops with its
    error and the geometry is left as it was at the failure. Tools show the state after step

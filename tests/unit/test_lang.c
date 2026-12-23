@@ -435,6 +435,123 @@ static void test_uv_set_ngon(void) {
     plob_program_free(p);
 }
 
+/* The diagonal a quad's two triangles share: its lower corner's vertex index, -1 without the quad. The
+ * face is the one of 4 corners facing `dir` (0 x, 1 y, 2 z; signed by `sign`) most. */
+static int quad_diagonal(const plob_result *r, int axis, double sign, uint32_t *flags, int *first) {
+    plob_mesh m;
+    plob_tris t;
+    int f, i, k, best = -1, a = -1, b = -1;
+    double most = 0;
+    plob_result_mesh(r, &m);
+    plob_result_tris((plob_result *)r, &t);
+    for (i = 0; i < t.ntris; i++) {
+        double n = t.normals[3 * t.indices[3 * i] + axis] * sign;
+        if (m.face_size[t.tri_face[i]] == 4 && n > most) most = n, best = t.tri_face[i];
+    }
+    if (best < 0) return -1;
+    for (i = 0; i < t.ntris; i++) { /* the corners in both of the face's triangles */
+        int seen[3];
+        if (t.tri_face[i] != best) continue;
+        for (k = 0; k < 3; k++) seen[k] = t.source_vert[t.indices[3 * i + k]];
+        for (f = i + 1; f < t.ntris; f++) {
+            int j;
+            if (t.tri_face[f] != best) continue;
+            for (k = 0; k < 3; k++)
+                for (j = 0; j < 3; j++)
+                    if (t.source_vert[t.indices[3 * f + j]] == seen[k]) {
+                        if (a < 0) a = seen[k];
+                        else b = seen[k];
+                    }
+        }
+    }
+    *flags = m.face_flags[best];
+    *first = m.face_verts[m.face_start[best]];
+    return a < b ? a : b;
+}
+
+/* fan, uv.set fan: and uv.reset: which corner a face starts at, and how it is triangulated
+ * (spec/operations.md). A plane's vertices are (-1, -1), (1, -1), (1, 1), (-1, 1), numbered 0 to 3; the kite's vertex
+ * 2 is drawn out to (2, 2), so its shape asks for the diagonal 1-3. */
+static void test_fan(void) {
+#define KITE PLANE "select.verts where: v => v.x > 0 and v.y > 0\nmove [1, 1, 0]\nselect.all\n"
+#define PLANE "plob3d 0.1\nadd.plane size: 2\n"
+    static const struct {
+        const char *what, *src;
+        int diagonal, first, fan; /* the diagonal's lower vertex, the face's first, whether it is a fan */
+    } cases[] = {
+        {"as made", PLANE, 0, 0, 0},
+        {"fan from a corner", PLANE "fan from: [1, -1, 0]\n", 1, 1, 1},
+        {"fan from the other end", PLANE "fan from: [-1, 1, 0]\n", 1, 3, 1},
+        {"fan from one of several points", PLANE "fan from: [[9, 9, 9], [1, 1, 0]]\n", 0, 2, 1},
+        {"a kite by its shape", KITE, 1, 0, 0},
+        {"a kite as a fan", KITE "fan\n", 0, 0, 1},
+        {"fan false", KITE "fan\nfan false\n", 1, 0, 0},
+        {"uv.set fan", PLANE "uv.set at: [[1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]], uv: [[0, 0], [1, 0], [1, 1], [0, 1]], fan: true\n", 1, 1, 1},
+        {"uv.set without it", PLANE "uv.set at: [[1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]], uv: [[0, 0], [1, 0], [1, 1], [0, 1]]\n", 0, 0, 0},
+        {"kept when moved and flipped twice", PLANE "fan from: [1, -1, 0]\nmove [0, 0, 1]\nflip\nflip\n", 1, 1, 1},
+        {"cleared by a corner cut in", KITE "fan\nselect.edges where: e => e.y < -0.9\nsubdivide\ndissolve\n", 1, -1, 0},
+    };
+    int i;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        plob_program *p;
+        plob_result *r = run(cases[i].src, &p);
+        uint32_t flags = 0;
+        int first = -1, d = plob_result_ok(r) ? quad_diagonal(r, 2, 1, &flags, &first) : -2;
+        if (d != cases[i].diagonal || (cases[i].first >= 0 && first != cases[i].first) || ((flags & PLOB_FACE_FAN) != 0) != cases[i].fan) {
+            printf("FAIL fan, %s: diagonal from vertex %d (want %d), starts at %d (want %d), flags %u\n", cases[i].what, d,
+                   cases[i].diagonal, first, cases[i].first, (unsigned)flags);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    { /* mirror editing: the left side starts at the mirror image of the right side's corner */
+        plob_program *p;
+        plob_result *r = run("plob3d 0.1\nadd.cube size: 2\nsymmetry 'x'\nselect.faces '+x'\nfan from: [1, -1, 1]\n", &p);
+        uint32_t fr = 0, fl = 0;
+        int a = -1, b = -1;
+        plob_mesh m;
+        quad_diagonal(r, 0, 1, &fr, &a);
+        quad_diagonal(r, 0, -1, &fl, &b);
+        plob_result_mesh(r, &m);
+        if (a < 0 || b < 0 || !(fr & PLOB_FACE_FAN) || !(fl & PLOB_FACE_FAN) || m.positions[3 * a] != 1 || m.positions[3 * b] != -1 ||
+            m.positions[3 * a + 1] != -1 || m.positions[3 * b + 1] != -1 || m.positions[3 * a + 2] != 1 || m.positions[3 * b + 2] != 1) {
+            printf("FAIL fan with mirror editing: starts at vertices %d and %d\n", a, b);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    { /* uv.reset: the outline's points from the first corner on */
+        plob_program *p;
+        plob_result *r = run(PLANE "fan from: [1, -1, 0]\nuv.reset uv: [[0, 0], [0.25, 0], [0.5, 1], [0, 1]]\n", &p);
+        plob_mesh m;
+        plob_result_mesh(r, &m);
+        if (!plob_result_ok(r) || m.nfaces != 1 || m.face_verts[0] != 1 || m.corner_uvs[0] != 0 || m.corner_uvs[2] != 0.25 ||
+            m.corner_uvs[5] != 1 || !(m.face_flags[0] & PLOB_FACE_FAN)) {
+            printf("FAIL uv.reset: first corner %d at %g, second at %g\n", m.face_verts[0], m.corner_uvs[0], m.corner_uvs[2]);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    expect_warning("a folded quad", PLANE "select.verts where: v => v.x > 0 and v.y > 0\nmove [0, 0, 1]\n", "non-planar");
+    expect_no_warning("a folded quad as a fan", PLANE "fan\nselect.verts where: v => v.x > 0 and v.y > 0\nmove [0, 0, 1]\n", "non-planar");
+    expect_ok("add.face", "plob3d 0.1\nadd.face [[0, 0, 0], [2, 0, 0], [1, 1, 0.5]], at: [0, 0, 1], tag: 'card'\nselect.tagged 'card', expect: 1\n", 3, 1);
+    expect_error("add.face of two points", "plob3d 0.1\nadd.face [[0, 0, 0], [2, 0, 0]]\n", "arguments", 2);
+    expect_error("add.face of points in a line", "plob3d 0.1\nadd.face [[0, 0, 0], [1, 0, 0], [2, 0, 0]]\n", "zero-area", 2);
+    expect_error("fan from a point that is no corner", PLANE "fan from: [0, 0, 0]\n", "arguments", 3);
+    expect_error("fan false takes no from", PLANE "fan false, from: [1, 1, 0]\n", "arguments", 3);
+    expect_error("fan without a selection", PLANE "select.none\nfan\n", "selection", 4);
+    expect_error("uv.set fan on another polygon", PLANE "uv.set at: [[1, -1, 0], [1, 1, 0], [-1, 1, 0]], uv: [[0, 0], [1, 0], [1, 1]], fan: true\n",
+                 "arguments", 3);
+    expect_error("uv.reset with too few points", PLANE "uv.reset uv: [[0, 0], [1, 0], [1, 1]]\n", "arguments", 3);
+    expect_error("uv.reset without an outline", PLANE "uv.reset fan: true\n", "arguments", 3);
+    expect_error("uv.reset in pixels of no texture", PLANE "uv.reset pixels: [[0, 0], [1, 0], [1, 1], [0, 1]]\n", "arguments", 3);
+#undef PLANE
+#undef KITE
+}
+
 /* mirror and uv.mirror without at: mirror editing's plane on the same axis, else 0 */
 static void test_mirror_plane(void) {
     static const struct {
@@ -852,6 +969,7 @@ int main(void) {
     test_mirror_plane();
     test_parts_meeting_on_plane();
     test_subdivide_edges();
+    test_fan();
     test_flipbook_layers();
     test_material_animate();
     test_range_map();

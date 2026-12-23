@@ -206,7 +206,9 @@ typedef struct plob_mesh {
     const uint32_t *face_uv_layers;      /* per face: bit k when it has UVs in layer k (k >= 1) */
 } plob_mesh;
 
-enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2, PLOB_FACE_HAS_COLOR = 8 };
+/* PLOB_FACE_FAN: the face's triangles are the fan from its first corner (`fan`, `uv.set fan: true`),
+ * for consumers that keep polygons and cut them so themselves */
+enum { PLOB_FACE_SMOOTH = 1, PLOB_FACE_HAS_UV = 2, PLOB_FACE_HAS_COLOR = 8, PLOB_FACE_FAN = 16 };
 
 PLOB_API void plob_result_mesh(const plob_result *r, plob_mesh *out);
 PLOB_API void plob_result_object_mesh(const plob_result *r, int obj, plob_mesh *out);
@@ -782,8 +784,9 @@ PLOB_INTERNAL v3 m3_apply(m3 r, v3 p);
 enum { K_NONE = 0, K_VERT = 1, K_EDGE = 2, K_FACE = 3 };
 
 /* Face flags */
-enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4, FF_HAS_COLOR = 8 };
+enum { FF_SMOOTH = 1, FF_HAS_UV = 2, FF_WEIGHTED = 4, FF_HAS_COLOR = 8, FF_FAN = 16 }; /* FF_FAN: triangulated from corner 0 */
 #define FF_CORNER (FF_HAS_UV | FF_HAS_COLOR) /* the corner attributes, which travel together */
+#define FF_LIST (FF_CORNER | FF_FAN)         /* what a face loses when it gets other corners */
 /* Edge attribute flags */
 enum { EA_SHARP = 1, EA_SEAM = 2, EA_CREASE = 4 };
 
@@ -847,14 +850,16 @@ PLOB_INTERNAL int mesh_add_vert(mesh *m, v3 p);
 PLOB_INTERNAL int mesh_add_face(mesh *m, const int *verts, int n, int like);
 PLOB_INTERNAL void mesh_set_face_verts(mesh *m, int f, const int *verts, int n); /* drops UVs and colors */
 /* Corner attributes (UVs and colors): a face's, saved; and put on face g, corner k taking the
- * saved corner src[k] (src NULL: corner k), with the saved face's FF_HAS_UV / FF_HAS_COLOR. */
+ * saved corner src[k] (src NULL: corner k), with the saved face's FF_HAS_UV / FF_HAS_COLOR, and its
+ * FF_FAN when g has all of its corners, the first one first. */
 typedef struct cattrs {
-    uint32_t has, layers;
+    uint32_t has, layers, fan;
     int n, nuvl;
     double *uv, *col, *luv; /* luv: 2 * n per layer 1 .. nuvl-1 */
 } cattrs;
 PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
 PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
+PLOB_INTERNAL void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k); /* corner k becomes the first */
 PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */
 PLOB_INTERNAL void mesh_ensure_uvl(mesh *m, int k);  /* storage for UV layer k (>= 1) */
 PLOB_INTERNAL void mesh_swap_uvl(mesh *m, int k);    /* exchange layer k with layer 0 (cuv, FF_HAS_UV) */
@@ -1413,6 +1418,9 @@ PLOB_INTERNAL v3 opt_num_or_vec(pl_ctx *c, const char *name, v3 dflt);
 PLOB_INTERNAL pl_eval pl_run_eval(pl_ctx *c, jmp_buf *jb, char *errbuf);
 PLOB_INTERNAL void pl_eval_failed(pl_ctx *c, pl_eval *E) PL_NORETURN;
 PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, error if none */
+/* The faces fs each start at their corner start[i] (NULL: as they do) and are fans from it (on), or
+ * stop being fans; with mirror editing, their mirror faces do the same. */
+PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
 PLOB_INTERNAL v3 sel_pivot_point(pl_ctx *c, const char *pivot, const int *verts, int n);
 PLOB_INTERNAL void place_new(pl_ctx *c, int v0, int f0, int w0); /* apply at/rotate/tag to new geometry */
@@ -1427,6 +1435,7 @@ PLOB_INTERNAL void op_marker(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_cursor_to(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_cursor_to_selected(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_add_face(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_grid(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cube(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cylinder(pl_ctx *c, const value *a, const uint8_t *g);
@@ -1497,6 +1506,7 @@ PLOB_INTERNAL void op_tag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_untag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_smooth(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flat(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_fan(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_mark_sharp(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_mark_seam(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_crease(pl_ctx *c, const value *a, const uint8_t *g);
@@ -1510,6 +1520,7 @@ PLOB_INTERNAL void op_object(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_instance(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_texture(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_pack(pl_ctx *c, const value *a, const uint8_t *g);
@@ -3015,7 +3026,7 @@ int mesh_add_face(mesh *m, const int *verts, int n, int like) {
     m->fuvl[f] = 0;
     if (like >= 0) {
         m->fmat[f] = m->fmat[like];
-        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_CORNER;
+        m->fflags[f] = m->fflags[like] & ~(uint32_t)FF_LIST;
         if (m->tagw) memcpy(m->ftags + f * m->tagw, m->ftags + like * m->tagw, sizeof(uint64_t) * (size_t)m->tagw);
     } else {
         m->fmat[f] = 0;
@@ -3039,7 +3050,7 @@ void mesh_set_face_verts(mesh *m, int f, const int *verts, int n) {
         pl_free(tmp);
     }
     m->fn[f] = n;
-    m->fflags[f] &= ~(uint32_t)FF_CORNER;
+    m->fflags[f] &= ~(uint32_t)FF_LIST;
     m->fuvl[f] = 0;
     mesh_touch(m);
 }
@@ -3048,6 +3059,7 @@ cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f) {
     cattrs s;
     int k;
     s.has = m->fflags[f] & FF_CORNER;
+    s.fan = m->fflags[f] & FF_FAN;
     s.layers = m->fuvl[f];
     s.n = m->fn[f];
     s.nuvl = m->nuvl;
@@ -3071,8 +3083,25 @@ void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src) {
             m->luv[j][2 * c + 1] = s->luv[2 * s->n * j + 2 * sk + 1];
         }
     }
-    m->fflags[g] = (m->fflags[g] & ~(uint32_t)FF_CORNER) | s->has;
+    m->fflags[g] = (m->fflags[g] & ~(uint32_t)FF_LIST) | s->has | (m->fn[g] == s->n && (!src || src[0] == 0) ? s->fan : 0);
     m->fuvl[g] = s->layers;
+}
+
+void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k) {
+    int n = m->fn[f], j, *vs, *src;
+    uint32_t fan = m->fflags[f] & FF_FAN;
+    cattrs s;
+    if (k == 0) return;
+    vs = PL_NEW(A, int, n);
+    src = PL_NEW(A, int, n);
+    s = mesh_save_cattrs(m, A, f);
+    for (j = 0; j < n; j++) {
+        src[j] = (k + j) % n;
+        vs[j] = mesh_fv(m, f, src[j]);
+    }
+    mesh_set_face_verts(m, f, vs, n);
+    mesh_put_cattrs(m, f, &s, src);
+    m->fflags[f] |= fan;
 }
 
 void mesh_swap_corners(mesh *m, int ca, int cb) {
@@ -5886,6 +5915,7 @@ static const opdef OPS[] = {
 
     /* ---------------------------------------------------------------- primitives */
     {"add.plane", op_add_plane, 0, "a quad facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, PLACE}},
+    {"add.face", op_add_face, 0, "one face through the given corners", {{"corners", T_POINTS, PR, 0}, PLACE}},
     {"add.grid", op_add_grid, 0, "a grid of quads facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, {"divisions", T_INT_OR_VEC2, 0, 0}, PLACE}},
     {"add.cube", op_add_cube, 0, "a box", {{"size", T_NUM_OR_VEC3, 0, 0}, {"divisions", T_INT_OR_VEC3, 0, 0}, PLACE}},
     {"add.cylinder", op_add_cylinder, 0, "a cylinder", {{"segments", T_INT, 0, 0}, {"radius", T_NUM, 0, 0}, {"depth", T_NUM, 0, 0},
@@ -5984,6 +6014,8 @@ static const opdef OPS[] = {
     {"paint", op_paint, 0, "color the selected faces, or the selected vertices on every face around them",
         {{"color", T_VEC3, PR, 0}, {"alpha", T_NUM, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
+    {"fan", op_fan, 0, "triangulate the selected faces as fans from their first corner (which diagonal a quad is split along)",
+        {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}}},
     {"markSharp", op_mark_sharp, 0, "mark the selected edges sharp", {{"on", T_BOOL, POS, 0}}},
     {"markSeam", op_mark_seam, 0, "mark the selected edges as UV seams", {{"on", T_BOOL, POS, 0}}},
     {"crease", op_crease, 0, "mark the selected edges creased (subsurf keeps them sharp)", {{"on", T_BOOL, POS, 0}}},
@@ -5995,7 +6027,9 @@ static const opdef OPS[] = {
     {"uv.fit", op_uv_fit, 0, "map the selected faces onto a rectangle of the texture", {{"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0},
         {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}}},
     {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
-        {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}}},
+        {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}, {"fan", T_BOOL, 0, 0}}},
+    {"uv.reset", op_uv_reset, 0, "every face shows the same picture, corner by corner from its first corner", {{"pixels", T_VEC2S, 0, 0},
+        {"uv", T_VEC2S, 0, 0}, {"fan", T_BOOL, 0, 0}}},
     {"uv.unwrap", op_uv_unwrap, 0, "cut charts by angle and seams, project and pack them", {{"angle", T_NUM, 0, 0}, {"margin", T_NUM, 0, 0},
         {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
@@ -6508,7 +6542,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
     }
     /* groups from the previous step stay readable by select.last; anything else clears them */
     if (strcmp(d->name, "select.last") != 0 && strncmp(d->name, "select.", 7) != 0 && strcmp(d->name, "material") != 0 &&
-        strcmp(d->name, "tag") != 0 && strcmp(d->name, "untag") != 0 && strcmp(d->name, "smooth") != 0 &&
+        strcmp(d->name, "tag") != 0 && strcmp(d->name, "untag") != 0 && strcmp(d->name, "smooth") != 0 && strcmp(d->name, "fan") != 0 &&
         strcmp(d->name, "flat") != 0 && strcmp(d->name, "symmetry") != 0)
         pl_clear_groups(c);
     if (c->objs[c->curobj].kind == PL_OBJ_INSTANCE && !pl_instance_allows(d->name))
@@ -7374,6 +7408,14 @@ int triangulate_face(const mesh *m, int f, int *out, pl_arena *A) {
         out[2] = 2;
         return 1;
     }
+    if (m->fflags[f] & FF_FAN) { /* from its first corner, whatever its shape */
+        for (nt = 0; nt < n - 2; nt++) {
+            out[3 * nt] = 0;
+            out[3 * nt + 1] = nt + 1;
+            out[3 * nt + 2] = nt + 2;
+        }
+        return nt;
+    }
     if (n == 4) {
         double xy[8];
         int split02;
@@ -7911,6 +7953,7 @@ static void check_planar(mesh *m, issues *is) {
     int f, k;
     for (f = 0; f < m->nf; f++) {
         int n = m->fn[f];
+        if (m->fflags[f] & FF_FAN) continue; /* its triangles are chosen: the shape isn't in doubt */
         if (n == 4) {
             v3 p0 = m->co[mesh_fv(m, f, 0)], p1 = m->co[mesh_fv(m, f, 1)];
             v3 p2 = m->co[mesh_fv(m, f, 2)], p3 = m->co[mesh_fv(m, f, 3)];
@@ -10143,6 +10186,57 @@ void op_flat(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) c->m.fflags[fs.a[i]] &= ~(uint32_t)(FF_SMOOTH | FF_WEIGHTED);
 }
 
+void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int *twin = mirror_twins(c), i, k;
+    int *mirrored = PL_NEW(A, int, fs->n + 1), *from = PL_NEW(A, int, fs->n + 1);
+    uint8_t *taken = PL_NEW(A, uint8_t, m->nf + 1);
+    for (i = 0; i < fs->n; i++) taken[fs->a[i]] = 1;
+    for (i = 0; i < fs->n; i++) { /* found before any face is turned: turning one drops the adjacency */
+        mirrored[i] = twin ? pl_mirror_face(m, twin, fs->a[i]) : -1;
+        if (mirrored[i] >= 0 && taken[mirrored[i]]) mirrored[i] = -1;
+        if (mirrored[i] < 0) continue;
+        taken[mirrored[i]] = 1;
+        from[i] = twin[mesh_fv(m, fs->a[i], start ? start[i] : 0)];
+    }
+    for (i = 0; i < fs->n; i++)
+        for (k = 0; k < 2; k++) {
+            int f = k ? mirrored[i] : fs->a[i];
+            if (f < 0) continue;
+            if (on) mesh_start_face_at(m, A, f, k ? mesh_face_corner(m, f, from[i]) : start ? start[i] : 0);
+            m->fflags[f] = on ? m->fflags[f] | FF_FAN : m->fflags[f] & ~(uint32_t)FF_FAN;
+        }
+}
+
+/* fan on, from: (spec/operations.md): the faces' triangulation, the fan from their first corner */
+void op_fan(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "fan");
+    const value *from = opt(c, "from");
+    int on = opt_bool(c, "on", 1), i, k, j, *start = NULL;
+    if (!on && from) pl_fail(c, "arguments", "fan false: takes no from: (the faces are triangulated by their shape again)");
+    if (from) {
+        start = PL_NEW(&c->scratch, int, fs.n + 1);
+        for (i = 0; i < fs.n; i++) {
+            start[i] = -1;
+            for (k = 0; k < m->fn[fs.a[i]] && start[i] < 0; k++) {
+                v3 p = m->co[mesh_fv(m, fs.a[i], k)];
+                for (j = 0; j < from->u.l->n && start[i] < 0; j++) {
+                    v3 q = av_vec3(&from->u.l->items[j]);
+                    if (dm_abs(p.x - q.x) <= 0.001 && dm_abs(p.y - q.y) <= 0.001 && dm_abs(p.z - q.z) <= 0.001) start[i] = k;
+                }
+            }
+            if (start[i] < 0) {
+                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "fan: a selected face has no corner at a point of from:");
+                pl_diag_elems(c, d, K_FACE, &fs.a[i], 1);
+                longjmp(c->jb, 1);
+            }
+        }
+    }
+    set_fans(c, &fs, start, on);
+}
+
 /* markSharp, markSeam, crease: the selected edges, and with mirror editing their mirror edges (the
  * edges between the twins of their ends). */
 static void mark_edges(pl_ctx *c, uint32_t flag, const char *what) {
@@ -10229,6 +10323,17 @@ void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g) {
     addv(c, 2, s.x / 2, s.y / 2, 0);
     addv(c, 2, -s.x / 2, s.y / 2, 0);
     face4(c, v0, v0 + 1, v0 + 2, v0 + 3);
+    finish(c, v0, f0, c->m.nw);
+}
+
+/* add.face corners: one face through the points, in order */
+void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
+    const value *pts = opt(c, "corners");
+    int v0 = c->m.nv, f0 = c->m.nf, n = pts->u.l->n, i, *vs;
+    if (n < 3 || n > 1000) pl_fail(c, "arguments", "add.face takes 3 to 1000 corners");
+    vs = PL_NEW(&c->scratch, int, n);
+    for (i = 0; i < n; i++) vs[i] = mesh_add_vert(&c->m, av_vec3(&pts->u.l->items[i]));
+    mesh_add_face(&c->m, vs, n, -1);
     finish(c, v0, f0, c->m.nw);
 }
 
@@ -12378,7 +12483,6 @@ static void subsurf_once(pl_ctx *c, const uint8_t *fin) {
                 q[3] = eid[cedges[i][(k + n - 1) % n]];
                 if (k == 0) {
                     mesh_set_face_verts(m, i, q, 4);
-                    m->fflags[i] &= ~(uint32_t)FF_CORNER;
                 } else mesh_add_face(m, q, 4, i);
             }
         }
@@ -13049,7 +13153,7 @@ void op_bridge(pl_ctx *c, const value *a, const uint8_t *g) {
                     q[3] = vb[(j + best) % n];
                     f = mesh_add_face(m, q, 4, -1);
                     m->fmat[f] = lmat;
-                    m->fflags[f] = lflags & ~(uint32_t)FF_CORNER;
+                    m->fflags[f] = lflags & ~(uint32_t)FF_LIST;
                     for (t = 0; t < tw; t++) m->ftags[f * m->tagw + t] = ltags[t];
                     iv_push(A, &made, f);
                 }
@@ -14192,13 +14296,41 @@ static void inv_bilinear(const double *e, const double *f, const double *g, cons
     *t = tv;
 }
 
+/* The faces fs, which are the polygon P of n corners (within tol, else the step fails), start at the
+ * corner at P[0] and are fans from it. */
+static void start_as_reference(pl_ctx *c, const ivec *fs, const v3 *P, int n, double tol) {
+    mesh *m = &c->m;
+    int *start = PL_NEW(&c->scratch, int, fs->n + 1), i, j, k;
+    for (i = 0; i < fs->n; i++) {
+        int f = fs->a[i], used[16] = {0}, same = m->fn[f] == n;
+        for (k = 0; k < n && same; k++) {
+            v3 p = m->co[mesh_fv(m, f, k)];
+            for (j = 0; j < n; j++) {
+                v3 d = v3_sub(p, P[j]);
+                if (!used[j] && dm_abs(d.x) <= tol && dm_abs(d.y) <= tol && dm_abs(d.z) <= tol) break;
+            }
+            if (j == n) same = 0;
+            else used[j] = 1;
+            if (j == 0) start[i] = k;
+        }
+        if (!same) {
+            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.set fan: a selected face isn't the reference polygon (it has other corners)");
+            pl_diag_elems(c, d, K_FACE, &f, 1);
+            longjmp(c->jb, 1);
+        }
+    }
+    set_fans(c, fs, start, 1);
+}
+
 /* Map faces like a reference polygon: `at` is the reference polygon (3 or 4 corners, in order
  * around it), `pixels` (in the texture of each face's material, which needs a declared size) or
  * `uv` its corners' UVs. Every corner of every selected face takes the UV of the same place on
  * the reference polygon: barycentric for a triangle, inverse bilinear for a quad (so a vertex on a
  * reference edge gets exactly that edge's interpolation). A corner within `tol` of a reference
  * corner (each coordinate) takes that corner's UV exactly. This reproduces hand-made mappings,
- * e.g. remaking a model on its original texture page, whatever the new topology. */
+ * e.g. remaking a model on its original texture page, whatever the new topology. With `fan: true`
+ * the faces are the reference polygon itself: they start at its first corner and are triangulated
+ * from it. */
 void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.set");
@@ -14215,6 +14347,7 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     for (j = 0; j < n; j++) P[j] = av_vec3(&at->u.l->items[j]);
     nrm = v3_norm(newell_of(P, n));
     if (v3_len2(nrm) == 0) pl_fail(c, "arguments", "uv.set: the reference polygon has no area");
+    if (opt_bool(c, "fan", 0)) start_as_reference(c, &fs, P, n, tol);
     planar_basis(nrm, &s, &t);
     for (j = 0; j < n; j++) {
         v3 d = v3_sub(P[j], P[0]);
@@ -14296,6 +14429,41 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         m->fflags[f] |= FF_HAS_UV;
     }
+}
+
+/* uv.reset (spec/operations.md): every face shows the same picture, laid on it corner by corner from
+ * its first corner. */
+void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "uv.reset");
+    const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
+    int i, k, n;
+    if (!px == !uvv) pl_fail(c, "arguments", "give the picture's outline as pixels: or as uv: (one of them)");
+    list = px ? px : uvv;
+    n = list->u.l->n;
+    if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        double tw = 1, th = 1;
+        if (m->fn[f] != n) {
+            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.reset: a selected face has %d corners, the outline %d points", m->fn[f], n);
+            pl_diag_elems(c, d, K_FACE, &f, 1);
+            longjmp(c->jb, 1);
+        }
+        if (px) {
+            if (tx < 0 || !c->textures[tx].w)
+                pl_fail(c, "arguments", "pixels: needs the faces' material to have a texture with a declared size");
+            tw = c->textures[tx].w;
+            th = c->textures[tx].h;
+        }
+        for (k = 0; k < n; k++) {
+            const value *q = &list->u.l->items[k];
+            m->cuv[2 * (m->fc[f] + k)] = q->u.l->items[0].u.n / tw;
+            m->cuv[2 * (m->fc[f] + k) + 1] = q->u.l->items[1].u.n / th;
+        }
+        m->fflags[f] |= FF_HAS_UV;
+    }
+    if (opt_bool(c, "fan", 0)) set_fans(c, &fs, NULL, 1);
 }
 
 /* ------------------------------------------------------------------ islands and packing */

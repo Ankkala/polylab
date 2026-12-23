@@ -417,7 +417,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
     }
     /* groups from the previous step stay readable by select.last; anything else clears them */
     if (strcmp(d->name, "select.last") != 0 && strncmp(d->name, "select.", 7) != 0 && strcmp(d->name, "material") != 0 &&
-        strcmp(d->name, "tag") != 0 && strcmp(d->name, "untag") != 0 && strcmp(d->name, "smooth") != 0 &&
+        strcmp(d->name, "tag") != 0 && strcmp(d->name, "untag") != 0 && strcmp(d->name, "smooth") != 0 && strcmp(d->name, "fan") != 0 &&
         strcmp(d->name, "flat") != 0 && strcmp(d->name, "symmetry") != 0)
         pl_clear_groups(c);
     if (c->objs[c->curobj].kind == PL_OBJ_INSTANCE && !pl_instance_allows(d->name))

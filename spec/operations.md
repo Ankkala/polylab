@@ -221,6 +221,9 @@ and no loose edge is deleted, in one deletion. Other unused vertices stay.
 **Reverse(f)** reverses the winding of f and keeps corner 0 first: for every k with `1 ≤ k < n-k`
 the corners k and n-k swap, and so do their UV pairs. *has-UV* is unchanged.
 
+**StartAt(f, k)** makes corner k of face f its first: corner j of the face becomes the old corner
+`(k + j) mod n`, with its UVs (of every layer) and color. Nothing else of the face changes.
+
 ### 2.13 Copy faces
 
 **CopyFaces(L, M, flip)** copies the faces of list L through a vertex map M. For each face f of L
@@ -627,6 +630,19 @@ the first vertex first). Faces have no template.
 A number s means (s, s). Fails with `arguments` unless both sizes are > 0. With `(sx, sy)`:
 vertices `(-sx/2, -sy/2, 0)`, `(sx/2, -sy/2, 0)`, `(sx/2, sy/2, 0)`, `(-sx/2, sy/2, 0)`; face
 `[v0, v0+1, v0+2, v0+3]` (v0 the first new vertex). Facing +Z.
+
+### add.face
+
+`add.face corners, at:, rotate:, tag:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| corners | list of points | | pos, req |
+
+One face through the given points, in order, facing the side they run counter-clockwise seen from (as
+placing vertices and pressing F makes a face in Blender): for cards and plates whose corners are
+known. Fails with `arguments` for fewer than 3 or more than 1000 points. Vertices: the points in
+order; face `[v0, v0+1, …, v0+n-1]`.
 
 ### add.grid
 
@@ -1048,7 +1064,7 @@ It also covers the UV operations (section 10) except `uv.mirror`. After one has 
 So mapping one side maps the other side's faces with the same texels, mirrored, as `uv.mirror`
 would.
 
-It covers the face and edge attributes too: `material`, `paint`, `smooth`, `flat`, `markSharp`,
+It covers the face and edge attributes too: `material`, `paint`, `smooth`, `flat`, `fan`, `markSharp`,
 `markSeam` and `crease` change the mirror images of what they change the same way (see each).
 Tags don't follow it: a tag names a part (a left wing is not a right wing).
 
@@ -2117,6 +2133,29 @@ of those faces are shaded faces too.
   if `acosd(clamp(dot(normal(f0), normal(f1)))) > angle` the edge gets *sharp*, else *sharp* is
   removed from it.
 
+### fan
+
+`fan on, from:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| on | boolean | true | pos |
+| from | [x, y, z] or list of points | – | |
+
+How the selected faces are triangulated, without cutting them: the hidden diagonal of a quad, as
+3ds Max's Edit Triangulation and Maya's Flip Triangle Edge turn it. L = need faces.
+
+- `fan` gives every face of L the flag *fan* (model.md): it is triangulated as the fan from its
+  first corner ([output.md](output.md)). With `from`, each face of L first starts at the first of its
+  corners, in order, that is within 0.001 (each coordinate) of one of the points: StartAt (2.12).
+  Fails with `arguments` if a face has no such corner.
+- `fan false` clears *fan* on the faces of L: they are triangulated by their shape again. It takes no
+  `from` (`arguments`).
+
+While mirror editing is on (6.2), the mirror face (2.23) g of each face f of L, ascending, does as f
+does, unless g is in L or was set by an earlier face: it starts at the mirror twin of f's first
+corner and gets *fan* (or loses it).
+
 ### markSharp, markSeam, crease
 
 `markSharp on`, `markSeam on`, `crease on`
@@ -2250,7 +2289,7 @@ polygon group on a region of a texture page.
 
 ### uv.set
 
-`uv.set at:, pixels:, uv:, tol:`
+`uv.set at:, pixels:, uv:, tol:, fan:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -2258,6 +2297,7 @@ polygon group on a region of a texture page.
 | pixels | list of [x, y] | – | |
 | uv | list of [u, v] | – | |
 | tol | number (m) | 0.001 | |
+| fan | boolean | false | |
 
 Maps the faces of L the way a **reference polygon** is mapped: `at` lists its corners in order
 around it, and exactly one of `pixels` (pixel-edge coordinates in the texture of each face's
@@ -2291,6 +2331,33 @@ new topology: faces split differently than the reference still match it.
        first of equals). `uv = uv_0 + (uv_j − uv_0) * b1 + (uv_{j+1} − uv_0) * b2`. (This is how
        a renderer that draws polygons as fans maps them, as older games' formats do.)
    - (`cross(a, b) = a.x * b.y - a.y * b.x`.) The face gets *has-UV*.
+3. With `fan: true` the faces are the reference polygon itself, drawn as the fan from its first
+   corner: each face of L must have as many corners as `at`, each within tol of another reference
+   corner (`arguments` otherwise). Before step 2 maps it, the face starts at the corner that is at
+   P_0 (StartAt, 2.12) and gets *fan*. Where a quad isn't flat, or its UVs aren't an affine image of
+   it (a rectangle of the page on a trapezoid), the diagonal shows: this is how to give it the one
+   the polygon had where it comes from. With mirror editing on, the mirror faces do the same (see
+   `fan`).
+
+### uv.reset
+
+`uv.reset pixels:, uv:, fan:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| pixels | list of 3 to 16 [x, y] | – | |
+| uv | list of 3 to 16 [u, v] | – | |
+| fan | boolean | false | |
+
+Every face of L shows the same picture, laid on it corner by corner (as Blender's *Reset UVs* gives
+every face the whole image): corner k of each face gets point k of the outline. Exactly one of
+`pixels` (pixel-edge coordinates in the texture of each face's material, which must have a declared
+size: `arguments`) and `uv` (normalized) gives the outline (`arguments` otherwise, and for fewer than
+3 or more than 16 points). Fails with `arguments` if a face of L has another number of corners than
+the outline: map the triangles and the quads each with their own. The first corner is the one a face
+starts at (`fan from:` and `uv.set fan: true` choose it; else as the operation that made the face left
+it). With `fan: true` the faces of L get *fan* too, and with mirror editing on their mirror faces (see
+`fan`). UVs of other layers stay.
 
 ### uv.unwrap
 

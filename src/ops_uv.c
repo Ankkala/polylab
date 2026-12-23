@@ -348,13 +348,41 @@ static void inv_bilinear(const double *e, const double *f, const double *g, cons
     *t = tv;
 }
 
+/* The faces fs, which are the polygon P of n corners (within tol, else the step fails), start at the
+ * corner at P[0] and are fans from it. */
+static void start_as_reference(pl_ctx *c, const ivec *fs, const v3 *P, int n, double tol) {
+    mesh *m = &c->m;
+    int *start = PL_NEW(&c->scratch, int, fs->n + 1), i, j, k;
+    for (i = 0; i < fs->n; i++) {
+        int f = fs->a[i], used[16] = {0}, same = m->fn[f] == n;
+        for (k = 0; k < n && same; k++) {
+            v3 p = m->co[mesh_fv(m, f, k)];
+            for (j = 0; j < n; j++) {
+                v3 d = v3_sub(p, P[j]);
+                if (!used[j] && dm_abs(d.x) <= tol && dm_abs(d.y) <= tol && dm_abs(d.z) <= tol) break;
+            }
+            if (j == n) same = 0;
+            else used[j] = 1;
+            if (j == 0) start[i] = k;
+        }
+        if (!same) {
+            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.set fan: a selected face isn't the reference polygon (it has other corners)");
+            pl_diag_elems(c, d, K_FACE, &f, 1);
+            longjmp(c->jb, 1);
+        }
+    }
+    set_fans(c, fs, start, 1);
+}
+
 /* Map faces like a reference polygon: `at` is the reference polygon (3 or 4 corners, in order
  * around it), `pixels` (in the texture of each face's material, which needs a declared size) or
  * `uv` its corners' UVs. Every corner of every selected face takes the UV of the same place on
  * the reference polygon: barycentric for a triangle, inverse bilinear for a quad (so a vertex on a
  * reference edge gets exactly that edge's interpolation). A corner within `tol` of a reference
  * corner (each coordinate) takes that corner's UV exactly. This reproduces hand-made mappings,
- * e.g. remaking a model on its original texture page, whatever the new topology. */
+ * e.g. remaking a model on its original texture page, whatever the new topology. With `fan: true`
+ * the faces are the reference polygon itself: they start at its first corner and are triangulated
+ * from it. */
 void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.set");
@@ -371,6 +399,7 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     for (j = 0; j < n; j++) P[j] = av_vec3(&at->u.l->items[j]);
     nrm = v3_norm(newell_of(P, n));
     if (v3_len2(nrm) == 0) pl_fail(c, "arguments", "uv.set: the reference polygon has no area");
+    if (opt_bool(c, "fan", 0)) start_as_reference(c, &fs, P, n, tol);
     planar_basis(nrm, &s, &t);
     for (j = 0; j < n; j++) {
         v3 d = v3_sub(P[j], P[0]);
@@ -452,6 +481,41 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         m->fflags[f] |= FF_HAS_UV;
     }
+}
+
+/* uv.reset (spec/operations.md): every face shows the same picture, laid on it corner by corner from
+ * its first corner. */
+void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "uv.reset");
+    const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
+    int i, k, n;
+    if (!px == !uvv) pl_fail(c, "arguments", "give the picture's outline as pixels: or as uv: (one of them)");
+    list = px ? px : uvv;
+    n = list->u.l->n;
+    if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        double tw = 1, th = 1;
+        if (m->fn[f] != n) {
+            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.reset: a selected face has %d corners, the outline %d points", m->fn[f], n);
+            pl_diag_elems(c, d, K_FACE, &f, 1);
+            longjmp(c->jb, 1);
+        }
+        if (px) {
+            if (tx < 0 || !c->textures[tx].w)
+                pl_fail(c, "arguments", "pixels: needs the faces' material to have a texture with a declared size");
+            tw = c->textures[tx].w;
+            th = c->textures[tx].h;
+        }
+        for (k = 0; k < n; k++) {
+            const value *q = &list->u.l->items[k];
+            m->cuv[2 * (m->fc[f] + k)] = q->u.l->items[0].u.n / tw;
+            m->cuv[2 * (m->fc[f] + k) + 1] = q->u.l->items[1].u.n / th;
+        }
+        m->fflags[f] |= FF_HAS_UV;
+    }
+    if (opt_bool(c, "fan", 0)) set_fans(c, &fs, NULL, 1);
 }
 
 /* ------------------------------------------------------------------ islands and packing */

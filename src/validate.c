@@ -203,6 +203,7 @@ static void check_planar(mesh *m, issues *is) {
     int f, k;
     for (f = 0; f < m->nf; f++) {
         int n = m->fn[f];
+        if (m->fflags[f] & FF_FAN) continue; /* its triangles are chosen: the shape isn't in doubt */
         if (n == 4) {
             v3 p0 = m->co[mesh_fv(m, f, 0)], p1 = m->co[mesh_fv(m, f, 1)];
             v3 p2 = m->co[mesh_fv(m, f, 2)], p3 = m->co[mesh_fv(m, f, 3)];
