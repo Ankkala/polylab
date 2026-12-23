@@ -257,6 +257,7 @@ typedef struct plob_material {
                                 * (plob_result_material_file gives it) */
     double tile[2];            /* the material file's tile in meters (0 without a file) */
     const char *origin;        /* imported: the id of the model that defined it (file is relative to it) */
+    const char *origin_name;   /* imported: its name in that model (before a prefix) */
     /* UV animation (material.animate): at time t (seconds, looping), the faces' UVs go through a
      * transform. SCROLL: u' = u + scroll[0] * t, v' = v + scroll[1] * t. FRAMES: the frame whose
      * span holds t modulo the sum of the durations, with its matrix and texture. Renders and bakes
@@ -1138,6 +1139,7 @@ typedef struct matdef {
     plob_mat *mat;
     int mat_borrowed;     /* mat belongs to an imported model's result */
     const char *origin;   /* the id of the file that defined it, NULL for this file */
+    const char *origin_name; /* its name there (before an import's prefix), NULL: its name */
     const char *origin_path; /* the import that brought it, as written in this file (hashed) */
     /* material.animate */
     int anim;             /* PLOB_ANIM_* */
@@ -6967,6 +6969,7 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.nframes = md->nframes;
     mt.frames = md->frames;
     mt.origin = md->defined ? md->origin : NULL;
+    mt.origin_name = mt.origin ? md->origin_name : NULL;
     if (mt.file) {
         mt.tile[0] = md->tile[0];
         mt.tile[1] = md->tile[1];
@@ -20129,9 +20132,11 @@ static int import_material(import_ctx *I, int mt) {
         }
     }
     def.mat_borrowed = src->mat != NULL;
-    if (src->file) {
-        def.origin = src->origin ? src->origin : I->rid;
-        def.origin_path = I->path;
+    {
+        const char *origin = src->origin ? src->origin : I->rid, *there = src->origin_name ? src->origin_name : I->rc->mats[mt];
+        def.origin = pl_strndup(&c->keep, origin, strlen(origin));
+        def.origin_name = pl_strndup(&c->keep, there, strlen(there));
+        if (src->file) def.origin_path = I->path;
     }
     if (c->matdefs[k].defined) {
         const matdef *d = &c->matdefs[k];

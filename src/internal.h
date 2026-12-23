@@ -523,6 +523,7 @@ typedef struct matdef {
     plob_mat *mat;
     int mat_borrowed;     /* mat belongs to an imported model's result */
     const char *origin;   /* the id of the file that defined it, NULL for this file */
+    const char *origin_name; /* its name there (before an import's prefix), NULL: its name */
     const char *origin_path; /* the import that brought it, as written in this file (hashed) */
     /* material.animate */
     int anim;             /* PLOB_ANIM_* */

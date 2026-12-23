@@ -389,9 +389,11 @@ static int import_material(import_ctx *I, int mt) {
         }
     }
     def.mat_borrowed = src->mat != NULL;
-    if (src->file) {
-        def.origin = src->origin ? src->origin : I->rid;
-        def.origin_path = I->path;
+    {
+        const char *origin = src->origin ? src->origin : I->rid, *there = src->origin_name ? src->origin_name : I->rc->mats[mt];
+        def.origin = pl_strndup(&c->keep, origin, strlen(origin));
+        def.origin_name = pl_strndup(&c->keep, there, strlen(there));
+        if (src->file) def.origin_path = I->path;
     }
     if (c->matdefs[k].defined) {
         const matdef *d = &c->matdefs[k];

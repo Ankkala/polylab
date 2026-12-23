@@ -247,6 +247,7 @@ typedef struct plob_material {
                                 * (plob_result_material_file gives it) */
     double tile[2];            /* the material file's tile in meters (0 without a file) */
     const char *origin;        /* imported: the id of the model that defined it (file is relative to it) */
+    const char *origin_name;   /* imported: its name in that model (before a prefix) */
     /* UV animation (material.animate): at time t (seconds, looping), the faces' UVs go through a
      * transform. SCROLL: u' = u + scroll[0] * t, v' = v + scroll[1] * t. FRAMES: the frame whose
      * span holds t modulo the sum of the durations, with its matrix and texture. Renders and bakes

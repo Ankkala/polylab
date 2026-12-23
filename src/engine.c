@@ -798,6 +798,7 @@ plob_material plob_result_material(const plob_result *r, int i) {
     mt.nframes = md->nframes;
     mt.frames = md->frames;
     mt.origin = md->defined ? md->origin : NULL;
+    mt.origin_name = mt.origin ? md->origin_name : NULL;
     if (mt.file) {
         mt.tile[0] = md->tile[0];
         mt.tile[1] = md->tile[1];

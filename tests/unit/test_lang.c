@@ -867,6 +867,20 @@ static void test_material_import(void) {
     }
     plob_result_free(r);
     plob_program_free(p);
+    /* where a material comes from: the file that defines it, through another's import and renamed */
+    FH.names[2] = "mid.plob", FH.data[2] = "plob3d 0.1\nmaterial.import 'lib.plob', names: 'glow', prefix: 'a_'\nadd.cube material: 'a_glow'\n";
+    r = run_files("plob3d 0.1\nmaterial.define 'own'\nobject 'x', import: 'mid.plob', prefix: 'b_'\n", &p);
+    for (i = 0, glow = 0; i < plob_result_material_count(r); i++) {
+        plob_material m = plob_result_material(r, i);
+        if (!strcmp(m.name, "b_a_glow")) glow = m.origin && m.origin_name && !strcmp(m.origin, "lib.plob") && !strcmp(m.origin_name, "glow");
+        else if (m.origin || m.origin_name) glow = -1;
+    }
+    if (!plob_result_ok(r) || glow != 1) {
+        printf("FAIL an imported material's origin: %s (%d)\n", first_error_code(r), glow);
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
 }
 
 /* mirror and uv.mirror without at: mirror editing's plane on the same axis, else 0 */
