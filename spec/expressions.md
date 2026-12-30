@@ -124,6 +124,9 @@ properties are computed from the mesh as it is at that step.
 | `e.sharp`, `e.seam` | edge attributes |
 | `e.has(tag)` | some face using the edge has the tag |
 
+`uv.move`'s predicate isn't given an element but a corner's texel, a list of two numbers
+([operations.md](operations.md)).
+
 Asking for a property the element doesn't have is an error that lists the valid ones.
 
 ## Argument types

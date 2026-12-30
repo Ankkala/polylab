@@ -246,7 +246,9 @@ ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of) {
 
 /* ------------------------------------------------------------------ query selections */
 
-static void run_where(pl_ctx *c, int kind, uint8_t *cand, int n) {
+/* Drops the candidates the step's where: predicate doesn't hold for: elements of a kind, or with `uv` texels,
+ * two numbers each. */
+void pl_run_where(pl_ctx *c, int kind, uint8_t *cand, int n, const double *uv) {
     const value *w = opt(c, "where");
     jmp_buf jb;
     char err[1024];
@@ -270,7 +272,8 @@ static void run_where(pl_ctx *c, int kind, uint8_t *cand, int n) {
         vi = i;
         if (!cand[i]) continue;
         mk = pl_arena_mark(&c->scratch);
-        cand[i] = (uint8_t)pl_truthy_pred(&E, *w, kind, i, c->cur->line, c->cur->col);
+        if (uv) cand[i] = (uint8_t)pl_truthy_texel(&E, *w, uv[2 * i], uv[2 * i + 1], c->cur->line, c->cur->col);
+        else cand[i] = (uint8_t)pl_truthy_pred(&E, *w, kind, i, c->cur->line, c->cur->col);
         pl_arena_reset(&c->scratch, mk);
     }
 }
@@ -316,7 +319,7 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
         if (ok && sides && m->fn[i] != (int)sides->u.n) ok = 0;
         cand[i] = (uint8_t)ok;
     }
-    run_where(c, K_FACE, cand, m->nf);
+    pl_run_where(c, K_FACE, cand, m->nf, NULL);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
         nearest(c, K_FACE, cand, m->nf, near, hit, 1);
@@ -359,7 +362,7 @@ void op_select_edges(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         cand[e] = (uint8_t)ok;
     }
-    run_where(c, K_EDGE, cand, m->ne);
+    pl_run_where(c, K_EDGE, cand, m->ne, NULL);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
         nearest(c, K_EDGE, cand, m->ne, near, hit, 1);
@@ -384,7 +387,7 @@ void op_select_verts(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         cand[v] = (uint8_t)ok;
     }
-    run_where(c, K_VERT, cand, m->nv);
+    pl_run_where(c, K_VERT, cand, m->nv, NULL);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nv + 1);
         nearest(c, K_VERT, cand, m->nv, near, hit, 1);

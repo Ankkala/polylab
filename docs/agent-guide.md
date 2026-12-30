@@ -181,7 +181,7 @@ object 'low'                                             # switch back
 | `uv.box`, `uv.planar`, `uv.cylinder` | world-space projections, one repeat per `tile` meters: for tiling textures |
 | `uv.unwrap angle: 45, margin: 2` | cut the faces into flat charts and pack them without overlap: the layout for a bake |
 | `uv.mirror 'x'` | the selected faces take the UVs of their mirror images, so both halves share texels |
-| `uv.pack`, `uv.move`, `uv.scale`, `uv.rotate` | repack islands (mirrored and copied ones stay shared), or nudge UVs |
+| `uv.pack`, `uv.move`, `uv.scale`, `uv.rotate` | repack islands (mirrored and copied ones stay shared), or nudge UVs. `uv.move pixels: [-1, 0], where: p => p.x == 191` moves only the corners there on the texture |
 | `uv.snap` | UVs to whole pixels of the texture (`pixels: 8` to every eighth), after a cut or a poke put a corner between them |
 | `bake 'wallTile', from: 'high'` | render object `high` onto the selected faces' UVs. `map: 'lit'` (default: sun, sky, ground, a floor and one bounce), `'albedo'`, `'ao'`, `'normal'`, and from the source's materials `'roughness'`, `'metallic'`, `'emission'`, `'opacity'`, `'height'` (offset from the low surface plus the material's height, written over `range: [lo, hi]` m); `sun:`, `cage:` and `reach:` (how far from the low surface rays look for the high one) |
 

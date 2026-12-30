@@ -22,6 +22,7 @@ PLOB_INTERNAL void pl_eval_failed(pl_ctx *c, pl_eval *E) PL_NORETURN;
 PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, error if none */
 /* The faces fs each start at their corner start[i] (NULL: as they do) and are fans from it (on), or
  * stop being fans; with mirror editing, their mirror faces do the same. */
+PLOB_INTERNAL void pl_run_where(pl_ctx *c, int kind, uint8_t *cand, int n, const double *uv);
 PLOB_INTERNAL ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec *el, const value *pts, ivec *of);
 PLOB_INTERNAL ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of);
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);

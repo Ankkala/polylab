@@ -2627,17 +2627,23 @@ it). With `fan: true` the faces of L get *fan* too, and with mirror editing on t
 
 ### uv.move, uv.scale, uv.rotate
 
-`uv.move offset`, `uv.scale factor`, `uv.rotate degrees`
+`uv.move offset, pixels:, where:`, `uv.scale factor`, `uv.rotate degrees`
 
 | op | parameter | type | flags |
 | --- | --- | --- | --- |
-| uv.move | offset | [u, v] | pos, req |
+| uv.move | offset | [u, v] | pos |
+| uv.move | pixels | [x, y] | |
+| uv.move | where | predicate (texels) | |
 | uv.scale | factor | number or [su, sv] | pos, req |
 | uv.rotate | degrees | number | pos, req |
 
 Every corner (u, v) of the faces of L, which must have UVs, becomes:
 
-- **uv.move**: `(u + du, v + dv)`;
+- **uv.move**: `(u + du, v + dv)`, with the offset or with `pixels` divided by the size W x H of the face's
+  texture, which it must then have (`arguments`, as with both or neither of the two). With `where`, only
+  the corners its predicate picks move: it is called for every corner, face by face, with its UV as a list
+  of two numbers, `p.x` and `p.y`, in the unit of the move. In pixels they are `u * W` and `v * H`, or the
+  nearest whole number when that is within 1e-9. It is called for all of them before any moves;
 - **uv.scale**: `(u * su, v * sv)`, about the origin, the image's top-left corner (a number is both);
 - **uv.rotate**: with `(s, c) = sincosd(degrees)`, `(u * c - v * s, u * s + v * c)`: about the origin
   too, clockwise as the image is seen.

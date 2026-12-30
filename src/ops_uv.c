@@ -237,17 +237,46 @@ void op_uv_cylinder(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ transforms of UVs */
 
+/* x, or the whole number it is but for rounding: u * W of a UV put on a pixel */
+static double whole(double x) {
+    double r = dm_floor(x + 0.5);
+    return dm_abs(x - r) <= 1e-9 ? r : x;
+}
+
 void op_uv_move(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = uv_faces(c, "uv.move");
-    const value *off = opt(c, "offset");
-    double du = off->u.l->items[0].u.n, dv = off->u.l->items[1].u.n;
-    int i, k;
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            c->m.cuv[2 * ci] += du;
-            c->m.cuv[2 * ci + 1] += dv;
+    const value *off = opt(c, "offset"), *px = opt(c, "pixels");
+    mesh *m = &c->m;
+    double du, dv, *at;
+    uint8_t *move;
+    int i, k, n = 0;
+    if (!off == !px) pl_fail(c, "arguments", "uv.move needs its offset or pixels:, not both");
+    du = (off ? off : px)->u.l->items[0].u.n;
+    dv = (off ? off : px)->u.l->items[1].u.n;
+    for (i = 0; i < fs.n; i++) n += m->fn[fs.a[i]];
+    at = PL_NEW(&c->scratch, double, 2 * n + 1);
+    move = PL_NEW(&c->scratch, uint8_t, n + 1);
+    for (i = 0, n = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        if (px && (tx < 0 || !c->textures[tx].w))
+            pl_fail(c, "arguments", "uv.move pixels: needs the faces' material to have a texture with a declared size");
+        for (k = 0; k < m->fn[f]; k++, n++) {
+            const double *uv = &m->cuv[2 * (m->fc[f] + k)];
+            at[2 * n] = px ? whole(uv[0] * c->textures[tx].w) : uv[0];
+            at[2 * n + 1] = px ? whole(uv[1] * c->textures[tx].h) : uv[1];
+            move[n] = 1;
         }
+    }
+    pl_run_where(c, 0, move, n, at);
+    for (i = 0, n = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        for (k = 0; k < m->fn[f]; k++, n++) {
+            double *uv = &m->cuv[2 * (m->fc[f] + k)];
+            if (!move[n]) continue;
+            uv[0] += px ? du / c->textures[tx].w : du;
+            uv[1] += px ? dv / c->textures[tx].h : dv;
+        }
+    }
 }
 
 void op_uv_scale(pl_ctx *c, const value *a, const uint8_t *g) {

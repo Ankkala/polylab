@@ -1390,6 +1390,7 @@ PLOB_INTERNAL int pl_mat_name(pl_eval *E, const char *name, value *out);
 
 PLOB_INTERNAL value pl_eval_expr(pl_eval *E, const expr *e, env *scope);
 PLOB_INTERNAL value pl_call(pl_eval *E, value fn, const value *args, int nargs, int line, int col);
+PLOB_INTERNAL int pl_truthy_texel(pl_eval *E, value fn, double u, double v, int line, int col); /* a predicate of [u, v] */
 PLOB_INTERNAL int pl_truthy_pred(pl_eval *E, value fn, int kind, int idx, int line, int col);
 PLOB_INTERNAL const char *pl_vkind_name(vkind k);
 PLOB_INTERNAL void pl_value_str(value v, char *buf, size_t n);
@@ -1444,6 +1445,7 @@ PLOB_INTERNAL void pl_eval_failed(pl_ctx *c, pl_eval *E) PL_NORETURN;
 PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, error if none */
 /* The faces fs each start at their corner start[i] (NULL: as they do) and are fans from it (on), or
  * stop being fans; with mirror editing, their mirror faces do the same. */
+PLOB_INTERNAL void pl_run_where(pl_ctx *c, int kind, uint8_t *cand, int n, const double *uv);
 PLOB_INTERNAL ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec *el, const value *pts, ivec *of);
 PLOB_INTERNAL ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of);
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
@@ -5463,14 +5465,25 @@ int pl_eval_guarded(pl_eval *E, const expr *e, env *scope, value *out) {
 }
 
 /* Run a one-argument predicate on an element; the answer must be a boolean. */
+static int truthy(pl_eval *E, value fn, value item, int line, int col) {
+    value r = pl_call(E, fn, &item, 1, line, col);
+    if (r.k != V_BOOL) eerr(E, line, col, "the predicate must give true or false, not a %s", pl_vkind_name(r.k));
+    return r.u.b;
+}
+
 int pl_truthy_pred(pl_eval *E, value fn, int kind, int idx, int line, int col) {
-    value el, r;
+    value el;
     el.k = V_ELEM;
     el.u.el.kind = kind;
     el.u.el.idx = idx;
-    r = pl_call(E, fn, &el, 1, line, col);
-    if (r.k != V_BOOL) eerr(E, line, col, "the predicate must give true or false, not a %s", pl_vkind_name(r.k));
-    return r.u.b;
+    return truthy(E, fn, el, line, col);
+}
+
+int pl_truthy_texel(pl_eval *E, value fn, double u, double v, int line, int col) {
+    value p = vlist_of(E->A, 2);
+    p.u.l->items[0] = vnum(u);
+    p.u.l->items[1] = vnum(v);
+    return truthy(E, fn, p, line, col);
 }
 
 void pl_value_str(value v, char *buf, size_t n) {
@@ -6283,7 +6296,7 @@ static const opdef OPS[] = {
     {"uv.layer", op_uv_layer, 0, "make a UV layer (a UV map) the one UV operations write", {{"name", T_STR, PR, 0}}},
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.snap", op_uv_snap, 0, "snap UVs to the texture's pixels", {{"pixels", T_NUM, 0, 0}, {"round", T_ENUM, 0, "nearest|down"}}},
-    {"uv.move", op_uv_move, 0, "move UVs", {{"offset", T_VEC2, PR, 0}}},
+    {"uv.move", op_uv_move, 0, "move UVs, all or those a rule picks by where they are", {{"offset", T_VEC2, POS, 0}, {"pixels", T_VEC2, 0, 0}, {"where", T_PRED, 0, 0}}},
     {"uv.scale", op_uv_scale, 0, "scale UVs about the origin", {{"factor", T_NUM_OR_VEC2, PR, 0}}},
     {"uv.rotate", op_uv_rotate, 0, "rotate UVs about the origin (clockwise in the image)", {{"degrees", T_NUM, PR, 0}}},
 
@@ -11478,7 +11491,9 @@ ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of) {
 
 /* ------------------------------------------------------------------ query selections */
 
-static void run_where(pl_ctx *c, int kind, uint8_t *cand, int n) {
+/* Drops the candidates the step's where: predicate doesn't hold for: elements of a kind, or with `uv` texels,
+ * two numbers each. */
+void pl_run_where(pl_ctx *c, int kind, uint8_t *cand, int n, const double *uv) {
     const value *w = opt(c, "where");
     jmp_buf jb;
     char err[1024];
@@ -11502,7 +11517,8 @@ static void run_where(pl_ctx *c, int kind, uint8_t *cand, int n) {
         vi = i;
         if (!cand[i]) continue;
         mk = pl_arena_mark(&c->scratch);
-        cand[i] = (uint8_t)pl_truthy_pred(&E, *w, kind, i, c->cur->line, c->cur->col);
+        if (uv) cand[i] = (uint8_t)pl_truthy_texel(&E, *w, uv[2 * i], uv[2 * i + 1], c->cur->line, c->cur->col);
+        else cand[i] = (uint8_t)pl_truthy_pred(&E, *w, kind, i, c->cur->line, c->cur->col);
         pl_arena_reset(&c->scratch, mk);
     }
 }
@@ -11548,7 +11564,7 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
         if (ok && sides && m->fn[i] != (int)sides->u.n) ok = 0;
         cand[i] = (uint8_t)ok;
     }
-    run_where(c, K_FACE, cand, m->nf);
+    pl_run_where(c, K_FACE, cand, m->nf, NULL);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
         nearest(c, K_FACE, cand, m->nf, near, hit, 1);
@@ -11591,7 +11607,7 @@ void op_select_edges(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         cand[e] = (uint8_t)ok;
     }
-    run_where(c, K_EDGE, cand, m->ne);
+    pl_run_where(c, K_EDGE, cand, m->ne, NULL);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
         nearest(c, K_EDGE, cand, m->ne, near, hit, 1);
@@ -11616,7 +11632,7 @@ void op_select_verts(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         cand[v] = (uint8_t)ok;
     }
-    run_where(c, K_VERT, cand, m->nv);
+    pl_run_where(c, K_VERT, cand, m->nv, NULL);
     if (near) {
         uint8_t *hit = PL_NEW(&c->scratch, uint8_t, m->nv + 1);
         nearest(c, K_VERT, cand, m->nv, near, hit, 1);
@@ -15355,17 +15371,46 @@ void op_uv_cylinder(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ transforms of UVs */
 
+/* x, or the whole number it is but for rounding: u * W of a UV put on a pixel */
+static double whole(double x) {
+    double r = dm_floor(x + 0.5);
+    return dm_abs(x - r) <= 1e-9 ? r : x;
+}
+
 void op_uv_move(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = uv_faces(c, "uv.move");
-    const value *off = opt(c, "offset");
-    double du = off->u.l->items[0].u.n, dv = off->u.l->items[1].u.n;
-    int i, k;
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            c->m.cuv[2 * ci] += du;
-            c->m.cuv[2 * ci + 1] += dv;
+    const value *off = opt(c, "offset"), *px = opt(c, "pixels");
+    mesh *m = &c->m;
+    double du, dv, *at;
+    uint8_t *move;
+    int i, k, n = 0;
+    if (!off == !px) pl_fail(c, "arguments", "uv.move needs its offset or pixels:, not both");
+    du = (off ? off : px)->u.l->items[0].u.n;
+    dv = (off ? off : px)->u.l->items[1].u.n;
+    for (i = 0; i < fs.n; i++) n += m->fn[fs.a[i]];
+    at = PL_NEW(&c->scratch, double, 2 * n + 1);
+    move = PL_NEW(&c->scratch, uint8_t, n + 1);
+    for (i = 0, n = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        if (px && (tx < 0 || !c->textures[tx].w))
+            pl_fail(c, "arguments", "uv.move pixels: needs the faces' material to have a texture with a declared size");
+        for (k = 0; k < m->fn[f]; k++, n++) {
+            const double *uv = &m->cuv[2 * (m->fc[f] + k)];
+            at[2 * n] = px ? whole(uv[0] * c->textures[tx].w) : uv[0];
+            at[2 * n + 1] = px ? whole(uv[1] * c->textures[tx].h) : uv[1];
+            move[n] = 1;
         }
+    }
+    pl_run_where(c, 0, move, n, at);
+    for (i = 0, n = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        for (k = 0; k < m->fn[f]; k++, n++) {
+            double *uv = &m->cuv[2 * (m->fc[f] + k)];
+            if (!move[n]) continue;
+            uv[0] += px ? du / c->textures[tx].w : du;
+            uv[1] += px ? dv / c->textures[tx].h : dv;
+        }
+    }
 }
 
 void op_uv_scale(pl_ctx *c, const value *a, const uint8_t *g) {

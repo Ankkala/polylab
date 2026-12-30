@@ -793,6 +793,10 @@ static void test_each(void) {
          "plob3d 0.1\nadd.cube\nmove [0, 0, -1.5]\nselect.verts where: v => v.x > 0\nmove [1, 2, 0], falloff: 2\n" END},
         {"scale along an axis", "plob3d 0.1\nadd.cube\nscale x: 0.5, z: 3, pivot: [1, 1, 1]\n" END,
          "plob3d 0.1\nadd.cube\nscale [0.5, 1, 3], pivot: [1, 1, 1]\n" END},
+        {"uv.move by pixels", PAGE "add.plane size: 2, material: 'm'\nuv.fit pixels: [10, 20, 40, 45]\nuv.move pixels: [-1, 2]\n" END,
+         PAGE "add.plane size: 2, material: 'm'\nuv.fit pixels: [9, 22, 39, 47]\n" END},
+        {"uv.move where the texels are", PAGE "add.plane size: 2, material: 'm'\nuv.fit pixels: [10, 20, 40, 45]\nuv.move pixels: [5, 0], where: p => p.x == 40 and p.y > 30\n" END,
+         PAGE "add.plane size: 2, material: 'm'\nuv.reset pixels: [[10, 45], [45, 45], [40, 20], [10, 20]]\n" END},
         {"rotate around an axis", "plob3d 0.1\nadd.cube\nrotate z: 30, pivot: [1, 1, 1]\nadd.cube\nrotate x: 10, y: 20, z: 30, pivot: 'origin'\n" END,
          "plob3d 0.1\nadd.cube\nrotate 'z', 30, pivot: [1, 1, 1]\nadd.cube rotate: [10, 20, 30]\n" END},
         {"faces facing any of several ways", "plob3d 0.1\nadd.cube\nselect.faces ['-z', [1, 0, 0]], expect: 2\ndelete\n" END,
@@ -1683,6 +1687,8 @@ int main(void) {
     /* binding and types */
     expect_error("unknown option", "plob3d 0.1\nadd.cube sise: 1\n", "unknown-option", 2);
     expect_error("missing required", "plob3d 0.1\nadd.cube\narray offset: [1, 0, 0]\n", "missing-option", 3);
+    expect_error("uv.move by neither", "plob3d 0.1\nadd.plane\nuv.planar\nuv.move where: p => p.x > 0\n", "arguments", 4);
+    expect_error("uv.move by pixels of nothing", "plob3d 0.1\nadd.plane\nuv.planar\nuv.move pixels: [1, 0]\n", "arguments", 4);
     expect_error("rotate by both", "plob3d 0.1\nadd.cube\nrotate 'z', 90, x: 10\n", "arguments", 3);
     expect_error("rotate without its degrees", "plob3d 0.1\nadd.cube\nrotate 'z'\n", "arguments", 3);
     expect_error("faces facing nowhere", "plob3d 0.1\nadd.cube\nselect.faces ['-z', 'up']\n", "type", 3);

@@ -776,14 +776,25 @@ int pl_eval_guarded(pl_eval *E, const expr *e, env *scope, value *out) {
 }
 
 /* Run a one-argument predicate on an element; the answer must be a boolean. */
+static int truthy(pl_eval *E, value fn, value item, int line, int col) {
+    value r = pl_call(E, fn, &item, 1, line, col);
+    if (r.k != V_BOOL) eerr(E, line, col, "the predicate must give true or false, not a %s", pl_vkind_name(r.k));
+    return r.u.b;
+}
+
 int pl_truthy_pred(pl_eval *E, value fn, int kind, int idx, int line, int col) {
-    value el, r;
+    value el;
     el.k = V_ELEM;
     el.u.el.kind = kind;
     el.u.el.idx = idx;
-    r = pl_call(E, fn, &el, 1, line, col);
-    if (r.k != V_BOOL) eerr(E, line, col, "the predicate must give true or false, not a %s", pl_vkind_name(r.k));
-    return r.u.b;
+    return truthy(E, fn, el, line, col);
+}
+
+int pl_truthy_texel(pl_eval *E, value fn, double u, double v, int line, int col) {
+    value p = vlist_of(E->A, 2);
+    p.u.l->items[0] = vnum(u);
+    p.u.l->items[1] = vnum(v);
+    return truthy(E, fn, p, line, col);
 }
 
 void pl_value_str(value v, char *buf, size_t n) {

@@ -774,6 +774,7 @@ PLOB_INTERNAL int pl_mat_name(pl_eval *E, const char *name, value *out);
 
 PLOB_INTERNAL value pl_eval_expr(pl_eval *E, const expr *e, env *scope);
 PLOB_INTERNAL value pl_call(pl_eval *E, value fn, const value *args, int nargs, int line, int col);
+PLOB_INTERNAL int pl_truthy_texel(pl_eval *E, value fn, double u, double v, int line, int col); /* a predicate of [u, v] */
 PLOB_INTERNAL int pl_truthy_pred(pl_eval *E, value fn, int kind, int idx, int line, int col);
 PLOB_INTERNAL const char *pl_vkind_name(vkind k);
 PLOB_INTERNAL void pl_value_str(value v, char *buf, size_t n);
