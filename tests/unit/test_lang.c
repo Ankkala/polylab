@@ -604,6 +604,78 @@ static void test_add_faces(void) {
     expect_error("add.faces with a face of two", "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0]]]\n", "arguments", 2);
 }
 
+/* Cuts keep a face's picture where it is: a plane mapped and painted by its place, cut, is mapped and
+ * painted by its place still, and in the other UV layer too. */
+static void test_cuts_keep_mapping(void) {
+#define MAPPED "plob3d 0.1\nadd.plane size: 2\nuv.reset uv: [[0, 0], [1, 0], [1, 1], [0, 1]]\nuv.layer 'b'\nuv.reset uv: [[4, 0], [4, 8], [0, 8], [0, 0]]\n" \
+               "uv.layer 'default'\nselect.verts where: v => v.x > 0\npaint each: [[1, 0, 1], [1, 1, 1]]\nselect.verts where: v => v.x < 0\npaint each: [[0, 0, 1], [0, 1, 1]]\nselect.all\n"
+    static const struct {
+        const char *step;
+        int faces;
+    } cases[] = {
+        {"loopCut x: [-0.3, 0.5]\nselect.all\nloopCut y: 0.25\n", 6},
+        {"loopCut near: [0, -1, 0], cuts: 3\n", 4},
+        {"subdivide 2\n", 9},
+        {"select.edges near: [[0, -1, 0], [1, 0, 0]]\nsubdivide 2\nselect.verts where: v => abs(v.x + 1 / 3) < 0.001 or abs(v.y - 1 / 3) < 0.001\nconnect\n", 2},
+        {"bisect x: 0.2, y: [-0.6, 0.1]\n", 6},
+        {"bisect at: [0.1, 0, 0], normal: [1, 2, 0]\n", 2},
+        {"bisect at: [0.1, 0, 0], normal: [1, 2, 0], clear: 'inner'\n", 1},
+        {"triangulate\nbisect x: 0.5\n", 4},
+        {"poke\nselect.edges where: e => e.x == 0.5 and e.y == 0.5\nsubdivide\n", 4},
+        {"subdivide 3\nselect.verts near: [[0, 0, 0], [0.5, 0, 0]]\nmerge 'last'\n", 16}, /* the merged corner moved: checked apart */
+        {"extrude 0.5\nselect.last 'sides'\ndelete\n", 1},
+    };
+    int i, k;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        char src[1600];
+        plob_program *p;
+        plob_result *r;
+        plob_mesh m;
+        int f, bad = 0, merged = strstr(cases[i].step, "merge") != NULL;
+        snprintf(src, sizeof src, "%s%s", MAPPED, cases[i].step);
+        r = run(src, &p);
+        plob_result_mesh(r, &m);
+        for (f = 0; f < m.nfaces; f++) {
+            if (!(m.face_flags[f] & PLOB_FACE_HAS_UV) || !(m.face_flags[f] & PLOB_FACE_HAS_COLOR) || m.face_uv_layers[f] != 2) bad++;
+            else
+                for (k = m.face_start[f]; k < m.face_start[f] + m.face_size[f]; k++) {
+                    const double *q = m.positions + 3 * m.face_verts[k], *uv = m.corner_uvs + 2 * k, *b = m.corner_uv_layers[1] + 2 * k,
+                                 *c = m.corner_colors + 4 * k;
+                    double x = (q[0] + 1) / 2, y = (q[1] + 1) / 2;
+                    if (merged && dm_abs_t(uv[0] - x) > 1e-12) x = 0.5; /* a corner that was at the merged point's old place */
+                    bad += dm_abs_t(uv[0] - x) > 1e-12 || dm_abs_t(uv[1] - y) > 1e-12 || dm_abs_t(b[0] - 4 * (1 - y)) > 1e-12 ||
+                           dm_abs_t(b[1] - 8 * x) > 1e-12 || dm_abs_t(c[0] - x) > 1e-12 || dm_abs_t(c[1] - y) > 1e-12 || c[2] != 1 || c[3] != 1;
+                }
+        }
+        if (!plob_result_ok(r) || m.nfaces != cases[i].faces || bad) {
+            printf("FAIL the mapping after %s: ok %d, %d faces, %d wrong\n", cases[i].step, plob_result_ok(r), m.nfaces, bad);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    { /* subsurf: even, though the points move: the middle of the plane shows the middle of the picture */
+        plob_program *p;
+        plob_result *r = run(MAPPED "subsurf 2\n", &p);
+        plob_mesh m;
+        int f, bad = 0, mid = 0;
+        plob_result_mesh(r, &m);
+        for (f = 0; f < m.nfaces; f++)
+            for (k = m.face_start[f]; k < m.face_start[f] + m.face_size[f]; k++) {
+                const double *uv = m.corner_uvs + 2 * k;
+                bad += !(m.face_flags[f] & PLOB_FACE_HAS_UV) || uv[0] * 4 != (int)(uv[0] * 4 + 0.5) || uv[1] * 4 != (int)(uv[1] * 4 + 0.5);
+                mid += uv[0] == 0.5 && uv[1] == 0.5;
+            }
+        if (!plob_result_ok(r) || m.nfaces != 16 || bad || mid != 4) {
+            printf("FAIL the mapping after subsurf: ok %d, %d faces, %d wrong, %d in the middle\n", plob_result_ok(r), m.nfaces, bad, mid);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+#undef MAPPED
+}
+
 /* Values for each selected element: the same as giving them one element at a time */
 static void test_each(void) {
 #define PAGE "plob3d 0.1\ntexture 't', size: [100, 50]\nmaterial.define 'm', texture: 't'\n"
@@ -1408,6 +1480,7 @@ int main(void) {
     test_dissolve();
     test_add_faces();
     test_each();
+    test_cuts_keep_mapping();
     test_uv_snap();
     test_poke_uvs();
     test_primitive_material();

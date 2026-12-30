@@ -6,11 +6,12 @@ dc8681bd486d18e3  tests/conformance/bevel.plob
 b88b66850189e8ab  tests/conformance/bridge.plob
 65323b1fedb67b17  tests/conformance/bridgeplates.plob
 a78e21fab5f53c41  tests/conformance/connect.plob
+2234958a6051fc13  tests/conformance/cutmaps.plob
 29a115657ea83f0a  tests/conformance/dissolve.plob
 62a446ed36e6def5  tests/conformance/each.plob
 804cccee2a245748  tests/conformance/edit.plob
 46263bfbf0409e87  tests/conformance/extrude.plob
-1012b2a51d420790  tests/conformance/fan.plob
+634c170752425ce8  tests/conformance/fan.plob
 77e37bbb633cc393  tests/conformance/filebake.plob
 c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob
@@ -36,7 +37,7 @@ f59d368aef62c74c  tests/conformance/shading.plob
 4e01cae54a71c9ee  tests/conformance/subdivide.plob
 6ab56d6ea8b2b7fd  tests/conformance/subdivideedges.plob
 a5d546b663dddb84  tests/conformance/symmetry.plob
-7e7a9c773ae72493  tests/conformance/texturing.plob
+0481459fafd4e8d5  tests/conformance/texturing.plob
 ad930b7aa8ef1185  tests/conformance/transform.plob
 73737577fffa7a1c  tests/conformance/uv.plob
 3267ede0643ea100  tests/conformance/uvlayers.plob
@@ -47,7 +48,7 @@ df61404dbbaa8e10  models/chair.plob
 f4bbe2cab47efc85  models/door_panel.plob
 259ee951aecda2fc  models/door_plank.plob
 f08e4f48f5006456  models/door_porthole.plob
-ca902d44c1021c4e  models/house.plob
+3d3c79301586b4de  models/house.plob
 5046bc6e56a2a093  models/mech.plob
 f7abc6a83b090ba2  models/palm.plob
 d570bbd81d0b5f80  models/stool.plob

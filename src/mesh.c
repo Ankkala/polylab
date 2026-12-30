@@ -218,6 +218,45 @@ void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src) {
     m->fuvl[g] = s->layers;
 }
 
+cattrs cattrs_grow(pl_arena *A, const cattrs *s, int n) {
+    cattrs t = *s;
+    int l;
+    t.n = n;
+    t.fan = 0;
+    t.uv = PL_NEW(A, double, 2 * n);
+    t.col = PL_NEW(A, double, 4 * n);
+    t.luv = PL_NEW(A, double, 2 * n * (s->nuvl > 1 ? s->nuvl : 1));
+    memcpy(t.uv, s->uv, sizeof(double) * 2 * (size_t)s->n);
+    memcpy(t.col, s->col, sizeof(double) * 4 * (size_t)s->n);
+    for (l = 1; l < s->nuvl; l++) memcpy(t.luv + 2 * n * l, s->luv + 2 * s->n * l, sizeof(double) * 2 * (size_t)s->n);
+    return t;
+}
+
+void cattrs_lerp(cattrs *s, int k, int a, int b, double t) {
+    int j, l;
+    for (j = 0; j < 2; j++) s->uv[2 * k + j] = s->uv[2 * a + j] + (s->uv[2 * b + j] - s->uv[2 * a + j]) * t;
+    for (j = 0; j < 4; j++) s->col[4 * k + j] = s->col[4 * a + j] + (s->col[4 * b + j] - s->col[4 * a + j]) * t;
+    for (l = 1; l < s->nuvl; l++) {
+        double *uv = s->luv + 2 * s->n * l;
+        for (j = 0; j < 2; j++) uv[2 * k + j] = uv[2 * a + j] + (uv[2 * b + j] - uv[2 * a + j]) * t;
+    }
+}
+
+static double column_mean(const double *v, int stride, int n) {
+    double sum = 0;
+    int i;
+    for (i = 0; i < n; i++) sum += v[stride * i];
+    return sum / n;
+}
+
+void cattrs_mean(cattrs *s, int k, int n) {
+    int j, l;
+    for (j = 0; j < 2; j++) s->uv[2 * k + j] = column_mean(s->uv + j, 2, n);
+    for (j = 0; j < 4; j++) s->col[4 * k + j] = column_mean(s->col + j, 4, n);
+    for (l = 1; l < s->nuvl; l++)
+        for (j = 0; j < 2; j++) s->luv[2 * s->n * l + 2 * k + j] = column_mean(s->luv + 2 * s->n * l + j, 2, n);
+}
+
 void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k) {
     int n = m->fn[f], j, *vs, *src;
     uint32_t fan = m->fflags[f] & FF_FAN;

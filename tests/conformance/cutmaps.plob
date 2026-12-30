@@ -1,0 +1,42 @@
+plob3d 0.1
+# Conformance: cuts, merges and extrusions keep a face's mapping: its UVs in every layer and its colors,
+# new corners getting what lies between their neighbours'.
+texture 'page', size: [256, 256]
+material.define 'rock', texture: 'page'
+
+# Two tiles showing one picture, a second layer and colors on them, cut every way there is.
+add.grid size: [4, 2], divisions: [2, 1], material: 'rock', tag: 'tiles'
+uv.reset pixels: [[254, 129], [129, 129], [129, 254], [254, 254]]
+uv.layer 'other'
+uv.planar
+uv.layer 'default'
+paint each: [[1, 0.5, 0.25], 0.75]
+select.verts where: v => v.y > 0
+paint each: [0.2, [0.4, 0.6, 0.8], 1], alpha: 0.5
+select.faces near: [-1, 0, 0]
+poke
+select.edges boundary: false, where: e => e.x == 0
+subdivide 2
+select.verts near: [[-1, 0, 0], [0, 0.3, 0]]
+connect
+select.faces where: f => f.x > 0
+bisect x: 0.7, y: 0.1
+select.faces where: f => f.x > 0.7 and f.sides == 4
+subdivide 2
+select.verts near: [[0, -0.3, 0], [0, -1, 0]]
+merge 'last'
+select.all
+uv.snap round: 'down'
+select.faces near: [1.8, 0.8, 0]
+extrude [0, 0, 0.4]
+
+# A box mapped first, then loop cut and smoothed.
+add.cube size: [2, 1, 1], at: [0, 4, 0.5], material: 'rock', tag: 'box'
+uv.fit pixels: [0, 0, 128, 128]
+paint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+loopCut x: [-0.6, 0.3], selected: true
+select.tagged 'box'
+bisect at: [0, 4, 0.5], normal: [1, 1, 1]
+select.tagged 'box'
+subsurf 1
+select.none

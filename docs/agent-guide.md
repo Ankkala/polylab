@@ -100,7 +100,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `subdivide cuts:`, `subsurf levels`, `solidify t`, `bisect z: 0, clear: 'inner'`, `spin`, `circularize` | `solidify` is also the way to make a prism from a profile face (a side drawn as polygons): it keeps the face, adds a copy at the other side and the rim between them, all connected |
 | `twist`, `taper`, `bend` | deform the selection along an axis |
 | `material 'name'`, `material.define 'name', color: [r, g, b]` | |
-| `paint [r, g, b], alpha:`, `paint each: [...]` | corner colors (linear; a number is a gray), multiplying the material's color and texture: with faces selected each face is one flat color; with vertices selected they are colored on every face around them, blending across. `each:` gives every selected face (or vertex) its own. Painting comes after the topology, like UV mapping: operations that drop UVs drop colors. |
+| `paint [r, g, b], alpha:`, `paint each: [...]` | corner colors (linear; a number is a gray), multiplying the material's color and texture: with faces selected each face is one flat color; with vertices selected they are colored on every face around them, blending across. `each:` gives every selected face (or vertex) its own. Painting comes after the topology, like UV mapping: what drops UVs drops colors. |
 | `tag 'name'`, `smooth angle: 35`, `flat`, `markSharp` | |
 | `fan`, `fan from: [x, y, z]`, `fan corner: 1` | how a face is triangulated, without cutting it: the fan from its first corner (or from the one at that point, or that many further on, for many faces at once), so which diagonal a quad is split along. It shows where the quad isn't flat or its picture isn't an affine image of it. `fan false` goes back to the shape's own. |
 | `marker 'name', at: [x, y, z], dir: '-y'` | attachment points for the game: turret pivots, muzzles, exhausts. `props: { rate: 15, size: [4.5, 2] }` puts data there for the game to read: what an emitter emits, a light's color |
@@ -144,6 +144,10 @@ render shows the six, instead of silently extruding the wrong faces later.
   and give them in one step: `uv.fit pixels: [...]`, `uv.reset pixels: [...]`, `paint each: [...]`,
   `add.faces [...]`. An `expect:` before it keeps the lists and the faces together. A landscape is a flat grid,
   mapped, then pulled up: `align z: [...]` or `moveTo each: [...]`; its UVs stay as they were.
+- **Map early where it helps.** Cuts keep the picture where it is, and the colors: `subdivide`, `loopCut`,
+  `bisect`, `connect`, `poke`, `triangulate`, `subsurf`, `dissolve` (faces mapped as one) and the merges; an
+  extruded face keeps its own. The faces a step adds (an extrusion's sides, a bevel's strips, an inset's ring and
+  the face inside it) have none until they're mapped.
 - **Bevel last**, with `angle: 30` on a whole tagged part. Bevels multiply the face count and
   make later selections harder.
 - **Name the intent in comments** above each block. People read the file as a recipe.

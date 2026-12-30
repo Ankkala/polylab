@@ -107,7 +107,7 @@ static void cut_ring(pl_ctx *c, const qring *r, const double *params, int ncut, 
             pts[i * ncut + j] = mesh_add_vert(m, p);
         }
     }
-    for (i = 0; i < ne; i++) mesh_insert_edge_verts(m, A, r->ea.a[i], r->eb.a[i], pts + i * ncut, ncut);
+    for (i = 0; i < ne; i++) mesh_insert_edge_verts(m, A, r->ea.a[i], r->eb.a[i], pts + i * ncut, params + i * ncut, ncut);
     for (i = 0; i < nfaces && i < r->faces.n; i++) {
         int f = r->faces.a[i];
         ivec fam;
@@ -295,12 +295,21 @@ void op_loop_cut(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ subdivide */
 
+/* Where the points of `cuts` even cuts lie along an edge: k / (cuts + 1) */
+static double *cut_params(pl_arena *A, int cuts) {
+    double *ts = PL_NEW(A, double, cuts + 1);
+    int k;
+    for (k = 1; k <= cuts; k++) ts[k - 1] = (double)k / (cuts + 1);
+    return ts;
+}
+
 /* subdivide with an edge selection: the edges' points, inserted into every face on them */
 static void subdivide_edges(pl_ctx *c, int cuts) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
     ivec es = sel_edge_list(m, A);
     int n = cuts + 1, i, k, *pairs, *pts;
+    double *ts = cut_params(A, cuts);
     if (es.n == 0) pl_fail(c, "selection", "subdivide: no edges selected");
     /* the edges by their vertices: inserting changes the adjacency */
     pairs = PL_NEW(A, int, 2 * es.n);
@@ -311,7 +320,7 @@ static void subdivide_edges(pl_ctx *c, int cuts) {
         pairs[2 * i + 1] = b0;
         for (k = 1; k <= cuts; k++) pts[i * cuts + k - 1] = mesh_add_vert(m, v3_lerp(m->co[a0], m->co[b0], (double)k / n));
     }
-    for (i = 0; i < es.n; i++) mesh_insert_edge_verts(m, A, pairs[2 * i], pairs[2 * i + 1], pts + i * cuts, cuts);
+    for (i = 0; i < es.n; i++) mesh_insert_edge_verts(m, A, pairs[2 * i], pairs[2 * i + 1], pts + i * cuts, ts, cuts);
     sel_verts(m, A, pts, es.n * cuts);
 }
 
@@ -356,14 +365,20 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
     {
         /* grids before the edges change */
         int **grid = PL_NEW(A, int *, fs.n + 1);
+        cattrs *attrs = PL_NEW(A, cattrs, fs.n + 1); /* corners 0 .. 3 the quad's, 4 + j (n + 1) + i the grid's */
         for (i = 0; i < fs.n; i++) {
             int f = fs.a[i], q[4], s, ii, jj;
             int *G = PL_NEW(A, int, (n + 1) * (n + 1));
             v3 p[4];
+            cattrs s4 = mesh_save_cattrs(m, A, f), at = cattrs_grow(A, &s4, 4 + (n + 1) * (n + 1) + 2);
             for (k = 0; k < 4; k++) {
                 q[k] = mesh_fv(m, f, k);
                 p[k] = m->co[q[k]];
             }
+            cattrs_lerp(&at, 4, 0, 0, 0);
+            cattrs_lerp(&at, 4 + n, 1, 1, 0);
+            cattrs_lerp(&at, 4 + n * (n + 1) + n, 2, 2, 0);
+            cattrs_lerp(&at, 4 + n * (n + 1), 3, 3, 0);
             G[0] = q[0];
             G[n] = q[1];
             G[n * (n + 1) + n] = q[2];
@@ -373,42 +388,53 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
                 int from = q[s], to = q[(s + 1) % 4];
                 int ed = imap_get(&eidx, pl_pair_key(from, to), -1), t;
                 for (t = 1; t <= cuts; t++) {
-                    int vid = from == m->ev[2 * ed] ? epts[ed * cuts + t - 1] : epts[ed * cuts + cuts - t];
+                    int low = from == m->ev[2 * ed], vid = low ? epts[ed * cuts + t - 1] : epts[ed * cuts + cuts - t];
                     int gi, gj;
                     if (s == 0) { gi = t; gj = 0; }
                     else if (s == 1) { gi = n; gj = t; }
                     else if (s == 2) { gi = n - t; gj = n; }
                     else { gi = 0; gj = n - t; }
                     G[gj * (n + 1) + gi] = vid;
+                    if (low) cattrs_lerp(&at, 4 + gj * (n + 1) + gi, s, (s + 1) % 4, (double)t / n);
+                    else cattrs_lerp(&at, 4 + gj * (n + 1) + gi, (s + 1) % 4, s, (double)(n - t) / n); /* as the point: from the lower end */
                 }
             }
             for (jj = 1; jj < n; jj++)
                 for (ii = 1; ii < n; ii++) {
                     double sx = (double)ii / n, ty = (double)jj / n;
                     v3 pp = v3_lerp(v3_lerp(p[0], p[1], sx), v3_lerp(p[3], p[2], sx), ty);
+                    int e2 = 4 + (n + 1) * (n + 1);
                     G[jj * (n + 1) + ii] = mesh_add_vert(m, pp);
+                    cattrs_lerp(&at, e2, 0, 1, sx);
+                    cattrs_lerp(&at, e2 + 1, 3, 2, sx);
+                    cattrs_lerp(&at, 4 + jj * (n + 1) + ii, e2, e2 + 1, ty);
                 }
             grid[i] = G;
+            attrs[i] = at;
         }
         for (i = 0; i < nfs; i++) {
             int a0 = edges_of_faces[2 * i], b0 = edges_of_faces[2 * i + 1];
             int ed = imap_get(&eidx, pl_pair_key(a0, b0), -1);
-            mesh_insert_edge_verts(m, A, a0, b0, epts + ed * cuts, cuts);
+            mesh_insert_edge_verts(m, A, a0, b0, epts + ed * cuts, cut_params(A, cuts), cuts);
         }
         for (i = 0; i < fs.n; i++) {
             int *G = grid[i], ii, jj, first = 1;
             for (jj = 0; jj < n; jj++)
                 for (ii = 0; ii < n; ii++) {
-                    int q[4];
-                    q[0] = G[jj * (n + 1) + ii];
-                    q[1] = G[jj * (n + 1) + ii + 1];
-                    q[2] = G[(jj + 1) * (n + 1) + ii + 1];
-                    q[3] = G[(jj + 1) * (n + 1) + ii];
-                    if (first) {
-                        mesh_set_face_verts(m, fs.a[i], q, 4);
-                        iv_push(A, &out, fs.a[i]);
-                        first = 0;
-                    } else iv_push(A, &out, mesh_add_face(m, q, 4, fs.a[i]));
+                    int q[4], src[4], f = fs.a[i];
+                    src[0] = jj * (n + 1) + ii;
+                    src[1] = jj * (n + 1) + ii + 1;
+                    src[2] = (jj + 1) * (n + 1) + ii + 1;
+                    src[3] = (jj + 1) * (n + 1) + ii;
+                    for (k = 0; k < 4; k++) {
+                        q[k] = G[src[k]];
+                        src[k] += 4;
+                    }
+                    if (first) mesh_set_face_verts(m, f, q, 4);
+                    else f = mesh_add_face(m, q, 4, fs.a[i]);
+                    mesh_put_cattrs(m, f, &attrs[i], src);
+                    iv_push(A, &out, f);
+                    first = 0;
                 }
         }
     }
@@ -481,6 +507,7 @@ void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
             {
                 /* cut crossing edges (edge order); new vertices land exactly on axis planes */
                 int ne = m->ne, *ea = PL_NEW(A, int, 2 * ne + 2), *nvv = PL_NEW(A, int, ne + 1), cnt = 0;
+                double *ts = PL_NEW(A, double, ne + 1);
                 for (e = 0; e < ne; e++) {
                     int a0 = m->ev[2 * e], b0 = m->ev[2 * e + 1];
                     if (!eon[e] || !((d[a0] < 0 && d[b0] > 0) || (d[a0] > 0 && d[b0] < 0))) continue;
@@ -490,6 +517,7 @@ void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
                         if (paxis[pi] >= 0) v3_setcomp(&p, paxis[pi], v3_comp(pp[pi], paxis[pi]));
                         ea[2 * cnt] = a0;
                         ea[2 * cnt + 1] = b0;
+                        ts[cnt] = t;
                         nvv[cnt] = mesh_add_vert(m, p);
                         cnt++;
                     }
@@ -500,7 +528,7 @@ void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
                     for (i = m->nv - cnt; i < m->nv; i++) nd[i] = 0;
                     d = nd;
                 }
-                for (i = 0; i < cnt; i++) mesh_insert_edge_verts(m, A, ea[2 * i], ea[2 * i + 1], &nvv[i], 1);
+                for (i = 0; i < cnt; i++) mesh_insert_edge_verts(m, A, ea[2 * i], ea[2 * i + 1], &nvv[i], &ts[i], 1);
             }
             /* split selected faces between their two on-plane, non-adjacent corners */
             {
@@ -688,16 +716,26 @@ static void subsurf_once(pl_ctx *c, const uint8_t *fin) {
         }
         for (i = 0; i < nf; i++) {
             int n = m->fn[i];
+            cattrs s;
             if (!fin[i]) continue;
+            /* UVs and colors stay even: corners, then edges' middles, then the face's */
+            s = mesh_save_cattrs(m, A, i);
+            s = cattrs_grow(A, &s, 2 * n + 1);
+            for (k = 0; k < n; k++) cattrs_lerp(&s, n + k, k, (k + 1) % n, 0.5);
+            cattrs_mean(&s, 2 * n, n);
             for (k = 0; k < n; k++) {
-                int q[4];
+                int q[4], src[4], f = i;
                 q[0] = corners[i][k];
                 q[1] = eid[cedges[i][k]];
                 q[2] = fid[i];
                 q[3] = eid[cedges[i][(k + n - 1) % n]];
-                if (k == 0) {
-                    mesh_set_face_verts(m, i, q, 4);
-                } else mesh_add_face(m, q, 4, i);
+                src[0] = k;
+                src[1] = n + k;
+                src[2] = 2 * n;
+                src[3] = n + (k + n - 1) % n;
+                if (k == 0) mesh_set_face_verts(m, i, q, 4);
+                else f = mesh_add_face(m, q, 4, i);
+                mesh_put_cattrs(m, f, &s, src);
             }
         }
     }

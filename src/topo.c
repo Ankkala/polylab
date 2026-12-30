@@ -141,10 +141,11 @@ int chains_from_edges(pl_arena *A, const int *pairs, int np, chain **out) {
 
 /* ------------------------------------------------------------------ editing helpers */
 
-/* Insert vertices (ordered from a to b) into edge a-b of every face using it, and into a loose
- * edge a-b. Edge flags of a-b carry over to every piece. */
-void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, int n) {
-    int f, k, i, total;
+/* Insert vertices (ordered from a to b, vertex t at the parameter ts[t] between them) into edge a-b
+ * of every face using it, and into a loose edge a-b. The faces keep their UVs and colors, the new
+ * corners between those at a and b. Edge flags of a-b carry over to every piece. */
+void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, const double *ts, int n) {
+    int f, k, i, t;
     uint32_t fl = mesh_edge_flags(m, a, b);
     for (f = 0; f < m->nf; f++) {
         int fn = m->fn[f];
@@ -152,20 +153,24 @@ void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, i
             int p = mesh_fv(m, f, k), q = mesh_fv(m, f, (k + 1) % fn);
             if ((p == a && q == b) || (p == b && q == a)) {
                 pl_mark mk = pl_arena_mark(A);
-                int *nv = PL_NEW(A, int, fn + n), j = 0;
+                int *nv = PL_NEW(A, int, fn + n), *src = PL_NEW(A, int, fn + n), j = 0, l2 = (k + 1) % fn;
+                cattrs s = mesh_save_cattrs(m, A, f);
                 for (i = 0; i < fn; i++) {
+                    src[j] = i;
                     nv[j++] = mesh_fv(m, f, i);
-                    if (i == k) {
-                        int t;
-                        for (t = 0; t < n; t++) nv[j++] = p == a ? vs[t] : vs[n - 1 - t];
+                    if (i != k) continue;
+                    for (t = 0; t < n; t++) {
+                        int u = p == a ? t : n - 1 - t;
+                        src[j] = fn + u;
+                        nv[j++] = vs[u];
                     }
                 }
-                total = j;
-                {
-                    uint32_t keep = m->fflags[f];
-                    mesh_set_face_verts(m, f, nv, total);
-                    (void)keep;
+                if (s.has || s.layers) {
+                    s = cattrs_grow(A, &s, fn + n);
+                    for (t = 0; t < n; t++) cattrs_lerp(&s, fn + t, p == a ? k : l2, p == a ? l2 : k, ts[t]);
                 }
+                mesh_set_face_verts(m, f, nv, fn + n);
+                if (s.has || s.layers) mesh_put_cattrs(m, f, &s, src);
                 pl_arena_reset(A, mk);
                 break;
             }
@@ -173,7 +178,7 @@ void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, i
     }
     for (i = 0; i < m->nw; i++)
         if ((m->wire[2 * i] == a && m->wire[2 * i + 1] == b) || (m->wire[2 * i] == b && m->wire[2 * i + 1] == a)) {
-            int t, prev = a;
+            int prev = a;
             /* replace in place by the first piece, append the rest */
             m->wire[2 * i] = a < vs[0] ? a : vs[0];
             m->wire[2 * i + 1] = a < vs[0] ? vs[0] : a;
@@ -186,7 +191,7 @@ void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, i
             break;
         }
     if (fl) {
-        int t, prev = a;
+        int prev = a;
         mesh_set_edge_flags(m, a, b, 0, fl);
         for (t = 0; t <= n; t++) {
             int nx = t < n ? vs[t] : b;
@@ -198,11 +203,13 @@ void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, i
 }
 
 /* Split face f along the diagonal between its corners ka and kb: f keeps corners ka..kb, the new
- * face (appended, same attributes) gets kb..ka. Returns the new face. */
+ * face (appended, same attributes) gets kb..ka, both with their corners' UVs and colors. Returns the
+ * new face. */
 int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) {
     int n = m->fn[f], i, n1, n2, nf;
     pl_mark mk = pl_arena_mark(A);
-    int *p1 = PL_NEW(A, int, n + 1), *p2 = PL_NEW(A, int, n + 1);
+    int *p1 = PL_NEW(A, int, n + 1), *p2 = PL_NEW(A, int, n + 1), *src = PL_NEW(A, int, n + 1);
+    cattrs s = mesh_save_cattrs(m, A, f);
     n1 = 0;
     for (i = ka;; i = (i + 1) % n) {
         p1[n1++] = mesh_fv(m, f, i);
@@ -215,6 +222,10 @@ int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) {
     }
     nf = mesh_add_face(m, p2, n2, f);
     mesh_set_face_verts(m, f, p1, n1);
+    for (i = 0; i < n1; i++) src[i] = (ka + i) % n;
+    mesh_put_cattrs(m, f, &s, src);
+    for (i = 0; i < n2; i++) src[i] = (kb + i) % n;
+    mesh_put_cattrs(m, nf, &s, src);
     pl_arena_reset(A, mk);
     return nf;
 }
@@ -240,11 +251,12 @@ void mesh_remap_verts(mesh *m, pl_arena *A, const int *target) {
     }
     for (f = 0; f < m->nf; f++) {
         int n = m->fn[f], j = 0, changed = 0;
-        int *nv = PL_NEW(A, int, n + 1);
+        int *nv = PL_NEW(A, int, n + 1), *src = PL_NEW(A, int, n + 1);
         for (k = 0; k < n; k++) {
             int v = target[mesh_fv(m, f, k)];
             if (v != mesh_fv(m, f, k)) changed = 1;
             if (j > 0 && nv[j - 1] == v) continue;
+            src[j] = k;
             nv[j++] = v;
         }
         while (j > 1 && nv[j - 1] == nv[0]) j--;
@@ -253,7 +265,11 @@ void mesh_remap_verts(mesh *m, pl_arena *A, const int *target) {
         else if (j == n) {
             memcpy(m->cv + m->fc[f], nv, sizeof(int) * (size_t)n);
             mesh_touch(m);
-        } else mesh_set_face_verts(m, f, nv, j);
+        } else {
+            cattrs s = mesh_save_cattrs(m, A, f);
+            mesh_set_face_verts(m, f, nv, j);
+            mesh_put_cattrs(m, f, &s, src);
+        }
     }
     for (i = 0; i < m->nw; i++) {
         int a = target[m->wire[2 * i]], b = target[m->wire[2 * i + 1]];
@@ -391,11 +407,13 @@ static ivec detach_region(pl_ctx *c, const int *faces, int n, int *map) {
     for (i = 0; i < n; i++) {
         int f = faces[i], fn = m->fn[f];
         int *nv = PL_NEW(A, int, fn);
+        cattrs s = mesh_save_cattrs(m, A, f);
         for (k = 0; k < fn; k++) {
             int v = mesh_fv(m, f, k);
             nv[k] = map[v] >= 0 ? map[v] : v;
         }
         mesh_set_face_verts(m, f, nv, fn);
+        mesh_put_cattrs(m, f, &s, NULL); /* the same corners, moved */
     }
     for (i = 0; i < nb; i++) {
         int q[4];
@@ -866,8 +884,7 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
     int nf0 = m->nf, f, k, *pairs = PL_NEW(A, int, 2 * nf0 + 2), np = 0;
     for (k = 0; k < vs.n; k++) in[vs.a[k]] = 1;
     for (f = 0; f < nf0; f++) {
-        int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0, nf, j, *src;
-        cattrs s;
+        int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0;
         for (k = 0; k < n; k++)
             if (in[mesh_fv(m, f, k)]) {
                 if (cnt == 0) k1 = k;
@@ -877,16 +894,10 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
         if (cnt < 2) continue;
         if (cnt > 2) pl_fail(c, "topology", "a face has %d selected corners: connect splits a face between exactly two", cnt);
         if (k2 - k1 == 1 || (k1 == 0 && k2 == n - 1)) continue; /* already an edge */
-        s = mesh_save_cattrs(m, A, f);
-        src = PL_NEW(A, int, n + 1);
         pairs[2 * np] = mesh_fv(m, f, k1);
         pairs[2 * np + 1] = mesh_fv(m, f, k2);
         np++;
-        nf = mesh_split_face(m, A, f, k1, k2); /* f: corners k1 .. k2; nf: k2 .. k1 */
-        for (j = 0; j < m->fn[f]; j++) src[j] = k1 + j;
-        mesh_put_cattrs(m, f, &s, src);
-        for (j = 0; j < m->fn[nf]; j++) src[j] = (k2 + j) % n;
-        mesh_put_cattrs(m, nf, &s, src);
+        mesh_split_face(m, A, f, k1, k2); /* f: corners k1 .. k2; the new face: k2 .. k1 */
     }
     if (!np) pl_fail(c, "topology", "no face has two selected corners that aren't neighbours");
     sel_edges(m, A, pairs, np);
@@ -1012,33 +1023,6 @@ void op_rotate_edge(pl_ctx *c, const value *a, const uint8_t *g) {
     sel_edges(m, A, out, np);
 }
 
-/* A face's saved corner attributes with one corner more, number n: the mean of the others. */
-static cattrs with_mean_corner(pl_arena *A, const cattrs *s) {
-    cattrs t = *s;
-    int n = s->n, k, j, l;
-    t.n = n + 1;
-    t.uv = PL_NEW(A, double, 2 * t.n);
-    t.col = PL_NEW(A, double, 4 * t.n);
-    t.luv = PL_NEW(A, double, 2 * t.n * (s->nuvl > 1 ? s->nuvl : 1));
-    for (j = 0; j < 2; j++) {
-        double sum = 0;
-        for (k = 0; k < n; k++) sum += t.uv[2 * k + j] = s->uv[2 * k + j];
-        t.uv[2 * n + j] = sum / n;
-    }
-    for (j = 0; j < 4; j++) {
-        double sum = 0;
-        for (k = 0; k < n; k++) sum += t.col[4 * k + j] = s->col[4 * k + j];
-        t.col[4 * n + j] = sum / n;
-    }
-    for (l = 1; l < s->nuvl; l++)
-        for (j = 0; j < 2; j++) {
-            double sum = 0;
-            for (k = 0; k < n; k++) sum += t.luv[2 * t.n * l + 2 * k + j] = s->luv[2 * n * l + 2 * k + j];
-            t.luv[2 * t.n * l + 2 * n + j] = sum / n;
-        }
-    return t;
-}
-
 void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
@@ -1049,8 +1033,9 @@ void op_poke(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) {
         int f = fs.a[i], n = m->fn[f], ctr, nf;
         int *vs = PL_NEW(A, int, n), tri[3], src[3];
-        cattrs s = mesh_save_cattrs(m, A, f), with = with_mean_corner(A, &s);
+        cattrs s = mesh_save_cattrs(m, A, f), with = cattrs_grow(A, &s, n + 1);
         v3 p = v3_add(mesh_face_center(m, f), v3_scale(mesh_face_normal(m, f), off));
+        cattrs_mean(&with, n, n);
         memcpy(vs, mesh_fverts(m, f), sizeof(int) * (size_t)n);
         ctr = mesh_add_vert(m, p);
         for (k = 1; k < n; k++) {

@@ -167,14 +167,16 @@ A chain is its list of vertices in walk order.
 
 ### 2.7 Insert vertices into an edge
 
-**InsertVerts(a, b, V)** inserts the vertices `V = [v0, …, vn-1]` (n ≥ 1, ordered from a toward b)
-into the edge a–b:
+**InsertVerts(a, b, V)** inserts the vertices `V = [v0, …, vn-1]` (n ≥ 1, ordered from a toward b,
+v_i at `lerp(P(a), P(b), t_i)`) into the edge a–b:
 
 1. Let F be the edge attribute flags of (a, b).
 2. For each face, ascending, find the first corner k with `{fv(f, k), fv(f, k + 1)} = {a, b}`. If
    there is one, the face's corner list becomes the old list with V inserted after corner k: in
-   the order v0 … vn-1 if `fv(f, k) = a`, else reversed. The face keeps its index and attributes;
-   *has-UV* is cleared.
+   the order v0 … vn-1 if `fv(f, k) = a`, else reversed. The face keeps its index, its attributes
+   and its mapping: if it has UVs, each corner keeps its own and the corner at v_i gets
+   `lerp(uv_a, uv_b, t_i)`, with uv_a and uv_b the face's at a and b (so do its UVs in every other
+   layer it has, and its colors). Its picture stays where it was.
 3. The first loose edge equal to (a, b) becomes `(min(a, v0), max(a, v0))` in place, and the
    loose edges `v0–v1, …, vn-1–b` are appended in that order (each skipped if an equal loose edge
    already exists).
@@ -185,7 +187,8 @@ into the edge a–b:
 
 **SplitFace(f, ka, kb)** splits face f (n corners) along the diagonal between its corners ka and
 kb. The new face, corners `kb, kb+1, …, ka` (indices mod n), is appended with template f. Then
-f's corner list becomes corners `ka, ka+1, …, kb`. Both have *has-UV* cleared.
+f's corner list becomes corners `ka, ka+1, …, kb`. If f has UVs, both faces keep those of their
+corners, and *has-UV*.
 
 ### 2.9 Merge vertices
 
@@ -198,7 +201,8 @@ its target:
    kept one; then, while more than one corner is kept and the last equals the first, drop the
    last. If no corner's vertex changed, the face is left as it was. Otherwise: fewer than 3
    corners left: the face is deleted; exactly as many corners as before: the mapped list is
-   written in place and *has-UV* is kept; else the corner list is replaced (*has-UV* cleared).
+   written in place; else the corner list is replaced. Either way each kept corner keeps its UVs,
+   and the face its *has-UV*.
 3. Each loose edge is mapped through T and stored with the lower vertex first; a loose edge whose
    ends map to the same vertex is deleted. Duplicates are kept.
 4. When the selection kind is *vert*, every selected v with `T(v) ≠ v` makes `T(v)` selected.
@@ -1236,7 +1240,7 @@ L = need faces.
       loose edge, or is used by a face not in R. For each face of R in order and each corner in
       order, a vertex that needs a copy and has none yet gets one: a new vertex at the same
       position. Each face of R then has its corners replaced by their copies where they exist
-      (*has-UV* cleared). For each edge `(a, b, f)` of B in order, append the **side face**
+      (they keep their UVs, and *has-UV* and *fan*). For each edge `(a, b, f)` of B in order, append the **side face**
       `[a, b, copy(b), copy(a)]` with template f.
    4. **Move**: each vertex used by R's faces (in face order, then corner order, each once):
       `P + amount` for a vector amount; `P + D(s) * amount` when D exists, where s is the vertex
@@ -1383,7 +1387,8 @@ a face of L is not a quad.
    points to unselected faces and loose edges on those edges.
 4. For each face f of L in order, for j = 0 … n-1 (outer), i = 0 … n-1 (inner), the quad
    `[G(i,j), G(i+1,j), G(i+1,j+1), G(i,j+1)]`: the first replaces f's corners, the others are
-   appended with template f.
+   appended with template f. If f has UVs, the quads keep its mapping: the corner at `G(i, j)` gets
+   what its point is computed from, with f's UVs at q0 … q3 in place of p0 … p3.
 
 The selection becomes the faces of L and all new faces. No groups.
 
@@ -1763,9 +1768,8 @@ choose the diagonal a quad is split along, or to cut a polygon in two. L = need 
 face f that existed before the step, ascending: let its selected corners be those whose vertex is
 in L. With fewer than two, f is skipped; with more than two, the step fails with `topology`. With
 two, k1 < k2: skipped if they are neighbours (`k2 - k1 = 1`, or `k1 = 0` and `k2` is the last
-corner); otherwise SplitFace(f, k1, k2) (2.8), and when f has UVs both faces keep them: f's corners
-`k1 … k2` and the new face's `k2 … k1` take f's UV pairs of those corners, and both have
-*has-UV*. Fails with `topology` if no face was split.
+corner); otherwise SplitFace(f, k1, k2) (2.8), both faces keeping f's mapping. Fails with `topology`
+if no face was split.
 
 The selection becomes (edge kind) the new edges `(v(k1), v(k2))`.
 
@@ -1984,7 +1988,9 @@ model order; F an affected face, E an edge of an affected face, v a vertex of an
    an affected face: remove its flags from (a, b) and OR them into (a, EP) and (EP, b).
 6. For each affected face F ascending, with corners `c0 … c(n-1)` and `E_k` the edge from `c_k` to
    `c_(k+1)`: the quads `[c_k, EP(E_k), FP(F), EP(E_(k-1))]` for k = 0 … n-1 (indices mod n);
-   k = 0 replaces F's corners, the others are appended with template F.
+   k = 0 replaces F's corners, the others are appended with template F. If F has UVs, the quads keep
+   its mapping, laid evenly: `c_k` has F's UVs there, `EP(E_k)` the `lerp` at 0.5 of those at `c_k` and
+   `c_(k+1)`, `FP(F)` the mean of all F's (their sum in corner order, divided by n).
 7. CleanLoose.
 
 ### twist, taper, bend

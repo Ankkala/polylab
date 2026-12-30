@@ -127,6 +127,8 @@ write the images. The tools do this for our own workflow.
   places faces on a pixel rectangle.
 - **Unique layouts for baking**: `uv.unwrap` (angle-based charts, packed at one texel
   density) and `uv.pack`.
+- **Cutting keeps the mapping.** A point cut into an edge gets the UVs (and colors) between its ends',
+  so a surface can be mapped while it is simple and shaped afterwards, as in Blender.
 - **Shared texture space.** Mirror, array and duplicate keep UVs, so model-half-then-mirror
   shares texels naturally. `uv.mirror` copies UVs from mirror-image faces after the fact.
   `uv.pack` treats islands with identical UVs as instances of one placement, so repacking
