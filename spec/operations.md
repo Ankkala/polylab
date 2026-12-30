@@ -1852,9 +1852,9 @@ Cuts faces along lines drawn on them from point to point, as an editor's knife d
 point is a corner of a face, a point on an edge, which gets a corner there, or a point inside a face, where
 the line bends. From one to the next it runs straight across as many faces as there are, and every face it
 lies on is cut, whichever part it is of: a line runs on from a wall to the roof laid on it, and cuts both
-sides of a card. The lines can be drawn in any order, and a line may end inside a face where another goes on,
-or come back to where it was: an outline drawn as one line, over a grid if need be, and others from its
-corners to the edges round it.
+sides of a card. The lines can be drawn in any order. They may cross, and a line may end inside a face where
+another goes on or passes, or come back to where it was: an outline drawn as one line, over a grid if need be,
+and others from it to the edges round it.
 
 The *candidates* are all faces, or with `selected: true` need faces, and the faces cut from them. Point p
 is **on** face f at its first corner within 0.001 of p in every coordinate, or else on the edge of f with the
@@ -1870,8 +1870,10 @@ in the same **place** if `len2(q - p) <= 0.001²`. Every line is cut in the orde
    way, until a candidate has both or no edge is met.
 1. Its stretches run from each point p on a candidate to the next one, q, by way of the points M between
    them, which are on none, each cut before the next is looked for. Fails with `topology` if p and q are in the
-   same place and M is empty. If they are and M isn't, that part of the line **waits**, and so do the parts before
-   its first point on a candidate and after its last: a *piece* for each two points in a row, in order.
+   same place and M is empty. With points in M the stretch **waits** if p and q are in the same place, if it meets
+   itself (one of its parts meets another, not the one before or after it, 2, with `(1 - s) * len(d1) > 0.001`)
+   or if no candidate has it (3); and so do the parts of the line before its first point on a candidate and after
+   its last: a *piece* for each two points in a row, in order.
 2. The line from p towards q **meets** an edge (a, b) with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`,
    `n = cross(d1, d2)`, `s = dot(cross(r, d2), n) / len2(n)`, `t = dot(cross(r, d1), n) / len2(n)` and
    `e = 0.001 / len(d2)` if `len2(n) > 1e-12 * len2(d1) * len2(d2)`, `s * len(d1) > 0.001`, `s <= 1`,
@@ -1888,12 +1890,16 @@ in the same **place** if `len2(q - p) <= 0.001²`. Every line is cut in the orde
    `t = dot(p - P(a), P(b) - P(a)) / len2(P(b) - P(a))`, so that every face with that edge gets the corner; then a new
    vertex for each point of M is appended; then SplitFaceBy(f, p's corner, q's, M, Q) (2.8), the lower corner
    first when M is empty. Q is the face f was cut from, as it was before the step.
-4. If no candidate has the line: with points in M the step fails with `topology`. Without, it **crosses** an
+4. If no candidate has the line: with points in M (a way's, 5) the step fails with `topology`. Without, it **crosses** an
    edge on the way: of the edges (a, b) that it meets, over the candidates f that p is on, ascending, and their
    edges in corner order, but for those that p is on, the one with the smallest s, the first of equals. Fails
    with `topology` if there is none: the line leaves the faces. It crosses at `x = P(a)` if `t <= e`, `P(b)` if
    `t >= 1 - e`, else `lerp(P(a), P(b), t)`: Cut(p, x, []), and the rest from x to q in the same way.
-5. When all lines are through, the waiting pieces are cut, a **way** at a time, until none is left. A way is a
+5. When all lines are through, the waiting pieces are cut, a **way** at a time, until none is left. Before each
+   way they are split where they meet edges and each other: for each piece (u, w) in order, of the edges of the
+   candidates, ascending, in corner order, and then the other pieces, in order, that the line from u towards w
+   meets (2) with `(1 - s) * len(d1) > 0.001`, the one with the smallest s, the first of equals, gives the point x
+   where it is crossed (4). The piece becomes (u, x), and (x, w) comes after it and is the next one. A way is a
    stretch from an end p of a piece on a candidate, along it and other pieces, each from where the one before
    ends to its other end, to the first end q on a candidate, in another place than p. It starts at the first
    piece's end, its first before its second, in the pieces' order, that has a way, and is the one found first when

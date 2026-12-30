@@ -1022,7 +1022,6 @@ static void knife_between(knife *k, v3 u, v3 w, v3 **pt, int *n, int *cap) {
     }
 }
 
-
 /* Cuts the line from p to q, both on borders, by way of the n points mid inside a face, or, without
  * any, straight on across as many faces as there are. */
 static void knife_stretch(knife *k, v3 p, v3 q, const v3 *mid, int n) {
@@ -1043,6 +1042,49 @@ static void knife_leave(knife *k, const v3 *pt, int a, int b) {
         k->left[2 * k->nleft] = pt[a];
         k->left[2 * k->nleft++ + 1] = pt[a + 1];
     }
+}
+
+/* Whether the line from u to w meets the one from a to b, before its own end: nearer than at *s? Then
+ * *s is where, and *x the point. */
+static int knife_nearer(v3 u, v3 w, v3 a, v3 b, double *s, v3 *x) {
+    v3 d1 = v3_sub(w, u);
+    double len = v3_len(d1), at, t, tol = KNIFE_TOL / v3_dist(a, b);
+    if (!knife_meets(u, d1, len, a, b, &at, &t) || (1 - at) * len <= KNIFE_TOL || at >= *s) return 0;
+    *s = at;
+    *x = t <= tol ? a : t >= 1 - tol ? b : v3_lerp(a, b, t);
+    return 1;
+}
+
+/* Splits the waiting pieces where they meet edges and each other. */
+static void knife_split(knife *k) {
+    mesh *m = &k->c->m;
+    int e, f, i, j;
+    for (e = 0; e < k->nleft; e++) {
+        v3 u = k->left[2 * e], w = k->left[2 * e + 1], x = u;
+        double s = 1;
+        for (f = 0; f < m->nf; f++)
+            for (i = 0; k->cand.a[f] && i < m->fn[f]; i++)
+                knife_nearer(u, w, m->co[mesh_fv(m, f, i)], m->co[mesh_fv(m, f, (i + 1) % m->fn[f])], &s, &x);
+        for (i = 0; i < k->nleft; i++)
+            if (i != e) knife_nearer(u, w, k->left[2 * i], k->left[2 * i + 1], &s, &x);
+        if (s >= 1) continue;
+        PL_ARENA_RESERVE(&k->c->scratch, v3, k->left, k->capleft, 2 * k->nleft + 2);
+        for (j = 2 * k->nleft - 1; j > 2 * e; j--) k->left[j + 2] = k->left[j];
+        k->left[2 * e + 1] = k->left[2 * e + 2] = x;
+        k->nleft++;
+    }
+}
+
+/* Whether the line through the n points pt meets itself on its way. */
+static int knife_knot(const v3 *pt, int n) {
+    int i, j;
+    for (i = 0; i + 1 < n; i++)
+        for (j = 0; j + 1 < n; j++) {
+            double s = 1;
+            v3 x;
+            if ((j < i - 1 || j > i + 1) && knife_nearer(pt[i], pt[i + 1], pt[j], pt[j + 1], &s, &x)) return 1;
+        }
+    return 0;
 }
 
 /* Cuts along the first way the waiting pieces make from a place on a border to another: from the first
@@ -1129,13 +1171,18 @@ void op_knife(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         for (i = 0; i < n; i++) {
             if (!knife_anywhere(&k, pt[i])) continue;
-            if (last < 0 || (i > last + 1 && knife_same(pt[last], pt[i]))) knife_leave(&k, pt, last < 0 ? 0 : last, i);
-            else knife_stretch(&k, pt[last], pt[i], pt + last + 1, i - last - 1);
+            if (last < 0 || (i > last + 1 && (knife_same(pt[last], pt[i]) || knife_knot(pt + last, i - last + 1)))) knife_leave(&k, pt, last < 0 ? 0 : last, i);
+            else if (i == last + 1) knife_stretch(&k, pt[last], pt[i], NULL, 0);
+            /* no face has it all: it crosses what was cut since */
+            else if (!knife_cut(&k, pt[last], pt[i], pt + last + 1, i - last - 1)) knife_leave(&k, pt, last, i);
             last = i;
         }
         knife_leave(&k, pt, last < 0 ? 0 : last, n - 1);
     }
-    while (k.nleft > 0) knife_join(&k);
+    while (k.nleft > 0) {
+        knife_split(&k);
+        knife_join(&k);
+    }
     if (!k.seg.n) pl_fail(c, "topology", "the lines run along edges: there is nothing to cut");
     sel_edges(m, A, k.seg.a, k.seg.n / 2);
 }

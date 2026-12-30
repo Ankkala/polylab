@@ -1759,6 +1759,10 @@ int main(void) {
     expect_ok("knife: in from a corner and round", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]], [[1, 1, 0], [2, 2, 0]]]\n", 7, 3);
     expect_ok("knife: two lines that meet inside a face", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 2, 0]]]\n", 7, 2);
     expect_ok("knife: a line from inside, on across the edge", "plob3d 0.1\nadd.grid size: 4, divisions: 2\nknife [[[-1, -1, 0], [0, -1, 0], [2, 0, 0]], [[-2, -2, 0], [-1, -1, 0]]]\n", 11, 6);
+    expect_ok("knife: lines that cross", "plob3d 0.1\nadd.plane size: 6\nknife [[[-3, 0, 0], [0, 1, 0], [3, 0, 0]], [[-3, 1, 0], [0, 0, 0], [3, 1, 0]]]\n", 12, 5);
+    expect_ok("knife: an outline and a line through it", "plob3d 0.1\nadd.plane size: 6\nknife [[[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]], [[-3, 0, 0], [3, 0.5, 0]]]\n", 12, 4);
+    expect_ok("knife: a line that ends on another's middle", "plob3d 0.1\nadd.plane size: 6\nknife [[[-3, 0, 0], [-1, 1, 0], [1, 1, 0], [3, 0, 0]], [[0, 1, 0], [0.5, 2, 0], [0, 3, 0]]]\n", 11, 3);
+    expect_error("knife: a line that crosses itself once", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [1, 0, 0], [1, 2, 0], [-1, 2, 0], [-1, -3, 0]]\n", "topology", 3);
     expect_error("knife: an outline with one line to it", "plob3d 0.1\nadd.plane size: 4\nknife [[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
     expect_error("knife: an outline by itself", "plob3d 0.1\nadd.plane size: 4\nknife [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
     expect_error("knife: a line from inside a face", "plob3d 0.1\nadd.plane size: 2\nknife [[0, 0, 0], [1, 0, 0]]\n", "topology", 3);
