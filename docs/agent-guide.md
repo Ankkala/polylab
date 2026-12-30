@@ -17,7 +17,8 @@ and `plob ops NAME` prints any operation's options.
 4. On an error, `plob render` shows the state before the failing step (or the found elements for
    a failed `expect:`) with the error underneath. `plob render model.plob --at 12 --focus`
    shows the state after step 12, zoomed onto its selection.
-5. `plob check model.plob` lists diagnostics with line numbers. It exits non-zero on errors.
+5. `plob check model.plob` lists what is wrong with the finished model, with line numbers. It exits non-zero
+   on errors. A warning a later step resolved isn't listed (`--resolved` does).
 6. When it's done, `plob unused model.plob` lists the steps it would be the same without: painted
    or mapped again later, a tag its faces have already, a selection nothing uses. Take them out,
    but for steps that do nothing only with today's constants (`align z: H + 1` on what stands
@@ -384,7 +385,8 @@ object 'wheel', import: 'props/cart.plob#wheel'                          # one o
 | `reference` | the model a step imports or places has an error: the message gives its file and line |
 | `topology` | the operation can't work on this selection (e.g. a loop cut whose ring leaves the plane: use `near:` or `selected: true`) |
 | `non-manifold-edge`, `flipped`, `zero-area` | the step broke the mesh. Undo the idea or change the selection. |
-| `non-planar`, `coincident`, `bowtie`, `inverted` | warnings: usually a sign of a wrong pivot or a fold. `allow 'code'` silences one on purpose. |
+| `non-planar`, `coincident`, `bowtie`, `inverted`, `self-intersection` | warnings: usually a sign of a wrong pivot or a fold. `allow 'code'` silences one on purpose. |
+| `overlap` | a warning: faces lie over others in the same plane and flicker (z-fighting). Move one a millimeter off, or cut the lower one away. The same triangle twice doesn't count, such as a glow made with `duplicate` |
 | `bake-untextured` | faces of the bake's source are in a textured material whose texture the bake can't use (no UVs, or a texture without a file, such as a bake target), so they bake as the plain material color: white by default. Usually the detail object kept the low object's materials: give it its own. |
 | `asymmetric` | with mirror editing on, a transform moved vertices that have no mirror image: the mesh isn't symmetric there, so they moved alone. Turn it off for asymmetric parts. |
 | `boundary` | open edges. That's fine for cards and planes, but with `expect closed: true` it's a warning. |

@@ -1739,6 +1739,69 @@ static void test_references(void) {
     plob_program_free(p);
 }
 
+/* Warnings belong to the step that brings them, last while what they are about does, and are marked
+ * once it's gone, whichever object they are in: {code, step, resolved, elements, object}. */
+static void test_warnings(void) {
+    static const struct {
+        const char *what, *src;
+        struct {
+            const char *code;
+            int step, transient, nelems, object;
+        } d[4];
+    } cases[] = {
+        {"a plane on another", "add.plane size: 2\nadd.plane\n", {{"overlap", 2, 0, 2, 0}}},
+        {"moved off again", "add.plane size: 2\nadd.plane\nmove z: 0.01\n", {{"overlap", 2, 1, 2, 0}}},
+        {"closer than a tenth of a millimeter", "add.plane size: 2\nadd.plane at: [0, 0, 0.00005]\n", {{"overlap", 2, 0, 2, 0}}},
+        {"beside it", "add.plane\nadd.plane at: [1, 0, 0]\n", {{0}}},
+        {"a sliver of it", "add.plane\nadd.plane at: [0.99995, 0, 0]\n", {{0}}},
+        {"facing the other way", "add.plane size: 2\nadd.plane\nflip\n", {{"overlap", 2, 1, 2, 0}}},
+        {"the same triangles", "add.plane\nduplicate\n", {{0}}},
+        {"a box flush in another's side", "add.cube size: 2\nadd.cube at: [0.5, 0, 0]\n", {{"overlap", 2, 0, 2, 0}}},
+        {"cut, it is the same overlap", "add.plane size: 2\nadd.plane\nbisect x: 0.2\n", {{"overlap", 2, 0, 3, 0}}},
+        {"another corner first, too", "add.plane size: 2\nadd.plane\nfan corner: 1\nfan corner: 2\n", {{"overlap", 2, 0, 2, 0}}},
+        {"another object's", "object 'a'\nadd.plane size: 2\nobject 'b'\nadd.plane\nobject 'a'\nselect.none\n", {{"overlap", 4, 0, 1, 0}}},
+        {"another object's, moved off", "object 'a'\nadd.plane size: 2\nobject 'b'\nadd.plane\nobject 'a'\nmove z: 1\n", {{"overlap", 4, 1, 1, 1}}},
+        {"a bake source's", "object 'a'\nadd.plane size: 2\nobject 'b', export: false\nadd.plane\n", {{0}}},
+        {"boxes through each other are parts", "add.cube\nadd.cube at: [0.5, 0.5, 0.5]\n", {{0}}},
+        {"a part through itself", "add.grid divisions: 3\nselect.faces near: [0.4, 0, 0]\nextrude [-0.6, 0, 0.3]\nselect.faces near: [-0.4, 0, 0]\nextrude [0.6, 0.1, 0.3]\n",
+         {{"self-intersection", 5, 0, 6, 0}}},
+        {"and taken away", "add.grid divisions: 3\nselect.faces near: [0.4, 0, 0]\nextrude [-0.6, 0, 0.3]\nselect.faces near: [-0.4, 0, 0]\nextrude [0.6, 0.1, 0.3]\nselect.all\ndelete\nadd.cube\n",
+         {{"self-intersection", 5, 1, 6, 0}}},
+        {"a fold in the first of two objects", "object 'a'\nadd.cube\ndrag [-0.5, -0.5, 0.5], [-0.5, -0.5, 1.5]\nobject 'b'\nadd.cube at: [5, 0, 0]\n", {{"non-planar", 3, 0, 1, 0}}},
+        {"back at it, not told again", "object 'a'\nadd.cube\ndrag [-0.5, -0.5, 0.5], [-0.5, -0.5, 1.5]\nobject 'b'\nadd.cube at: [5, 0, 0]\nobject 'a'\nselect.none\n",
+         {{"non-planar", 3, 0, 1, 0}}},
+        {"a copy has it too", "object 'a'\nadd.cube\ndrag [-0.5, -0.5, 0.5], [-0.5, -0.5, 1.5]\nobject 'b', from: 'a'\nmove x: 5\n",
+         {{"non-planar", 3, 0, 1, 0}, {"non-planar", 4, 1, 1, 1}, {"non-planar", 5, 0, 1, 1}}},
+        {"allowed", "allow 'overlap'\nadd.plane size: 2\nadd.plane\n", {{0}}},
+    };
+    int i, k, n;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        char src[600];
+        plob_program *p;
+        plob_result *r;
+        int bad;
+        snprintf(src, sizeof src, "plob3d 0.1\n%s", cases[i].src);
+        r = run(src, &p);
+        bad = !plob_result_ok(r);
+        for (k = n = 0; k < plob_result_diag_count(r); k++) {
+            const plob_diag *d = plob_result_diag(r, k);
+            if (d->severity != PLOB_WARNING) continue;
+            if (n == 4 || !cases[i].d[n].code || strcmp(d->code, cases[i].d[n].code) != 0 || d->step != cases[i].d[n].step ||
+                d->transient != cases[i].d[n].transient || d->nelems != cases[i].d[n].nelems || d->object != cases[i].d[n].object) {
+                printf("  [%s] step %d, resolved %d, %d elements of object %d\n", d->code, d->step, d->transient, d->nelems, d->object);
+                bad = 1;
+            }
+            if (n < 4) n++;
+        }
+        if (bad || (n < 4 && cases[i].d[n].code)) {
+            printf("FAIL warnings, %s: ok %d, %d of them\n", cases[i].what, plob_result_ok(r), n);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+}
+
 int main(void) {
     test_references();
     test_material_files();
@@ -1754,6 +1817,7 @@ int main(void) {
     test_each();
     test_cuts_keep_mapping();
     test_uv_shorthands();
+    test_warnings();
     test_uv_snap();
     test_poke_uvs();
     test_primitive_material();

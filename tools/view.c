@@ -253,7 +253,7 @@ static void build_scene(plob_result *r, int all, const texset *ts, rn_scene *sc,
         const plob_diag *d = plob_result_diag(r, i);
         uint32_t fl = d->severity == PLOB_ERROR ? RN_ERROR : d->severity == PLOB_WARNING ? RN_WARNING : 0;
         if (!fl || d->transient) continue;
-        for (k = 0; k < d->nelems; k++) {
+        for (k = 0; k < d->nelems && d->object == cur; k++) {
             if (d->kind == PLOB_FACE && d->elems[k] < m.nfaces) fflag[d->elems[k]] |= (uint8_t)fl;
             else if (d->kind == PLOB_EDGE && d->elems[2 * k] < m.nverts && d->elems[2 * k + 1] < m.nverts)
                 add_line(sb, m.positions + 3 * d->elems[2 * k], m.positions + 3 * d->elems[2 * k + 1],

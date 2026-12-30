@@ -59,7 +59,9 @@ typedef struct plob_diag {
     const int *elems;      /* kind == PLOB_EDGE: 2 * nelems ints */
     int has_at;
     double at[3];          /* a representative position */
-    int transient;         /* warnings: a later step resolved it */
+    int transient;         /* warnings: a later step resolved it. One that lasts to the end of the run lists
+                            * its elements as they are then */
+    int object;            /* the object the elements are of (its index), or -1 */
     const char *file;      /* id of the file it belongs to (the name given to plob_load for the root) */
 } plob_diag;
 

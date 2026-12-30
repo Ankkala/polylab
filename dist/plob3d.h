@@ -69,7 +69,9 @@ typedef struct plob_diag {
     const int *elems;      /* kind == PLOB_EDGE: 2 * nelems ints */
     int has_at;
     double at[3];          /* a representative position */
-    int transient;         /* warnings: a later step resolved it */
+    int transient;         /* warnings: a later step resolved it. One that lasts to the end of the run lists
+                            * its elements as they are then */
+    int object;            /* the object the elements are of (its index), or -1 */
     const char *file;      /* id of the file it belongs to (the name given to plob_load for the root) */
 } plob_diag;
 
@@ -1196,6 +1198,10 @@ typedef struct pl_object {
     int *pncomp;
     double *pvals;
     plob_result *ref;
+    /* validation: the keys of its issues when it was last checked (sorted), but the overlaps' */
+    uint64_t *vkeys;
+    int (*velems)[2];     /* and what they are of: an element, or an edge's two vertices */
+    int nvkeys, capvkeys, capvelems;
 } pl_object;
 
 
@@ -1232,8 +1238,23 @@ typedef struct group {
 
 struct wdiag {
     int diag, n;
+    int obj;        /* the object checked */
+    int overlap;    /* its keys are overlaps' */
     uint64_t *keys;
 };
+
+/* An overlap there is: its key, and the objects of the two faces (validate.c). */
+typedef struct overlap_key {
+    uint64_t key;
+    int a, b;
+    int face;       /* a's */
+    int region;     /* where, an index into pl_ctx.regions, or -1 */
+} overlap_key;
+/* The piece of a plane two triangles share. */
+typedef struct region {
+    int n;
+    v3 p[8], normal;
+} region;
 
 typedef struct pl_ctx {
     jmp_buf jb;
@@ -1296,16 +1317,21 @@ typedef struct pl_ctx {
     plob_diag *diags;
     int nerrors;
 
-    /* validation: issue keys after the previous step (sorted), to report only new issues, and the
-     * keys behind each warning so warnings that later steps resolved can be marked transient */
-    uint64_t *vkeys;
-    int nvkeys, capvkeys;
+    /* validation: the overlaps there are now, and the keys behind each warning so warnings that
+     * later steps resolved can be marked transient. Each object has its other issues' keys. */
+    overlap_key *overlaps;
+    int noverlaps, capoverlaps;
+    region *regions; /* malloc'd */
+    int nregions;
     struct wdiag *wdiags;
     int nwdiags, capwdiags;
     /* the mesh as it was last checked after a step, in one block, or NULL: most steps select, tag,
      * paint or map, and leave the checks nothing new to find (validate.c) */
     unsigned char *checked;
-    size_t nchecked, capchecked;
+    size_t capchecked;
+    int checked_obj;      /* whose mesh it was */
+    uint8_t *touching;    /* its faces that crossed or overlapped others, malloc'd */
+    int *old_island;      /* its vertices' parts, malloc'd */
 } pl_ctx;
 
 PLOB_INTERNAL void pl_fail(pl_ctx *c, const char *code, const char *fmt, ...) PL_NORETURN PL_PRINTF(3, 4);
@@ -1420,9 +1446,20 @@ PLOB_INTERNAL int av_axis(const value *v); /* 'x' 'y' 'z' -> 0 1 2 */
 /* ------------------------------------------------------------------ operations (ops_*.c) */
 
 PLOB_INTERNAL void validate_mesh(pl_ctx *c, int final);
+PLOB_INTERNAL void resolve_warnings(pl_ctx *c); /* at the end: mark those whose issues are gone */
 PLOB_INTERNAL int mesh_find_regions(mesh *m, pl_arena *A, const int *faces, int n, int **region_of);
 PLOB_INTERNAL int mesh_islands(mesh *m, pl_arena *A, int **island_of_vert);
-PLOB_INTERNAL int find_self_intersections(mesh *m, pl_arena *A, uint8_t *face_flag);
+/* Two faces that overlap in one plane: objects (c->objs) and faces, a's before b's. */
+typedef struct face_pair {
+    int oa, fa, ob, fb;
+    int ta, tb;     /* the triangles, in the order they were looked at */
+} face_pair;
+/* The current object's faces that cross others of their part (flagged in crossing), and the pairs
+ * of its faces with each other's and other exported objects' that overlap: *pairs, in scratch.
+ * Only pairs with one of the faces in `asked` (NULL: all) are looked for. With MAX_REGIONS pairs or
+ * fewer, *where has the piece each pair shares, else it is NULL. */
+#define MAX_REGIONS 1000
+PLOB_INTERNAL int find_contacts(pl_ctx *c, const uint8_t *asked, uint8_t *crossing, face_pair **pairs, region **where);
 PLOB_INTERNAL int find_clash(mesh *m, pl_arena *A, int tag_a, int tag_b, v3 *at);
 
 /* Topology walkers (walk.c) */
@@ -6460,6 +6497,7 @@ static plob_diag *diag_push(pl_ctx *c) {
     d = &c->diags[c->ndiags++];
     memset(d, 0, sizeof *d);
     d->file = c->prog ? c->prog->filename : NULL;
+    d->object = -1;
     return d;
 }
 
@@ -6494,6 +6532,7 @@ void pl_diag_elems(pl_ctx *c, plob_diag *d, int kind, const int *items, int n) {
     d->kind = (plob_kind)kind;
     d->nelems = n;
     d->elems = copy;
+    d->object = c->curobj; /* an index of the result's once it's finished (finish_result) */
     if (n > 0) {
         v3 p;
         if (kind == K_VERT) p = c->m.co[items[0]];
@@ -6909,6 +6948,8 @@ static void finish_result(plob_result *r) {
     r->vis = PL_NEW(&r->out, int, c->nobjs + 1);
     for (i = 0; i < c->nobjs; i++) /* instances are objects even without vertices */
         if (pl_object_mesh(c, i)->nv > 0 || c->objs[i].kind == PL_OBJ_INSTANCE) r->vis[r->nvis++] = i;
+    for (i = 0; i < c->ndiags; i++)
+        if (c->diags[i].object >= 0) c->diags[i].object = pl_result_visible_index(r, c->diags[i].object);
     r->tris_built = PL_NEW(&r->out, uint8_t, c->nobjs + 1);
     r->tris = PL_NEW(&r->out, plob_tris, c->nobjs + 1);
     r->cnormals = PL_NEW(&r->out, double *, c->nobjs + 1);
@@ -6964,8 +7005,15 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
         r->complete = 1;
         final_checks(c);
     }
+    if (r->steps_run == last && c->nerrors == 0) resolve_warnings(c); /* as of here, also when it isn't all of it */
     pl_free(c->checked);
+    pl_free(c->touching);
+    pl_free(c->regions);
+    pl_free(c->old_island);
     c->checked = NULL;
+    c->touching = NULL;
+    c->regions = NULL;
+    c->old_island = NULL;
     finish_result(r);
     return r;
 }
@@ -8099,18 +8147,36 @@ typedef struct issue {
     int sev;
     int kind;
     int a, b;       /* element (edges: vertex pair) */
+    int other;      /* an overlap: the other face's object */
+    int region;     /* and its place in issues.where, or -1 */
     uint64_t key;
 } issue;
+
+static const char *const OVERLAP = "overlap"; /* compared by address */
 
 typedef struct issues {
     issue *v;
     int n, cap;
     pl_arena *A;
+    region *where;  /* of the overlaps, or NULL */
+    int nwhere;
 } issues;
+
+static int before(v3 p, v3 q) { return p.x < q.x || (p.x == q.x && (p.y < q.y || (p.y == q.y && p.z < q.z))); }
+
+/* a face's corners from the smallest on: where it starts makes no other face of it */
+static void hash_face(pl_hash *h, const mesh *m, int f) {
+    int k, n = m->fn[f], s = 0;
+    for (k = 1; k < n; k++)
+        if (before(m->co[mesh_fv(m, f, k)], m->co[mesh_fv(m, f, s)])) s = k;
+    for (k = 0; k < n; k++) {
+        v3 p = m->co[mesh_fv(m, f, (s + k) % n)];
+        ph_f64(h, p.x); ph_f64(h, p.y); ph_f64(h, p.z);
+    }
+}
 
 static uint64_t key_of(const mesh *m, const char *code, int kind, int a, int b) {
     pl_hash h;
-    int k;
     ph_init(&h);
     ph_str(&h, code);
     if (kind == K_VERT) {
@@ -8120,19 +8186,14 @@ static uint64_t key_of(const mesh *m, const char *code, int kind, int a, int b) 
     } else if (kind == K_EDGE) {
         v3 p = m->co[a], q = m->co[b];
         /* order-independent: smaller point first */
-        if (q.x < p.x || (q.x == p.x && (q.y < p.y || (q.y == p.y && q.z < p.z)))) {
+        if (before(q, p)) {
             v3 t = p;
             p = q;
             q = t;
         }
         ph_f64(&h, p.x); ph_f64(&h, p.y); ph_f64(&h, p.z);
         ph_f64(&h, q.x); ph_f64(&h, q.y); ph_f64(&h, q.z);
-    } else {
-        for (k = 0; k < m->fn[a]; k++) {
-            v3 p = m->co[mesh_fv(m, a, k)];
-            ph_f64(&h, p.x); ph_f64(&h, p.y); ph_f64(&h, p.z);
-        }
-    }
+    } else hash_face(&h, m, a);
     return h.h;
 }
 
@@ -8159,15 +8220,17 @@ static int cmp_u64(const void *ctx, int i, int j) {
     return k[i] < k[j] ? -1 : k[i] > k[j];
 }
 
-static int has_key(const uint64_t *keys, int n, uint64_t k) {
+static int find_key(const uint64_t *keys, int n, uint64_t k) {
     int lo = 0, hi = n;
     while (lo < hi) {
         int mid = (lo + hi) / 2;
         if (keys[mid] < k) lo = mid + 1;
         else hi = mid;
     }
-    return lo < n && keys[lo] == k;
+    return lo < n && keys[lo] == k ? lo : -1;
 }
+
+static int has_key(const uint64_t *keys, int n, uint64_t k) { return find_key(keys, n, k) >= 0; }
 
 /* What each code is about, for many elements and for one. */
 static const char *const DESCRIBE[][3] = {
@@ -8183,6 +8246,9 @@ static const char *const DESCRIBE[][3] = {
      "unmerged vertex at the same place as another within one part (weld them)"},
     {"inverted", "closed parts with inward-facing normals (flip them)", "closed part with inward-facing normals (flip it)"},
     {"bowtie", "vertices joining separate fans of faces", "vertex joining separate fans of faces"},
+    {"self-intersection", "faces crossing other faces of the same part", "face crossing other faces of the same part"},
+    {"overlap", "faces overlapping others in the same plane (z-fighting: move one off, or cut it away)",
+     "face overlapping another in the same plane (z-fighting: move it off, or cut it away)"},
     {"wire", "loose edges (no faces)", "loose edge (no faces)"},
     {"loose-vert", "loose vertices (no edges)", "loose vertex (no edges)"},
     {"boundary", "open boundary edges", "open boundary edge"},
@@ -8431,36 +8497,191 @@ static void check_inverted(mesh *m, issues *is, pl_arena *A) {
         if (hasface[k] && !open[k] && vol[k] < 0) add(is, m, "inverted", PLOB_WARNING, K_FACE, first[k], 0);
 }
 
+/* The faces whose crossings and overlaps can be other than they were when this object was last
+ * checked: those that changed, and those that had any. NULL: all of them may be, as when faces now
+ * share other vertices or belong to other parts. Faces mostly keep their order: a removed one is
+ * looked past a little way, and one not found again only counts as changed. */
+static uint8_t *changed_faces(pl_ctx *c) {
+    const mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int count[4], *fn, *cv, *start, *vnew, *vold, *inew, *iold, *island, *part, nv, nf, f, g = 0, k, n;
+    const unsigned char *p = c->checked, *fans;
+    const v3 *co;
+    uint8_t *asked;
+    if (!p || !c->touching || c->checked_obj != c->curobj) return NULL;
+#ifdef PLOB_CHECK_ALL_FACES /* to compare with: every face asked about after every step */
+    return NULL;
+#endif
+    memcpy(count, p, sizeof count);
+    nv = count[0];
+    nf = count[1];
+    p += sizeof count;
+    /* (the block has the arrays one after another, unaligned) */
+    co = (const v3 *)memcpy(PL_NEW(A, v3, nv + 1), p, (size_t)nv * sizeof(v3));
+    p += (size_t)nv * sizeof(v3);
+    fn = (int *)memcpy(PL_NEW(A, int, nf + 1), p, (size_t)nf * sizeof(int));
+    p += (size_t)nf * sizeof(int);
+    cv = (int *)memcpy(PL_NEW(A, int, count[2] + 1), p, (size_t)count[2] * sizeof(int));
+    p += (size_t)count[2] * sizeof(int) + 2 * (size_t)count[3] * sizeof(int);
+    fans = p;
+    start = PL_NEW(A, int, nf + 1);
+    for (f = 0; f < nf; f++) start[f + 1] = start[f] + fn[f];
+    asked = PL_NEW(A, uint8_t, m->nf + 1);
+    vnew = PL_NEW(A, int, nv + 1);     /* + 1: 0 is none */
+    vold = PL_NEW(A, int, m->nv + 1);
+    inew = PL_NEW(A, int, nv + 1);     /* a part by its number then: which it is now, and back */
+    iold = PL_NEW(A, int, m->nv + 1);
+    mesh_islands((mesh *)&c->m, A, &island);
+    part = c->old_island;
+    for (f = 0; f < m->nf; f++) {
+        int h, end = g + 64 < nf ? g + 64 : nf, hit = -1;
+        n = m->fn[f];
+        for (h = g; h < end && hit < 0; h++) {
+            if (fn[h] != n || fans[h] != ((m->fflags[f] & FF_FAN) != 0)) continue;
+            for (k = 0; k < n; k++)
+                if (memcmp(&co[cv[start[h] + k]], &m->co[mesh_fv(m, f, k)], sizeof(v3)) != 0) break;
+            if (k == n) hit = h;
+        }
+        if (hit < 0) {
+            asked[f] = 1;
+            if (g < nf && m->nf >= nf) g++; /* changed where it is */
+            continue;
+        }
+        g = hit + 1;
+        asked[f] = c->touching[hit];
+        for (k = 0; k < n; k++) {
+            int o = cv[start[hit] + k], v = mesh_fv(m, f, k);
+            if ((vnew[o] && vnew[o] != v + 1) || (vold[v] && vold[v] != o + 1)) return NULL;
+            vnew[o] = v + 1;
+            vold[v] = o + 1;
+        }
+        if (n) {
+            int o = part[cv[start[hit]]], v = island[mesh_fv(m, f, 0)];
+            if ((inew[o] && inew[o] != v + 1) || (iold[v] && iold[v] != o + 1)) return NULL;
+            inew[o] = v + 1;
+            iold[v] = o + 1;
+        }
+    }
+    return asked;
+}
+
+/* Faces that cross others of their part, and faces that overlap others in one plane. An overlap's
+ * key is of both faces, so it is the same issue from either object. */
+static void check_contacts(pl_ctx *c, issues *is, const uint8_t *asked) {
+    mesh *m = &c->m;
+    uint8_t *crossing = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
+    face_pair *v;
+    int n = find_contacts(c, asked, crossing, &v, &is->where), i, *island;
+    is->nwhere = is->where ? n : 0;
+    c->touching = (uint8_t *)pl_realloc(c->touching, (size_t)m->nf + 1);
+    memcpy(c->touching, crossing, (size_t)m->nf);
+    mesh_islands(m, &c->scratch, &island);
+    c->old_island = (int *)pl_realloc(c->old_island, sizeof(int) * ((size_t)m->nv + 1));
+    memcpy(c->old_island, island, sizeof(int) * (size_t)m->nv);
+    for (i = 0; i < m->nf; i++)
+        if (crossing[i]) add(is, m, "self-intersection", PLOB_WARNING, K_FACE, i, 0);
+    for (i = 0; i < n; i++) {
+        const face_pair *p = &v[i];
+        pl_hash h;
+        int side;
+        ph_init(&h);
+        for (side = 0; side < 2; side++) {
+            ph_u32(&h, (uint32_t)(side ? p->ob : p->oa));
+            hash_face(&h, pl_object_mesh(c, side ? p->ob : p->oa), side ? p->fb : p->fa);
+        }
+        for (side = 0; side < 2; side++) { /* the current object's faces of the two */
+            int o = side ? p->ob : p->oa, f = side ? p->fb : p->fa, other = side ? p->oa : p->ob;
+            if (o != c->curobj) continue;
+            c->touching[f] = 1;
+            add(is, m, OVERLAP, PLOB_WARNING, K_FACE, f, 0);
+            is->v[is->n - 1].key = h.h;
+            is->v[is->n - 1].other = other;
+            is->v[is->n - 1].region = is->where ? i : -1;
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ reporting */
+
+/* Is the middle of r in q, both facing the same way in one plane? */
+static int within(const region *r, const region *q) {
+    v3 mid = V3(0, 0, 0);
+    int i, pos = 0, neg = 0;
+    for (i = 0; i < r->n; i++) mid = v3_add(mid, r->p[i]);
+    mid = v3_scale(mid, 1.0 / r->n);
+    if (!(v3_dot(r->normal, q->normal) > 0) || dm_abs(v3_dot(q->normal, v3_sub(mid, q->p[0]))) > 1e-4) return 0;
+    for (i = 0; i < q->n; i++) {
+        double d = v3_dot(q->normal, v3_cross(v3_sub(q->p[(i + 1) % q->n], q->p[i]), v3_sub(mid, q->p[i])));
+        if (d > 0) pos = 1;
+        if (d < 0) neg = 1;
+    }
+    return !(pos && neg);
+}
+
+/* An overlap that was there before the step keeps its key where its faces were cut or changed: when
+ * its middle is in the piece shared then. was: the keys then, sorted. */
+static int overlap_known(const pl_ctx *c, const issues *is, issue *x, const uint64_t *was) {
+    int i;
+    if (has_key(was, c->noverlaps, x->key)) return 1;
+    if (x->region < 0 || !c->nregions) return 0;
+    for (i = 0; i < c->noverlaps; i++) {
+        const overlap_key *k = &c->overlaps[i];
+        if (k->region >= 0 && (k->a == c->curobj || k->b == c->curobj) && within(&is->where[x->region], &c->regions[k->region])) {
+            x->key = k->key;
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static void report(pl_ctx *c, issues *is, int final) {
     pl_arena *A = &c->scratch;
-    int i, j;
+    pl_object *ob = &c->objs[c->curobj];
+    int i, j, nk = 0;
+    uint64_t *was;
     uint64_t *keys = PL_NEW(A, uint64_t, is->n + 1);
-    int *order = PL_NEW(A, int, is->n + 1);
+    int *order = PL_NEW(A, int, is->n + 1), *of = PL_NEW(A, int, is->n + 1);
     uint8_t *done = PL_NEW(A, uint8_t, is->n + 1);
-    for (i = 0; i < is->n; i++) keys[i] = is->v[i].key;
+    { /* the overlaps there were, to look up */
+        uint64_t *k = PL_NEW(A, uint64_t, c->noverlaps + 1);
+        int *o = PL_NEW(A, int, c->noverlaps + 1);
+        was = PL_NEW(A, uint64_t, c->noverlaps + 1);
+        for (i = 0; i < c->noverlaps; i++) {
+            k[i] = c->overlaps[i].key;
+            o[i] = i;
+        }
+        pl_sort_ints(A, o, c->noverlaps, cmp_u64, k);
+        for (i = 0; i < c->noverlaps; i++) was[i] = k[o[i]];
+    }
     /* group by code in order of first appearance; report only issues new since the last step */
     for (i = 0; i < is->n; i++) {
         const issue *x = &is->v[i];
         int nnew = 0, per = x->kind == K_EDGE ? 2 : 1, cnt = 0;
         int *elems;
+        uint8_t *seen = NULL; /* a face that overlaps several is one element */
         uint64_t *dk;
         plob_diag *d;
         if (done[i]) continue;
         for (j = i; j < is->n; j++)
             if (!done[j] && is->v[j].code == x->code) {
                 done[j] = 1;
-                if (x->sev == PLOB_ERROR || !has_key(c->vkeys, c->nvkeys, is->v[j].key)) order[nnew++] = j;
+                if (x->sev == PLOB_ERROR || final ||
+                    !(is->v[j].code == OVERLAP ? overlap_known(c, is, &is->v[j], was) : has_key(ob->vkeys, ob->nvkeys, is->v[j].key)))
+                    order[nnew++] = j;
             }
         if (!nnew) continue;
         elems = PL_NEW(A, int, per * nnew);
         dk = PL_NEW(&c->keep, uint64_t, nnew);
         for (j = 0; j < nnew; j++) {
             const issue *y = &is->v[order[j]];
+            dk[j] = y->key;
+            if (y->code == OVERLAP) {
+                if (!seen) seen = PL_NEW(A, uint8_t, c->m.nf + 1);
+                if (seen[y->a]) continue;
+                seen[y->a] = 1;
+            }
             elems[per * cnt] = y->a;
             if (per == 2) elems[per * cnt + 1] = y->b;
-            dk[cnt] = y->key;
             cnt++;
         }
         {
@@ -8474,53 +8695,154 @@ static void report(pl_ctx *c, issues *is, int final) {
                 d->line = 0;
                 d->col = 0;
             }
-            if (d->severity == PLOB_WARNING) {
+            if (d->severity == PLOB_WARNING && !final) {
                 PL_ARENA_RESERVE(&c->keep, struct wdiag, c->wdiags, c->capwdiags, c->nwdiags + 1);
                 c->wdiags[c->nwdiags].diag = c->ndiags - 1;
-                c->wdiags[c->nwdiags].n = cnt;
+                c->wdiags[c->nwdiags].n = nnew;
+                c->wdiags[c->nwdiags].obj = c->curobj;
+                c->wdiags[c->nwdiags].overlap = x->code == OVERLAP;
                 c->wdiags[c->nwdiags].keys = dk;
                 c->nwdiags++;
             }
         }
     }
-    /* remember this step's keys (sorted) */
-    for (i = 0; i < is->n; i++) order[i] = i;
-    pl_sort_ints(A, order, is->n, cmp_u64, keys);
-    PL_ARENA_RESERVE(&c->keep, uint64_t, c->vkeys, c->capvkeys, is->n + 1);
-    for (i = 0; i < is->n; i++) c->vkeys[i] = keys[order[i]];
-    c->nvkeys = is->n;
+    if (final) return;
+    /* remember the object's issues: its keys (sorted), and the overlaps it is in */
+    for (i = 0; i < is->n; i++)
+        if (is->v[i].code != OVERLAP) {
+            keys[nk] = is->v[i].key;
+            of[nk] = i;
+            order[nk] = nk;
+            nk++;
+        }
+    pl_sort_ints(A, order, nk, cmp_u64, keys);
+    PL_ARENA_RESERVE(&c->keep, uint64_t, ob->vkeys, ob->capvkeys, nk + 1);
+    {
+        typedef int pair[2];
+        PL_ARENA_RESERVE(&c->keep, pair, ob->velems, ob->capvelems, nk + 1);
+    }
+    for (i = 0; i < nk; i++) {
+        ob->vkeys[i] = keys[order[i]];
+        ob->velems[i][0] = is->v[of[order[i]]].a;
+        ob->velems[i][1] = is->v[of[order[i]]].b;
+    }
+    ob->nvkeys = nk;
+    for (i = j = 0; i < c->noverlaps; i++)
+        if (c->overlaps[i].a != c->curobj && c->overlaps[i].b != c->curobj) {
+            c->overlaps[j] = c->overlaps[i];
+            c->overlaps[j++].region = -1; /* only where the current object's are is asked again */
+        }
+    c->noverlaps = j;
+    c->nregions = is->nwhere;
+    if (is->nwhere) {
+        c->regions = (region *)pl_realloc(c->regions, sizeof(region) * (size_t)is->nwhere);
+        memcpy(c->regions, is->where, sizeof(region) * (size_t)is->nwhere);
+    }
+    for (i = 0; i < is->n; i++) {
+        overlap_key *k;
+        if (is->v[i].code != OVERLAP) continue;
+        PL_ARENA_RESERVE(&c->keep, overlap_key, c->overlaps, c->capoverlaps, c->noverlaps + 1);
+        k = &c->overlaps[c->noverlaps++];
+        k->key = is->v[i].key;
+        k->a = c->curobj;
+        k->b = is->v[i].other;
+        k->face = is->v[i].a;
+        k->region = is->v[i].region;
+    }
+}
+
+/* At the end of the run, each object checked as it is: a warning none of whose issues is left was
+ * resolved by a later step. One that lasts lists what is left of them, by the elements' numbers now. */
+void resolve_warnings(pl_ctx *c) {
+    int w, k, i;
+    for (w = 0; w < c->nwdiags; w++) {
+        const struct wdiag *x = &c->wdiags[w];
+        plob_diag *d = &c->diags[x->diag];
+        int per = d->kind == PLOB_EDGE ? 2 : 1, n = 0, obj = x->obj, *e = PL_NEW(&c->keep, int, per * x->n + 1);
+        for (k = 0; k < x->n; k++) {
+            const pl_object *o = &c->objs[x->obj];
+            if (!x->overlap) {
+                i = find_key(o->vkeys, o->nvkeys, x->keys[k]);
+                if (i < 0) continue;
+                e[per * n] = o->velems[i][0];
+                if (per == 2) e[per * n + 1] = o->velems[i][1];
+                n++;
+                continue;
+            }
+            for (i = 0; i < c->noverlaps; i++) {
+                int j;
+                if (c->overlaps[i].key != x->keys[k]) continue;
+                if (!n) obj = c->overlaps[i].a;
+                if (c->overlaps[i].a != obj) continue;
+                for (j = 0; j < n && e[j] != c->overlaps[i].face; j++) {
+                }
+                if (j == n && n < x->n) e[n++] = c->overlaps[i].face;
+            }
+        }
+        d->transient = !n;
+        if (n) {
+            const mesh *m = pl_object_mesh(c, obj);
+            v3 p = d->kind == PLOB_VERT ? m->co[e[0]] : d->kind == PLOB_EDGE ? v3_mid(m->co[e[0]], m->co[e[1]]) : mesh_face_center(m, e[0]);
+            if (n != d->nelems) { /* fewer are left, or they were cut */
+                char buf[300];
+                if (n < d->nelems) snprintf(buf, sizeof buf, "%d of %d %s", n, d->nelems, describe(d->code));
+                else snprintf(buf, sizeof buf, "%d %s", n, describe(d->code));
+                d->message = pl_strndup(&c->keep, buf, strlen(buf));
+            }
+            d->elems = e;
+            d->nelems = n;
+            d->object = obj;
+            d->at[0] = p.x;
+            d->at[1] = p.y;
+            d->at[2] = p.z;
+        }
+    }
 }
 
 static int same_bytes(const void *a, const void *b, size_t n) { return !n || !memcmp(a, b, n); }
 
-/* Whether everything the checks after a step read is as it was the last time: the vertices, the
- * faces' corners, which faces are fans, the loose edges. Then they would find the same issues, all
- * reported already. (Issues that are errors end the run, so there was none.) Keeps a copy of it
- * for the next time. Corners are compact here (canonicalize). */
-static int as_checked(pl_ctx *c) {
+/* Whether everything the checks after a step read is as it was the last time, for the same object:
+ * the vertices, the faces' corners, which faces are fans, the loose edges. Then they would find the
+ * same issues, all reported already. (Issues that are errors end the run, so there was none.)
+ * Corners are compact here (canonicalize). */
+static int as_checked(const pl_ctx *c) {
     const mesh *m = &c->m;
     size_t nco = (size_t)m->nv * sizeof(v3), nfn = (size_t)m->nf * sizeof(int), ncv = m->nf ? (size_t)m->nc * sizeof(int) : 0;
-    size_t nwi = 2 * (size_t)m->nw * sizeof(int), nfan = (size_t)m->nf;
-    int count[4], f, same;
-    size_t n = sizeof count + nco + nfn + ncv + nwi + nfan;
+    size_t nwi = 2 * (size_t)m->nw * sizeof(int);
+    int count[4], f;
+    const unsigned char *p = c->checked;
+    count[0] = m->nv;
+    count[1] = m->nf;
+    count[2] = m->nf ? m->nc : 0;
+    count[3] = m->nw;
+    if (!p || c->checked_obj != c->curobj || !same_bytes(p, count, sizeof count)) return 0;
+    p += sizeof count;
+    if (!same_bytes(p, m->co, nco) || !same_bytes(p + nco, m->fn, nfn) || !same_bytes(p + nco + nfn, m->cv, ncv) ||
+        !same_bytes(p + nco + nfn + ncv, m->wire, nwi))
+        return 0;
+    p += nco + nfn + ncv + nwi;
+    for (f = 0; f < m->nf; f++)
+        if (p[f] != ((m->fflags[f] & FF_FAN) != 0)) return 0;
+    return 1;
+}
+
+/* Keeps a copy of all that for the next time. */
+static void keep_checked(pl_ctx *c) {
+    const mesh *m = &c->m;
+    size_t nco = (size_t)m->nv * sizeof(v3), nfn = (size_t)m->nf * sizeof(int), ncv = m->nf ? (size_t)m->nc * sizeof(int) : 0;
+    size_t nwi = 2 * (size_t)m->nw * sizeof(int);
+    int count[4], f;
+    size_t n = sizeof count + nco + nfn + ncv + nwi + (size_t)m->nf;
     unsigned char *p;
     count[0] = m->nv;
     count[1] = m->nf;
     count[2] = m->nf ? m->nc : 0;
     count[3] = m->nw;
-    if (c->checked && c->nchecked == n && same_bytes(c->checked, count, sizeof count)) {
-        p = c->checked + sizeof count;
-        same = same_bytes(p, m->co, nco) && same_bytes(p + nco, m->fn, nfn) && same_bytes(p + nco + nfn, m->cv, ncv) &&
-               same_bytes(p + nco + nfn + ncv, m->wire, nwi);
-        p += nco + nfn + ncv + nwi;
-        for (f = 0; f < m->nf && same; f++) same = p[f] == ((m->fflags[f] & FF_FAN) != 0);
-        if (same) return 1;
-    }
     if (n > c->capchecked) {
         c->capchecked = n + n / 2;
         c->checked = (unsigned char *)pl_realloc(c->checked, c->capchecked);
     }
-    c->nchecked = n;
+    c->checked_obj = c->curobj;
     p = c->checked;
     memcpy(p, count, sizeof count);
     p += sizeof count;
@@ -8533,96 +8855,43 @@ static int as_checked(pl_ctx *c) {
     if (nwi) memcpy(p, m->wire, nwi);
     p += nwi;
     for (f = 0; f < m->nf; f++) p[f] = (m->fflags[f] & FF_FAN) != 0;
-    return 0;
 }
 
 void validate_mesh(pl_ctx *c, int final) {
     mesh *m = &c->m;
     issues is;
+    uint8_t *asked = NULL;
     int i;
-    if (!final && as_checked(c)) {
+    if (!final) {
         mesh_adj(m);
-        return;
+        if (as_checked(c)) return;
+        asked = changed_faces(c);
+        keep_checked(c);
     }
     memset(&is, 0, sizeof is);
     is.A = &c->scratch;
     mesh_adj(m);
-    check_faces(m, &is, &c->scratch);
-    check_edges(m, &is);
-    if (is.n == 0) {
-        check_planar(m, &is);
-        check_fans(m, &is, &c->scratch);
-        check_coincident(m, &is, &c->scratch);
-        check_inverted(m, &is, &c->scratch);
-    }
-    if (final) {
+    if (!final) {
+        check_faces(m, &is, &c->scratch);
+        check_edges(m, &is);
+        if (is.n == 0) {
+            check_planar(m, &is);
+            check_fans(m, &is, &c->scratch);
+            check_coincident(m, &is, &c->scratch);
+            check_inverted(m, &is, &c->scratch);
+            check_contacts(c, &is, asked);
+        }
+    } else { /* what only a finished model can be judged by; the rest is known from its steps */
         int e, v;
         uint8_t *used = PL_NEW(&c->scratch, uint8_t, m->nv + 1);
-        int npole = 0, nngon = 0, nbound = 0;
         for (i = 0; i < m->nw; i++) add(&is, m, "wire", PLOB_WARNING, K_EDGE, m->wire[2 * i], m->wire[2 * i + 1]);
         for (e = 0; e < m->ne; e++) used[m->ev[2 * e]] = used[m->ev[2 * e + 1]] = 1;
         for (v = 0; v < m->nv; v++)
             if (!used[v]) add(&is, m, "loose-vert", PLOB_WARNING, K_VERT, v, 0);
         for (e = 0; e < m->ne; e++)
-            if (mesh_edge_nfaces(m, e) == 1) {
-                add(&is, m, "boundary", PLOB_WARNING, K_EDGE, m->ev[2 * e], m->ev[2 * e + 1]);
-                nbound++;
-            }
-        for (v = 0; v < m->nv; v++)
-            if (m->ve_off[v + 1] - m->ve_off[v] >= 6) npole++;
-        for (i = 0; i < m->nf; i++)
-            if (m->fn[i] > 4) nngon++;
-        (void)npole;
-        (void)nngon;
-        (void)nbound;
-        /* final: compare against nothing, so every remaining issue is listed once more? No: only
-         * report final-only checks; issues already reported at their steps stay attributed. */
-        {
-            issues fin;
-            memset(&fin, 0, sizeof fin);
-            fin.A = &c->scratch;
-            for (i = 0; i < is.n; i++) {
-                const char *code = is.v[i].code;
-                if (!strcmp(code, "wire") || !strcmp(code, "loose-vert") || !strcmp(code, "boundary")) {
-                    add(&fin, m, code, is.v[i].sev, is.v[i].kind, is.v[i].a, is.v[i].b);
-                }
-            }
-            /* mark warnings no longer present as transient */
-            {
-                uint64_t *keys = PL_NEW(&c->scratch, uint64_t, is.n + 1);
-                int *order = PL_NEW(&c->scratch, int, is.n + 1);
-                int w, k;
-                for (i = 0; i < is.n; i++) {
-                    keys[i] = is.v[i].key;
-                    order[i] = i;
-                }
-                pl_sort_ints(&c->scratch, order, is.n, cmp_u64, keys);
-                {
-                    uint64_t *sorted = PL_NEW(&c->scratch, uint64_t, is.n + 1);
-                    for (i = 0; i < is.n; i++) sorted[i] = keys[order[i]];
-                    for (w = 0; w < c->nwdiags; w++) {
-                        int any = 0;
-                        for (k = 0; k < c->wdiags[w].n && !any; k++) any = has_key(sorted, is.n, c->wdiags[w].keys[k]);
-                        if (!any) c->diags[c->wdiags[w].diag].transient = 1;
-                    }
-                }
-            }
-            c->nvkeys = 0;
-            report(c, &fin, 1);
-        }
-        /* parts crossing themselves, and tagged parts that must stay apart */
-        {
-            uint8_t *flag = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
-            if (find_self_intersections(m, &c->scratch, flag)) {
-                ivec fl;
-                plob_diag *d;
-                memset(&fl, 0, sizeof fl);
-                for (i = 0; i < m->nf; i++)
-                    if (flag[i]) iv_push(&c->scratch, &fl, i);
-                d = pl_diag(c, PLOB_WARNING, "self-intersection", "%d faces cross other faces of the same part in the finished model", fl.n);
-                pl_diag_elems(c, d, K_FACE, fl.a, fl.n);
-                d->line = d->col = 0;
-            }
+            if (mesh_edge_nfaces(m, e) == 1) add(&is, m, "boundary", PLOB_WARNING, K_EDGE, m->ev[2 * e], m->ev[2 * e + 1]);
+        report(c, &is, 1);
+        { /* tagged parts that must stay apart */
             for (i = 0; i < c->napart; i++) {
                 int ta = pl_tag(c, c->apart[i][0], 0), tb = pl_tag(c, c->apart[i][1], 0);
                 v3 at;
@@ -16661,15 +16930,17 @@ void op_bake(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 /* ==== intersect.c ==== */
-/* Triangle intersection checks for the finished model (spec/validation.md): self-intersection
- * within a part, and clashes between tagged parts (`expect apart:`). */
+/* Triangle intersection checks (spec/validation.md): after a step, faces that cross others of their
+ * part or overlap others in their plane; for the finished model, clashes between tagged parts
+ * (`expect apart:`). */
 
 
 #define ISECT_EPS 1e-10
 
 typedef struct tri3 {
     int v[3];       /* mesh vertices */
-    int face, island;
+    int face, island, obj, asked;
+    v3 p[3], n;     /* the corners, the unit normal (zero without an area) */
     double lo[3], hi[3];
 } tri3;
 
@@ -16740,8 +17011,8 @@ static int cmp_lo_x(const void *ctx, int a, int b) {
     return t[a].lo[0] < t[b].lo[0] ? -1 : t[a].lo[0] > t[b].lo[0];
 }
 
-/* Collect triangles of the faces accepted by `facemask` (NULL: all). */
-static int collect(mesh *m, pl_arena *A, const uint8_t *facemask, const int *island, tri3 **out) {
+/* Collect triangles of the faces accepted by `facemask` (NULL: all). island may be NULL. */
+static int collect(const mesh *m, pl_arena *A, const uint8_t *facemask, const int *island, tri3 **out) {
     int f, n = 0, cap = 0, k;
     tri3 *t = NULL;
     for (f = 0; f < m->nf; f++)
@@ -16755,8 +17026,17 @@ static int collect(mesh *m, pl_arena *A, const uint8_t *facemask, const int *isl
         for (j = 0; j < nt; j++) {
             tri3 *x = &t[n++];
             x->face = f;
-            for (k = 0; k < 3; k++) x->v[k] = mesh_fv(m, f, loc[3 * j + k]);
-            x->island = island[x->v[0]];
+            for (k = 0; k < 3; k++) {
+                x->v[k] = mesh_fv(m, f, loc[3 * j + k]);
+                x->p[k] = m->co[x->v[k]];
+            }
+            x->n = v3_cross(v3_sub(x->p[1], x->p[0]), v3_sub(x->p[2], x->p[0]));
+            {
+                double l = v3_len(x->n);
+                x->n = l > 0 ? v3_scale(x->n, 1 / l) : V3(0, 0, 0);
+            }
+            x->obj = 0;
+            x->island = island ? island[x->v[0]] : 0;
             for (k = 0; k < 3; k++) {
                 x->lo[k] = x->hi[k] = v3_comp(m->co[x->v[0]], k);
             }
@@ -16801,37 +17081,295 @@ static void sweep(pl_arena *A, tri3 *t, int n, pair_fn hit, void *ctx) {
     }
 }
 
-typedef struct self_ctx {
-    mesh *m;
-    uint8_t *flag; /* faces involved */
-    int count;
-} self_ctx;
+/* ------------------------------------------------------------------ faces that touch after a step */
 
-static int self_hit(void *vc, const tri3 *a, const tri3 *b) {
-    self_ctx *s = (self_ctx *)vc;
-    mesh *m = s->m;
-    if (a->island != b->island || a->face == b->face || share_vertex(a, b)) return 0;
-    if (!tri_tri(m->co[a->v[0]], m->co[a->v[1]], m->co[a->v[2]], m->co[b->v[0]], m->co[b->v[1]], m->co[b->v[2]])) return 0;
-    s->flag[a->face] = s->flag[b->face] = 1;
-    s->count++;
+#define NEAR_PLANE 1e-4  /* meters: how far from one plane two overlapping triangles may be */
+#define SAME_CORNER 1e-6
+#define SLIVER 1e-4      /* meters: an overlap no wider than this doesn't count */
+
+static int near_plane(const tri3 *a, const tri3 *b) {
+    int k;
+    for (k = 0; k < 3; k++)
+        if (dm_abs(v3_dot(a->n, v3_sub(b->p[k], a->p[0]))) > NEAR_PLANE) return 0;
+    return 1;
+}
+
+static int corners_meet(v3 p, v3 q) {
+    v3 d = v3_sub(p, q);
+    return dm_abs(d.x) <= SAME_CORNER && dm_abs(d.y) <= SAME_CORNER && dm_abs(d.z) <= SAME_CORNER;
+}
+
+static int same_triangle(const tri3 *a, const tri3 *b) {
+    static const int perm[6][3] = {{0, 1, 2}, {1, 2, 0}, {2, 0, 1}, {0, 2, 1}, {2, 1, 0}, {1, 0, 2}};
+    int i;
+    for (i = 0; i < 6; i++)
+        if (corners_meet(a->p[0], b->p[perm[i][0]]) && corners_meet(a->p[1], b->p[perm[i][1]]) && corners_meet(a->p[2], b->p[perm[i][2]])) return 1;
     return 0;
 }
 
-/* Faces of one part whose non-adjacent triangles cross each other. Returns the number of faces
- * flagged in `flag` (sized m->nf). */
-int find_self_intersections(mesh *m, pl_arena *A, uint8_t *flag) {
-    int *island, n, i, cnt = 0;
-    tri3 *t;
-    self_ctx s;
-    mesh_islands(m, A, &island);
-    n = collect(m, A, NULL, island, &t);
-    s.m = m;
-    s.flag = flag;
-    s.count = 0;
-    sweep(A, t, n, self_hit, &s);
-    for (i = 0; i < m->nf; i++) cnt += flag[i] != 0;
-    return cnt;
+/* Do they share more than a sliver of their plane? a clipped by b's edges, both seen along the axis
+ * a's normal is longest on. The piece they share goes to *out unless that is NULL. */
+static int share_area(const tri3 *a, const tri3 *b, region *out) {
+    double P[8][2], Q[8][2], bb[3][2], sg, area = 0, lo[2], hi[2], w;
+    int ax = 0, u, v, i, k, n = 3;
+    if (dm_abs(a->n.y) > dm_abs(v3_comp(a->n, ax))) ax = 1;
+    if (dm_abs(a->n.z) > dm_abs(v3_comp(a->n, ax))) ax = 2;
+    u = (ax + 1) % 3;
+    v = (ax + 2) % 3;
+    sg = v3_comp(a->n, ax) > 0 ? 1 : -1; /* counter-clockwise in (u, v), or not; b runs the same way */
+    for (i = 0; i < 3; i++) {
+        P[i][0] = v3_comp(a->p[i], u);
+        P[i][1] = v3_comp(a->p[i], v);
+        bb[i][0] = v3_comp(b->p[i], u);
+        bb[i][1] = v3_comp(b->p[i], v);
+    }
+    for (k = 0; k < 3; k++) {
+        const double *c = bb[k], *d = bb[(k + 1) % 3];
+        int m = 0;
+        for (i = 0; i < n; i++) {
+            const double *x = P[i], *y = P[(i + 1) % n];
+            double dx = sg * ((d[0] - c[0]) * (x[1] - c[1]) - (d[1] - c[1]) * (x[0] - c[0]));
+            double dy = sg * ((d[0] - c[0]) * (y[1] - c[1]) - (d[1] - c[1]) * (y[0] - c[0]));
+            if (dx >= 0) {
+                Q[m][0] = x[0];
+                Q[m++][1] = x[1];
+            }
+            if ((dx > 0 && dy < 0) || (dx < 0 && dy > 0)) {
+                double t = dx / (dx - dy);
+                Q[m][0] = x[0] + t * (y[0] - x[0]);
+                Q[m++][1] = x[1] + t * (y[1] - x[1]);
+            }
+        }
+        n = m;
+        if (n < 3) return 0;
+        memcpy(P, Q, sizeof P);
+    }
+    for (k = 0; k < 2; k++) lo[k] = hi[k] = P[0][k];
+    for (i = 0; i < n; i++) {
+        const double *x = P[i], *y = P[(i + 1) % n];
+        area += x[0] * y[1] - y[0] * x[1];
+        for (k = 0; k < 2; k++) {
+            if (x[k] < lo[k]) lo[k] = x[k];
+            if (x[k] > hi[k]) hi[k] = x[k];
+        }
+    }
+    w = hi[0] - lo[0] > hi[1] - lo[1] ? hi[0] - lo[0] : hi[1] - lo[1];
+    if (!(dm_abs(area) * 0.5 > SLIVER * w)) return 0;
+    if (out) {
+        out->n = n;
+        out->normal = a->n;
+        for (i = 0; i < n; i++) { /* back into a's plane */
+            double c[3];
+            c[u] = P[i][0];
+            c[v] = P[i][1];
+            c[ax] = v3_comp(a->p[0], ax) - (v3_comp(a->n, u) * (c[u] - v3_comp(a->p[0], u)) + v3_comp(a->n, v) * (c[v] - v3_comp(a->p[0], v))) / v3_comp(a->n, ax);
+            out->p[i] = V3(c[0], c[1], c[2]);
+        }
+    }
+    return 1;
 }
+
+/* a before b (object, face, triangle): the result doesn't depend on which is asked about */
+static int overlap(const tri3 *a, const tri3 *b) {
+    if (!(v3_dot(a->n, b->n) > 0)) return 0;
+    if (!near_plane(a, b) && !near_plane(b, a)) return 0;
+    return !same_triangle(a, b) && share_area(a, b, NULL);
+}
+
+/* A tree of boxes over triangles: the triangles in Morton order of their boxes' middles, the node of
+ * a range over those of its halves, node k's children 2k and 2k + 1. */
+#define LEAF 4
+typedef struct box {
+    double lo[3], hi[3];
+} box;
+typedef struct tree {
+    const tri3 *t;
+    int *ord;
+    box *node;
+} tree;
+
+static int cmp_code(const void *ctx, int a, int b) {
+    const uint64_t *k = (const uint64_t *)ctx;
+    return k[a] < k[b] ? -1 : k[a] > k[b];
+}
+
+static void tree_node(tree *T, int k, int lo, int hi) {
+    box *B = &T->node[k];
+    int i, a;
+    if (hi - lo > LEAF) {
+        int mid = lo + (hi - lo) / 2;
+        const box *L = &T->node[2 * k], *R = &T->node[2 * k + 1];
+        tree_node(T, 2 * k, lo, mid);
+        tree_node(T, 2 * k + 1, mid, hi);
+        for (a = 0; a < 3; a++) {
+            B->lo[a] = L->lo[a] < R->lo[a] ? L->lo[a] : R->lo[a];
+            B->hi[a] = L->hi[a] > R->hi[a] ? L->hi[a] : R->hi[a];
+        }
+        return;
+    }
+    for (i = lo; i < hi; i++) {
+        const tri3 *t = &T->t[T->ord[i]];
+        for (a = 0; a < 3; a++) {
+            if (i == lo || t->lo[a] < B->lo[a]) B->lo[a] = t->lo[a];
+            if (i == lo || t->hi[a] > B->hi[a]) B->hi[a] = t->hi[a];
+        }
+    }
+}
+
+static void tree_build(tree *T, pl_arena *A, const tri3 *t, int n) {
+    uint64_t *code = PL_NEW(A, uint64_t, n + 1);
+    double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
+    int i, a, bit;
+    T->t = t;
+    T->ord = PL_NEW(A, int, n + 1);
+    T->node = PL_NEW(A, box, 2 * n + 8);
+    for (i = 0; i < n; i++)
+        for (a = 0; a < 3; a++) {
+            if (!i || t[i].lo[a] < lo[a]) lo[a] = t[i].lo[a];
+            if (!i || t[i].hi[a] > hi[a]) hi[a] = t[i].hi[a];
+        }
+    for (i = 0; i < n; i++) {
+        T->ord[i] = i;
+        for (a = 0; a < 3; a++) {
+            double w = hi[a] - lo[a], x = w > 0 ? (0.5 * (t[i].lo[a] + t[i].hi[a]) - lo[a]) / w * 1048575.0 : 0;
+            uint64_t q = (uint64_t)(x > 0 ? x : 0);
+            for (bit = 0; bit < 20; bit++) code[i] |= (q >> bit & 1) << (3 * bit + a);
+        }
+    }
+    pl_sort_ints(A, T->ord, n, cmp_code, code);
+    if (n) tree_node(T, 1, 0, n);
+}
+
+typedef struct contact_ctx {
+    pl_ctx *c;
+    const tree *T;
+    uint8_t *crossing;
+    face_pair *v;
+    int n, cap;
+} contact_ctx;
+
+static int boxes_meet(const double *alo, const double *ahi, const double *blo, const double *bhi) {
+    int a;
+    for (a = 0; a < 3; a++)
+        if (blo[a] > ahi[a] + NEAR_PLANE || alo[a] > bhi[a] + NEAR_PLANE) return 0;
+    return 1;
+}
+
+/* triangle i, of the current object, against those of a node */
+static void contacts(contact_ctx *s, int i, int k, int lo, int hi) {
+    const tree *T = s->T;
+    const tri3 *x = &T->t[i];
+    int j, cur = s->c->curobj;
+    if (!boxes_meet(x->lo, x->hi, T->node[k].lo, T->node[k].hi)) return;
+    if (hi - lo > LEAF) {
+        int mid = lo + (hi - lo) / 2;
+        contacts(s, i, 2 * k, lo, mid);
+        contacts(s, i, 2 * k + 1, mid, hi);
+        return;
+    }
+    for (j = lo; j < hi; j++) {
+        int q = T->ord[j];
+        const tri3 *y = &T->t[q], *a = i < q ? x : y, *b = i < q ? y : x;
+        if (y->obj == cur && ((y->asked && q <= i) || y->face == x->face)) continue; /* each pair once */
+        if (!boxes_meet(x->lo, x->hi, y->lo, y->hi)) continue;
+        if (y->obj == cur && y->island == x->island && !(s->crossing[x->face] && s->crossing[y->face]) && !share_vertex(x, y) &&
+            tri_tri(a->p[0], a->p[1], a->p[2], b->p[0], b->p[1], b->p[2]))
+            s->crossing[x->face] = s->crossing[y->face] = 1;
+        if (overlap(a, b)) {
+            face_pair *p;
+            PL_ARENA_RESERVE(&s->c->scratch, face_pair, s->v, s->cap, s->n + 1);
+            p = &s->v[s->n++];
+            p->oa = a->obj;
+            p->fa = a->face;
+            p->ob = b->obj;
+            p->fb = b->face;
+            p->ta = i < q ? i : q;
+            p->tb = i < q ? q : i;
+        }
+    }
+}
+
+static int cmp_pair(const void *ctx, int a, int b) {
+    const face_pair *v = (const face_pair *)ctx;
+    if (v[a].ta != v[b].ta) return v[a].ta < v[b].ta ? -1 : 1;
+    return v[a].tb < v[b].tb ? -1 : v[a].tb > v[b].tb;
+}
+
+static void face_box(const mesh *m, int f, double *lo, double *hi) {
+    int k, a;
+    for (k = 0; k < m->fn[f]; k++) {
+        v3 p = m->co[mesh_fv(m, f, k)];
+        for (a = 0; a < 3; a++) {
+            double x = v3_comp(p, a);
+            if (!k || x < lo[a]) lo[a] = x;
+            if (!k || x > hi[a]) hi[a] = x;
+        }
+    }
+}
+
+int find_contacts(pl_ctx *c, const uint8_t *asked, uint8_t *crossing, face_pair **pairs, region **where) {
+    pl_arena *A = &c->scratch;
+    int *island, *count = PL_NEW(A, int, c->nobjs + 1), *ord, n = 0, i, k, o, f, at = 0, first = 1, cur = c->curobj;
+    tri3 **part = PL_NEW(A, tri3 *, c->nobjs + 1), *all;
+    double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0}, flo[3], fhi[3];
+    contact_ctx s;
+    tree T;
+    *pairs = NULL;
+    *where = NULL;
+    for (f = 0; f < c->m.nf; f++) { /* the box of what is asked about */
+        if (asked && !asked[f]) continue;
+        face_box(&c->m, f, flo, fhi);
+        for (k = 0; k < 3; k++) {
+            if (first || flo[k] < lo[k]) lo[k] = flo[k];
+            if (first || fhi[k] > hi[k]) hi[k] = fhi[k];
+        }
+        first = 0;
+    }
+    if (first) return 0;
+    mesh_islands(&c->m, A, &island);
+    for (o = 0; o < c->nobjs; o++) { /* the faces of each object near it */
+        const mesh *m = pl_object_mesh(c, o);
+        uint8_t *near;
+        int any = 0;
+        if (o != cur && !(c->objs[cur].exported && c->objs[o].exported && c->objs[o].kind == PL_OBJ_MESH)) continue;
+        near = PL_NEW(A, uint8_t, m->nf + 1);
+        for (f = 0; f < m->nf; f++) {
+            if (!m->fn[f]) continue;
+            face_box(m, f, flo, fhi);
+            if (boxes_meet(lo, hi, flo, fhi)) near[f] = 1, any = 1;
+        }
+        if (any) count[o] = collect(m, A, near, o == cur ? island : NULL, &part[o]);
+        n += count[o];
+    }
+    all = PL_NEW(A, tri3, n + 1);
+    for (o = 0; o < c->nobjs; o++)
+        for (i = 0; i < count[o]; i++, at++) {
+            all[at] = part[o][i];
+            all[at].obj = o;
+            all[at].asked = o == cur && (!asked || asked[all[at].face]);
+        }
+    memset(&s, 0, sizeof s);
+    tree_build(&T, A, all, n);
+    s.c = c;
+    s.T = &T;
+    s.crossing = crossing;
+    for (i = 0; i < n; i++)
+        if (all[i].asked) contacts(&s, i, 1, 0, n);
+    if (!s.n) return 0;
+    /* in the faces' order, however they were found */
+    ord = PL_NEW(A, int, s.n + 1);
+    for (i = 0; i < s.n; i++) ord[i] = i;
+    pl_sort_ints(A, ord, s.n, cmp_pair, s.v);
+    *pairs = PL_NEW(A, face_pair, s.n);
+    for (i = 0; i < s.n; i++) (*pairs)[i] = s.v[ord[i]];
+    if (s.n <= MAX_REGIONS) {
+        *where = PL_NEW(A, region, s.n);
+        for (i = 0; i < s.n; i++) share_area(&all[(*pairs)[i].ta], &all[(*pairs)[i].tb], &(*where)[i]);
+    }
+    return s.n;
+}
+
+/* ------------------------------------------------------------------ parts that must stay apart */
 
 typedef struct clash_ctx {
     mesh *m;

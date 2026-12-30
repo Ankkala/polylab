@@ -45,6 +45,7 @@ static plob_diag *diag_push(pl_ctx *c) {
     d = &c->diags[c->ndiags++];
     memset(d, 0, sizeof *d);
     d->file = c->prog ? c->prog->filename : NULL;
+    d->object = -1;
     return d;
 }
 
@@ -79,6 +80,7 @@ void pl_diag_elems(pl_ctx *c, plob_diag *d, int kind, const int *items, int n) {
     d->kind = (plob_kind)kind;
     d->nelems = n;
     d->elems = copy;
+    d->object = c->curobj; /* an index of the result's once it's finished (finish_result) */
     if (n > 0) {
         v3 p;
         if (kind == K_VERT) p = c->m.co[items[0]];
@@ -494,6 +496,8 @@ static void finish_result(plob_result *r) {
     r->vis = PL_NEW(&r->out, int, c->nobjs + 1);
     for (i = 0; i < c->nobjs; i++) /* instances are objects even without vertices */
         if (pl_object_mesh(c, i)->nv > 0 || c->objs[i].kind == PL_OBJ_INSTANCE) r->vis[r->nvis++] = i;
+    for (i = 0; i < c->ndiags; i++)
+        if (c->diags[i].object >= 0) c->diags[i].object = pl_result_visible_index(r, c->diags[i].object);
     r->tris_built = PL_NEW(&r->out, uint8_t, c->nobjs + 1);
     r->tris = PL_NEW(&r->out, plob_tris, c->nobjs + 1);
     r->cnormals = PL_NEW(&r->out, double *, c->nobjs + 1);
@@ -549,8 +553,15 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
         r->complete = 1;
         final_checks(c);
     }
+    if (r->steps_run == last && c->nerrors == 0) resolve_warnings(c); /* as of here, also when it isn't all of it */
     pl_free(c->checked);
+    pl_free(c->touching);
+    pl_free(c->regions);
+    pl_free(c->old_island);
     c->checked = NULL;
+    c->touching = NULL;
+    c->regions = NULL;
+    c->old_island = NULL;
     finish_result(r);
     return r;
 }

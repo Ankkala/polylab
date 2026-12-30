@@ -873,7 +873,7 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
         const plob_diag *d = plob_result_diag(r, i);
         if (d->severity < PLOB_WARNING) continue;
         if (!(d->step == step && step > 0) && !(final && d->step == 0)) continue;
-        for (k = 0; k < d->nelems; k++) {
+        for (k = 0; k < d->nelems && d->object == s->cur_object; k++) {
             if (d->kind == PLOB_FACE && d->elems[k] >= 0 && d->elems[k] < m.nfaces) fdiag[d->elems[k]] = 1;
             else if (d->kind == PLOB_EDGE) ek_push(&diage, d->elems[2 * k], d->elems[2 * k + 1]);
             else if (d->kind == PLOB_VERT && d->elems[k] >= 0 && d->elems[k] < m.nverts) fb_push(&diagv, m.positions + 3 * d->elems[k]);

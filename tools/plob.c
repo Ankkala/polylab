@@ -158,15 +158,19 @@ static void summary(FILE *o, plob_result *r, const plob_program *p) {
     }
 }
 
+/* What is wrong with the finished model: a warning that a later step resolved isn't, and is listed
+ * only when asked for (--resolved). */
 static int cmd_check(int argc, char **argv) {
-    int i, json = 0, bad = 0, nfiles = 0;
-    for (i = 0; i < argc; i++)
+    int i, json = 0, resolved = 0, bad = 0, nfiles = 0;
+    for (i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--json")) json = 1;
+        if (!strcmp(argv[i], "--resolved")) resolved = 1;
+    }
     if (json) printf("[");
     for (i = 0; i < argc; i++) {
         plob_program *p;
         plob_result *r;
-        int k;
+        int k, listed = 0;
         if (argv[i][0] == '-') continue;
         p = load_program(argv[i]);
         if (!p) {
@@ -184,7 +188,8 @@ static int cmd_check(int argc, char **argv) {
                    count_tris(&m), plob_result_ok(r) ? plob_result_hash(r) : "");
             for (k = 0; k < plob_result_diag_count(r); k++) {
                 const plob_diag *d = plob_result_diag(r, k);
-                printf("%s{\"severity\":\"%s\",\"code\":", k ? "," : "", plob_severity_name(d->severity));
+                if (d->transient && !resolved) continue;
+                printf("%s{\"severity\":\"%s\",\"code\":", listed++ ? "," : "", plob_severity_name(d->severity));
                 print_json_string(stdout, d->code);
                 printf(",\"message\":");
                 print_json_string(stdout, d->message);
@@ -194,7 +199,8 @@ static int cmd_check(int argc, char **argv) {
             }
             printf("]}");
         } else {
-            for (k = 0; k < plob_result_diag_count(r); k++) print_diag(stdout, argv[i], plob_result_diag(r, k), p);
+            for (k = 0; k < plob_result_diag_count(r); k++)
+                if (resolved || !plob_result_diag(r, k)->transient) print_diag(stdout, argv[i], plob_result_diag(r, k), p);
             printf("%s: %s, ", argv[i], plob_result_ok(r) ? "ok" : "FAILED");
             summary(stdout, r, p);
         }
@@ -385,6 +391,7 @@ static int usage(void) {
     fprintf(stderr,
             "usage: plob COMMAND ...\n"
             "  check FILE... [--json]     run, print diagnostics and a summary (exit 1 on errors)\n"
+            "        [--resolved]         also the warnings that a later step resolved\n"
             "  render FILE [-o OUT.png] [--at STEP] [--focus] [--all] [--untextured] [--size WxH]\n"
             "                             contact sheet: front/right/top with coordinate grids and three\n"
             "                             perspective views; the selection is red; textures drawn from their\n"

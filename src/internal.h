@@ -572,6 +572,10 @@ typedef struct pl_object {
     int *pncomp;
     double *pvals;
     plob_result *ref;
+    /* validation: the keys of its issues when it was last checked (sorted), but the overlaps' */
+    uint64_t *vkeys;
+    int (*velems)[2];     /* and what they are of: an element, or an edge's two vertices */
+    int nvkeys, capvkeys, capvelems;
 } pl_object;
 
 
@@ -608,8 +612,23 @@ typedef struct group {
 
 struct wdiag {
     int diag, n;
+    int obj;        /* the object checked */
+    int overlap;    /* its keys are overlaps' */
     uint64_t *keys;
 };
+
+/* An overlap there is: its key, and the objects of the two faces (validate.c). */
+typedef struct overlap_key {
+    uint64_t key;
+    int a, b;
+    int face;       /* a's */
+    int region;     /* where, an index into pl_ctx.regions, or -1 */
+} overlap_key;
+/* The piece of a plane two triangles share. */
+typedef struct region {
+    int n;
+    v3 p[8], normal;
+} region;
 
 typedef struct pl_ctx {
     jmp_buf jb;
@@ -672,16 +691,21 @@ typedef struct pl_ctx {
     plob_diag *diags;
     int nerrors;
 
-    /* validation: issue keys after the previous step (sorted), to report only new issues, and the
-     * keys behind each warning so warnings that later steps resolved can be marked transient */
-    uint64_t *vkeys;
-    int nvkeys, capvkeys;
+    /* validation: the overlaps there are now, and the keys behind each warning so warnings that
+     * later steps resolved can be marked transient. Each object has its other issues' keys. */
+    overlap_key *overlaps;
+    int noverlaps, capoverlaps;
+    region *regions; /* malloc'd */
+    int nregions;
     struct wdiag *wdiags;
     int nwdiags, capwdiags;
     /* the mesh as it was last checked after a step, in one block, or NULL: most steps select, tag,
      * paint or map, and leave the checks nothing new to find (validate.c) */
     unsigned char *checked;
-    size_t nchecked, capchecked;
+    size_t capchecked;
+    int checked_obj;      /* whose mesh it was */
+    uint8_t *touching;    /* its faces that crossed or overlapped others, malloc'd */
+    int *old_island;      /* its vertices' parts, malloc'd */
 } pl_ctx;
 
 PLOB_INTERNAL void pl_fail(pl_ctx *c, const char *code, const char *fmt, ...) PL_NORETURN PL_PRINTF(3, 4);
@@ -796,9 +820,20 @@ PLOB_INTERNAL int av_axis(const value *v); /* 'x' 'y' 'z' -> 0 1 2 */
 /* ------------------------------------------------------------------ operations (ops_*.c) */
 
 PLOB_INTERNAL void validate_mesh(pl_ctx *c, int final);
+PLOB_INTERNAL void resolve_warnings(pl_ctx *c); /* at the end: mark those whose issues are gone */
 PLOB_INTERNAL int mesh_find_regions(mesh *m, pl_arena *A, const int *faces, int n, int **region_of);
 PLOB_INTERNAL int mesh_islands(mesh *m, pl_arena *A, int **island_of_vert);
-PLOB_INTERNAL int find_self_intersections(mesh *m, pl_arena *A, uint8_t *face_flag);
+/* Two faces that overlap in one plane: objects (c->objs) and faces, a's before b's. */
+typedef struct face_pair {
+    int oa, fa, ob, fb;
+    int ta, tb;     /* the triangles, in the order they were looked at */
+} face_pair;
+/* The current object's faces that cross others of their part (flagged in crossing), and the pairs
+ * of its faces with each other's and other exported objects' that overlap: *pairs, in scratch.
+ * Only pairs with one of the faces in `asked` (NULL: all) are looked for. With MAX_REGIONS pairs or
+ * fewer, *where has the piece each pair shares, else it is NULL. */
+#define MAX_REGIONS 1000
+PLOB_INTERNAL int find_contacts(pl_ctx *c, const uint8_t *asked, uint8_t *crossing, face_pair **pairs, region **where);
 PLOB_INTERNAL int find_clash(mesh *m, pl_arena *A, int tag_a, int tag_b, v3 *at);
 
 /* Topology walkers (walk.c) */
