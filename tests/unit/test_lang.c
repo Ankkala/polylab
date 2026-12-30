@@ -760,6 +760,12 @@ static void test_each(void) {
          PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: map(range(4), k => [20, 10, 60, 40])\n" END},
         {"uv.fit mirrored", PAGE "add.plane material: 'm'\nuv.fit pixels: [60, 10, 20, 40]\n" END,
          PAGE "add.plane material: 'm'\nuv.fit pixels: [20, 10, 60, 40], flip: 'u'\n" END},
+        {"fan along diagonals in any order", "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\n"
+              "fan along: [[[-1, 2, 0], [-1, -2, 0]], [[2, 0, 0], [-1, 2, 0]]]\n" END,
+         "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\nfan from: [-1, 2, 0]\n" END},
+        {"fan along a line through the corner", "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\n"
+              "fan along: [[1, 2, 0], [-2, 0, 0], [2, 0, 0]]\n" END,
+         "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\nfan from: [-2, 0, 0]\n" END},
         {"move along an axis", "plob3d 0.1\nadd.cube\nmove z: -1.5\nselect.verts where: v => v.x > 0\nmove x: 1, y: 2, falloff: 2\n" END,
          "plob3d 0.1\nadd.cube\nmove [0, 0, -1.5]\nselect.verts where: v => v.x > 0\nmove [1, 2, 0], falloff: 2\n" END},
         {"scale along an axis", "plob3d 0.1\nadd.cube\nscale x: 0.5, z: 3, pivot: [1, 1, 1]\n" END,

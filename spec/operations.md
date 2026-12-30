@@ -2339,8 +2339,11 @@ How the selected faces are triangulated, without cutting them: the hidden diagon
   `arguments` if more than one of from, corner and along are given.
 - `along` gives the diagonals themselves, as lines: for each line in order and each point p of it and
   the next, q, the faces of L with a corner within 0.001 (each coordinate) of p and one of q (the first
-  such corner of each) that aren't the same or neighbours get StartAt that of p, and *fan*, a later line
-  over an earlier one. The other faces of L stay as they are. Fails with `arguments` if a pair p, q is in no
+  such corner of each) that aren't the same or neighbours get *fan* and StartAt that of p. A face that
+  already got it from an earlier pair of the step starts where both pairs have an end, so that its fan has
+  both diagonals, however they are written: it stays where it starts if this pair has an end there, else it
+  goes to the first pair's other end if this pair has one there (and it has had no other pair since), else
+  to p. The other faces of L stay as they are. Fails with `arguments` if a pair p, q is in no
   face of L.
 - `fan false` clears *fan* on the faces of L: they are triangulated by their shape again. It takes none
   of the others (`arguments`).

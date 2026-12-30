@@ -10649,13 +10649,15 @@ void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on) {
 
 static int at_point(v3 p, v3 q) { return dm_abs(p.x - q.x) <= 0.001 && dm_abs(p.y - q.y) <= 0.001 && dm_abs(p.z - q.z) <= 0.001; }
 
-/* fan along: the faces of fs with opposite corners at two points of a line start at the first */
+/* fan along: the faces of fs with opposite corners at two points of a line start at the first, or, with
+ * several such lines, at the corner they share */
 static void fan_along(pl_ctx *c, const ivec *fs, const value *lines) {
     mesh *m = &c->m;
     ivec out;
-    int l, s, i, k, *start = PL_NEW(&c->scratch, int, m->nf + 1), *set = PL_NEW(&c->scratch, int, m->nf + 1);
+    int l, s, i, k, *start = PL_NEW(&c->scratch, int, m->nf + 1);
+    int *set = PL_NEW(&c->scratch, int, m->nf + 1), *other = PL_NEW(&c->scratch, int, m->nf + 1);
     memset(&out, 0, sizeof out);
-    for (i = 0; i < m->nf; i++) set[i] = -1;
+    for (i = 0; i < m->nf; i++) set[i] = other[i] = -1; /* where the face starts, and where it could as well */
     for (l = 0; l < lines->u.l->n; l++) {
         const vlist *line = lines->u.l->items[l].u.l;
         for (s = 0; s + 1 < line->n; s++) {
@@ -10668,8 +10670,16 @@ static void fan_along(pl_ctx *c, const ivec *fs, const value *lines) {
                     if (at_point(m->co[mesh_fv(m, f, k)], q)) kq = k;
                 }
                 if (kp < 0 || kq < 0 || kp == kq || (kp + 1) % n == kq || (kq + 1) % n == kp) continue;
-                set[f] = kp;
                 hit = 1;
+                if (set[f] >= 0 && (set[f] == kp || set[f] == kq)) {
+                    if (other[f] != kp && other[f] != kq) other[f] = -1;
+                } else if (other[f] >= 0 && (other[f] == kp || other[f] == kq)) {
+                    set[f] = other[f];
+                    other[f] = -1;
+                } else {
+                    set[f] = kp;
+                    other[f] = kq;
+                }
             }
             if (!hit) pl_fail(c, "arguments", "fan: no selected face has opposite corners at [%g, %g, %g] and [%g, %g, %g]", p.x, p.y, p.z, q.x, q.y, q.z);
         }
