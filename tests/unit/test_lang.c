@@ -808,6 +808,11 @@ static void test_each(void) {
          PAGE "add.cube at: [2, 0, 0], material: 'm'\nselect.faces '+z'\nuv.reset pixels: [0, 0, 40, 25]\nselect.faces '-y'\nuv.reset pixels: [50, 0, 90, 25]\nmirror 'x'\n" END},
         {"uv.fit near points together", PAGE "add.grid size: 4, divisions: 4, material: 'm'\nselect.none\nuv.fit near: [[-1.5, -1.5, 0], [-0.5, -1.5, 0]], pixels: [0, 0, 80, 40]\n" END,
          PAGE "add.grid size: 4, divisions: 4, material: 'm'\nselect.faces near: [[-1.5, -1.5, 0], [-0.5, -1.5, 0]]\nuv.fit pixels: [0, 0, 80, 40]\n" END},
+        {"knife an outline over several faces", "plob3d 0.1\nadd.grid size: 6, divisions: 3\n"
+              "knife [[2, -2, 0], [2, 2, 0], [-2, 2, 0], [-2, -2, 0], [0.5, -2, 0], [0.5, -1.25, 0], [2, -2, 0]]\n" END,
+         "plob3d 0.1\nadd.grid size: 6, divisions: 3\n"
+              "knife [[2, -2, 0], [2, -1, 0], [2, 1, 0], [2, 2, 0], [1, 2, 0], [-1, 2, 0], [-2, 2, 0], [-2, 1, 0], [-2, -1, 0], [-2, -2, 0],\n"
+              "[-1, -2, 0], [0.5, -2, 0], [0.5, -1.25, 0], [1, -1.5, 0], [2, -2, 0]]\n" END},
         {"rotate around an axis", "plob3d 0.1\nadd.cube\nrotate z: 30, pivot: [1, 1, 1]\nadd.cube\nrotate x: 10, y: 20, z: 30, pivot: 'origin'\n" END,
          "plob3d 0.1\nadd.cube\nrotate 'z', 30, pivot: [1, 1, 1]\nadd.cube rotate: [10, 20, 30]\n" END},
         {"faces facing any of several ways", "plob3d 0.1\nadd.cube\nselect.faces ['-z', [1, 0, 0]], expect: 2\ndelete\n" END,

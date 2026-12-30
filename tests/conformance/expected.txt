@@ -17,6 +17,7 @@ c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob
 7e11222f00538955  tests/conformance/insetuv.plob
 a1ef49321cd722d7  tests/conformance/knife.plob
+37f3c999dddee8c3  tests/conformance/knifeover.plob
 dd86d65d906c2329  tests/conformance/language.plob
 d6c61f7ad228de94  tests/conformance/loft.plob
 bbc13b096df97fa3  tests/conformance/loopcut.plob

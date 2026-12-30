@@ -1,0 +1,16 @@
+plob3d 0.1
+# Knife lines that bend inside faces and cross the edges between them: outlines over a grid, and over a folded sheet.
+texture 't', size: [64, 64]
+material.define 'm', texture: 't'
+add.grid size: 6, divisions: 3, material: 'm'
+uv.fit pixels: [0, 0, 64, 64]
+let outline = [[2, -2, 0], [2, 2, 0], [-2, 2, 0], [-2, -2, 0], [0.5, -2, 0], [0.5, -1.5, 0], [2, -2, 0]]
+knife [outline, [[0.2, 0.3, 0], [2, 2, 0]], [[-3, 3, 0], [-1.5, 1.6, 0], [-2, 2, 0]], [[-3, -0.5, 0], [0.2, 0.3, 0]]]
+
+object 'roof'
+add.face [[0, 0, 0], [2, 0, 0], [2, 1, 1], [0, 1, 1]], at: [5, 0, 0]
+add.face [[0, 1, 1], [2, 1, 1], [2, 2, 0], [0, 2, 0]], at: [5, 0, 0]
+select.all
+weld
+knife [[5, 0.5, 0.5], [6, 0.25, 0.25], [6, 1, 1], [6.5, 1.5, 0.5], [7, 1.25, 0.75]]
+select.none
