@@ -11,8 +11,12 @@ symmetry 'x'
 select.verts tag: 'ball', where: v => v.x > 0.1
 snap 0.25
 
-# UVs on whole pixels, after a poke put a corner between them.
+# Towards zero, what is just short of a step by its binary digits counting as on it.
 symmetry 'none'
+add.cube size: [1.75, 0.6, 4.2], at: [-5, 3, 0.15]
+snap 0.1, round: 'zero'
+
+# UVs on whole pixels, after a poke put a corner between them.
 texture 'page', file: 'images/colors16.png', size: [16, 16]
 material.define 'page', texture: 'page'
 add.face [[-1, 0, 8], [1, 0, 8], [1, 0, 10], [-1, 0, 10]], tag: 'card', material: 'page'

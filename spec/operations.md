@@ -1189,17 +1189,19 @@ the heights of a grid's points, say (`arguments` on a count mismatch; a list of 
 
 ### snap
 
-`snap grid`
+`snap grid, round:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | grid | number | | pos, req |
+| round | one of `'nearest' \| 'zero'` | `'nearest'` | |
 
 Snaps the selected vertices to a grid (Blender's *Selection to Grid*): a turned or round shape on the
 round numbers a hand-made model has. Fails with `arguments` unless grid > 0. Each coordinate x of each
 vertex of V becomes `k * grid` with `k = floor(abs(x / grid) + 0.5 + 1e-9)`, negated when x < 0: half
 away from zero, and what is half in decimals counts as half (0.35 on a grid of 0.1 goes to 0.4, though
-binary64 has neither exactly). When a whole number n of
+binary64 has neither exactly). With `round: 'zero'` it is `k = floor(abs(x / grid) + 1e-9)`: towards
+zero, as an old tool that kept whole numbers did (a middle at 8.75 at 8.7). When a whole number n of
 steps makes a meter, that is, `n = round(1 / grid)` is at least 1 and `|n * grid - 1| <= 1e-12`, it is
 `k / n` instead: the number one would write, 0.3 and not 3 * 0.1.
 

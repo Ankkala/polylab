@@ -456,7 +456,7 @@ void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
 void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec vs = need_verts(c, "snap");
-    double grid = opt_num(c, "grid", 0), n;
+    double grid = opt_num(c, "grid", 0), half = strcmp(opt_str(c, "round", "nearest"), "zero") ? 0.5 : 0, n;
     int i, k, whole;
     if (!(grid > 0)) pl_fail(c, "arguments", "snap needs a grid greater than 0");
     n = dm_round(1 / grid);
@@ -464,7 +464,7 @@ void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < vs.n; i++) {
         double p[3];
         for (k = 0; k < 3; k++) {
-            double x = v3_comp(m->co[vs.a[i]], k), s = dm_floor(dm_abs(x / grid) + 0.5 + 1e-9);
+            double x = v3_comp(m->co[vs.a[i]], k), s = dm_floor(dm_abs(x / grid) + half + 1e-9);
             if (x < 0) s = -s;
             p[k] = whole ? s / n : s * grid;
         }
