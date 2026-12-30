@@ -750,6 +750,8 @@ static void test_each(void) {
          PAGE "add.faces [[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[2, 0, 0], [3, 0, 0], [3, 1, 0], [2, 1, 0]]], material: 'm'\n"
               "select.faces sides: 3\nuv.reset pixels: [[0, 0], [50, 0], [0, 25]], fan: true\n"
               "select.faces sides: 4\nuv.reset uv: [[0.1, 0.2], [0.2, 0.2], [0.2, 0.4], [0.1, 0.4]], fan: true\n" END},
+        {"uv.fit individual", PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: [20, 10, 60, 40], individual: true\n" END,
+         PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: map(range(4), k => [20, 10, 60, 40])\n" END},
         {"uv.fit mirrored", PAGE "add.plane material: 'm'\nuv.fit pixels: [60, 10, 20, 40]\n" END,
          PAGE "add.plane material: 'm'\nuv.fit pixels: [20, 10, 60, 40], flip: 'u'\n" END},
         {"moveTo each", PAGE "add.plane size: 2\nmoveTo each: [[0, 0, 1], [3, 0, 2], [3, 3, 3], [0, 3, 4]]\n" END,

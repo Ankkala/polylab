@@ -338,16 +338,18 @@ static void fit_faces(pl_ctx *c, const ivec *fs, const double *r, int planar) {
 void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = need_faces(c, "uv.fit");
     const value *px = opt(c, "pixels"), *rc = opt(c, "rect"), *list = px ? px : rc;
-    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k;
+    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k, n;
     if (opt_int(c, "rotate", 0) % 90) pl_fail(c, "arguments", "rotate: is a multiple of 90 degrees");
     if (px && rc) pl_fail(c, "arguments", "give either pixels: or rect:, not both");
     if (!list) pl_fail(c, "arguments", "give the target as pixels: [x0, y0, x1, y1] or rect: [u0, v0, u1, v1]");
     if (list->u.l->n > 1) check_each(c, "uv.fit", list, fs.n, "rectangles", "faces");
     if (!planar) fs = uv_faces(c, "uv.fit");
-    for (i = 0; i < list->u.l->n; i++) {
+    n = opt_bool(c, "individual", 0) ? fs.n : list->u.l->n;
+    for (i = 0; i < n; i++) {
+        const value *to = &list->u.l->items[list->u.l->n > 1 ? i : 0];
         ivec one = fs;
         double r[4], size[2] = {1, 1};
-        if (list->u.l->n > 1) {
+        if (n > 1) {
             one.a = fs.a + i;
             one.n = 1;
         }
@@ -358,7 +360,7 @@ void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
             size[0] = c->textures[tx].w;
             size[1] = c->textures[tx].h;
         }
-        for (k = 0; k < 4; k++) r[k] = list->u.l->items[i].u.l->items[k].u.n / size[k % 2];
+        for (k = 0; k < 4; k++) r[k] = to->u.l->items[k].u.n / size[k % 2];
         if (r[0] == r[2] || r[1] == r[3]) pl_fail(c, "arguments", "uv.fit: the target rectangle is empty");
         fit_faces(c, &one, r, planar);
     }

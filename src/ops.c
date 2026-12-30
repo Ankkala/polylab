@@ -155,7 +155,7 @@ static const opdef OPS[] = {
     {"uv.planar", op_uv_planar, 0, "planar projection", {{"normal", T_DIR, 0, 0}, {"along", T_DIR, 0, 0}, {"scale", T_NUM, 0, 0}, {"offset", T_VEC2, 0, 0}, {"center", T_VEC2, 0, 0}}},
     {"uv.cylinder", op_uv_cylinder, 0, "cylindrical projection", {{"axis", T_AXIS, 0, 0}, {"center", T_VEC3, 0, 0}, {"radius", T_NUM, 0, 0}}},
     {"uv.fit", op_uv_fit, 0, "map the selected faces onto a rectangle of the texture, or each onto one of its own", {{"pixels", T_RECTS, 0, 0}, {"rect", T_RECTS, 0, 0},
-        {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}}},
+        {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}, {"individual", T_BOOL, 0, 0}}},
     {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
         {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}, {"fan", T_BOOL, 0, 0}}},
     {"uv.reset", op_uv_reset, 0, "every face shows the same picture, or each one of its own, corner by corner from its first corner",

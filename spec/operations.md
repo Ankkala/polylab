@@ -2442,7 +2442,7 @@ each corner (position p, `q = p - C`): `a = ang(q)`; if `a - ref > 180`, `a = a 
 
 ### uv.fit
 
-`uv.fit pixels:, rect:, project:, rotate:, flip:`
+`uv.fit pixels:, rect:, project:, rotate:, flip:, individual:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -2451,11 +2451,14 @@ each corner (position p, `q = p - C`): `a = ang(q)`; if `a - ref > 180`, `a = a 
 | project | one of `'planar' \| 'none'` | `'planar'` | |
 | rotate | whole number | 0 | |
 | flip | one of `'none' \| 'u' \| 'v'` | `'none'` | |
+| individual | boolean | false | |
 
 Maps the faces onto a rectangle of the texture, the way atlas-textured models place each
 polygon group on a region of a texture page. A list of more than one has a rectangle for each face of
 L, in ascending order (`arguments` on a count mismatch): each face is then mapped by itself, as below
-with L that face alone, such as the walls of a house, each upright on its own part of the page.
+with L that face alone, such as the walls of a house, each upright on its own part of the page. With
+`individual: true` one rectangle is every face's: each is mapped onto it by itself, the four walls all in
+the same picture. (With a list it changes nothing.)
 
 1. **Target.** Exactly one of pixels or rect (`arguments` otherwise). `pixels` are pixel-edge
    coordinates of the texture of the material of L's first face, which must have a declared
