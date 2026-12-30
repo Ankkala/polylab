@@ -178,8 +178,45 @@ static void find_comment(const sdoc *d, int line, int *first, int *last) {
     }
 }
 
+/* Where the comment after a line's code starts, a '#' outside a string, or -1. */
+static int trailing_comment(const char *s, int from, int n) {
+    int j, q = 0;
+    for (j = from; j < n; j++) {
+        if (q) {
+            if (s[j] == q) q = 0;
+        } else if (s[j] == '\'' || s[j] == '"') {
+            q = s[j];
+        } else if (s[j] == '#') {
+            return j;
+        }
+    }
+    return -1;
+}
+
+/* What a step's row shows of its arguments: the rest of its first line, from i on, and those after it as
+ * one, up to what fits a wide row anyhow. */
+static char *step_args(const sdoc *d, const srow *row, int i) {
+    char buf[400];
+    size_t len = 0;
+    int l;
+    for (l = row->line; l <= row->end_line && len < sizeof buf - 1; l++) {
+        int n, a, b;
+        const char *s = doc_line(d, l, &n);
+        if (!s) break;
+        a = l == row->line ? i : 0;
+        b = trailing_comment(s, a, n);
+        if (b < 0) b = n;
+        while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
+        if (a == b) continue;
+        if (len && !strchr("[({", buf[len - 1]) && !strchr("])}", s[a])) buf[len++] = ' ';
+        while (a < b && len < sizeof buf - 1) buf[len++] = s[a++];
+    }
+    return sndup(buf, len);
+}
+
 static void build_row(sdoc *d, srow *row, const plob_step_info *si) {
-    int n, i = 0, j, q = 0, hash = -1;
+    int n, i = 0, hash;
     const char *s;
     size_t oplen = si->op ? strlen(si->op) : 0;
     row->line = si->line;
@@ -193,22 +230,8 @@ static void build_row(sdoc *d, srow *row, const plob_step_info *si) {
     }
     while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
     if (oplen && (size_t)(n - i) >= oplen && !strncmp(s + i, si->op, oplen)) i += (int)oplen;
-    for (j = i; j < n; j++) { /* a '#' outside a string starts the trailing comment */
-        if (q) {
-            if (s[j] == q) q = 0;
-        } else if (s[j] == '\'' || s[j] == '"') {
-            q = s[j];
-        } else if (s[j] == '#') {
-            hash = j;
-            break;
-        }
-    }
-    {
-        int a = i, b = hash >= 0 ? hash : n;
-        while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
-        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
-        row->args = sndup(s + a, (size_t)(b - a));
-    }
+    hash = trailing_comment(s, i, n);
+    row->args = step_args(d, row, i);
     if (hash >= 0) {
         int a = hash + 1, b = n;
         while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '#')) a++;
