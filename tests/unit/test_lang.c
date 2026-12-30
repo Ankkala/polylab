@@ -1821,6 +1821,8 @@ int main(void) {
     expect_ok("knife: an outline and a line through it", "plob3d 0.1\nadd.plane size: 6\nknife [[[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]], [[-3, 0, 0], [3, 0.5, 0]]]\n", 12, 4);
     expect_ok("knife: a line that ends on another's middle", "plob3d 0.1\nadd.plane size: 6\nknife [[[-3, 0, 0], [-1, 1, 0], [1, 1, 0], [3, 0, 0]], [[0, 1, 0], [0.5, 2, 0], [0, 3, 0]]]\n", 11, 3);
     expect_error("knife: a line that crosses itself once", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [1, 0, 0], [1, 2, 0], [-1, 2, 0], [-1, -3, 0]]\n", "topology", 3);
+    expect_ok("near a face with three corners in a row", "plob3d 0.1\nadd.face [[-1.38, 0.1104, 0], [1.21, -0.0968, 0], [1.6, 1.3, 0], [-0.3, 2.2, 0], [-1.4, 1.55, 0], [-1.7, 0.136, 0]]\n"
+              "add.plane at: [4.5, -0.36, 0]\nselect.faces near: [3, -0.24, 0]\ndelete\n", 6, 1);
     expect_error("knife: an outline with one line to it", "plob3d 0.1\nadd.plane size: 4\nknife [[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
     expect_error("knife: an outline by itself", "plob3d 0.1\nadd.plane size: 4\nknife [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
     expect_error("knife: a line from inside a face", "plob3d 0.1\nadd.plane size: 2\nknife [[0, 0, 0], [1, 0, 0]]\n", "topology", 3);

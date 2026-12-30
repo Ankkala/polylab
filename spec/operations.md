@@ -308,10 +308,10 @@ by Fs.
 - `segdist2(p, a, b)`: `ab = b - a`, `l2 = len2(ab)`. If `l2 == 0`: `len2(p - a)`. Else
   `t = dot(p - a, ab) / l2`, clamped (`t < 0` → 0, `t > 1` → 1), and the result is
   `len2(p - lerp(a, b, t))`.
-- `tridist2(p, a, b, c)`: `n = cross(b - a, c - a)`, `nl2 = len2(n)`. If `nl2 > 0`, with
+- `tridist2(p, a, b, c)`: `n = cross(b - a, c - a)`, `nl2 = len2(n)`. If `nl2 > 1e-12 * len2(b - a) * len2(c - a)`, with
   `s0 = dot(cross(b - a, p - a), n)`, `s1 = dot(cross(c - b, p - b), n)`,
   `s2 = dot(cross(a - c, p - c), n)`: if all three are `>= 0`, the result is `d * d / nl2` with
-  `d = dot(p - a, n)`. Otherwise (or if `nl2 == 0`): `d0 = segdist2(p, a, b)`,
+  `d = dot(p - a, n)`. Otherwise (or if its corners are in a row): `d0 = segdist2(p, a, b)`,
   `d1 = segdist2(p, b, c)`, `d2 = segdist2(p, c, a)`; `d = d0 < d1 ? d0 : d1`; result
   `d < d2 ? d : d2`.
 - `facedist2(p, f)`: the minimum of `tridist2` over the triangles of f's triangulation
@@ -1871,7 +1871,8 @@ and others from it to the edges round it.
 The *candidates* are all faces, or with `selected: true` need faces, and the faces cut from them. Point p
 is **on** face f at its first corner within 0.001 of p in every coordinate, or else on the edge of f with the
 smallest `segdist2(p, edge)` (the first of equals in corner order) if that is within 0.001²; two points are
-in the same **place** if `len2(q - p) <= 0.001²`. Every line is cut in the order given:
+in the same **place** if `len2(q - p) <= 0.001²`. A point in the same place as the line's one before it is left
+out, unless the line would have only one point then. Every line is cut in the order given:
 
 0. Where a line goes on inside another face, it gets points on the edges between them: for each two of its
    points in a row, u and w, one of them or both on no candidate, and no candidate with both (a face **has** a
@@ -1882,18 +1883,22 @@ in the same **place** if `len2(q - p) <= 0.001²`. Every line is cut in the orde
    way, until a candidate has both or no edge is met.
 1. Its stretches run from each point p on a candidate to the next one, q, by way of the points M between
    them, which are on none, each cut before the next is looked for. Fails with `topology` if p and q are in the
-   same place and M is empty. With points in M the stretch **waits** if p and q are in the same place, if it meets
-   itself (one of its parts meets another, not the one before or after it, 2, with `(1 - s) * len(d1) > 0.001`)
-   or if no candidate has it (3); and so do the parts of the line before its first point on a candidate and after
+   same place and M is empty. With points in M the stretch **waits** if two of its points, p and q among them, are in
+   the same place, if it meets itself (one of its parts meets another, not the one before or after it, 2, with
+   `(1 - s) * len(d1) > 0.001`) or if no candidate has it (3); and so do the parts of the line before its first point on a candidate and after
    its last: a *piece* for each two points in a row, in order.
 2. The line from p towards q **meets** an edge (a, b) with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`,
    `n = cross(d1, d2)`, `s = dot(cross(r, d2), n) / len2(n)`, `t = dot(cross(r, d1), n) / len2(n)` and
    `e = 0.001 / len(d2)` if `len2(n) > 1e-12 * len2(d1) * len2(d2)`, `s * len(d1) > 0.001`, `s <= 1`,
-   `-e <= t <= 1 + e` and `dot(r, n)^2 <= 0.001^2 * len2(n)`: at s, near neither its start nor off the edge.
+   `-e <= t <= 1 + e` and `dot(r, n)^2 <= 0.001^2 * len2(n)`: at s, near neither its start nor off the edge. It
+   **passes** a point c with `s = dot(c - p, d1) / len2(d1)` if `s * len(d1) > 0.001`, `s <= 1` and
+   `len2(c - p - d1 * s) <= 0.001^2`. An edge along it (`len2(n)` not greater than that) it meets where it passes
+   the first of its ends: at a's s with t = 0, or at b's with t = 1 if it passes only b, or b sooner.
 3. **Cut(p, q, M)**: a candidate f that p and q are on **has** the line in these cases. With points in M, if it
-   has all of them (`facedist2 <= 0.001²`, 2.18). With none, if p and q are on one edge of f (its two ends, an end
-   and a point of it, or two points of it), where the line is already; or if it runs inside f: it meets none of
-   f's edges, but for those p or q is on, with `(1 - s) * len(d1) > 0.001`, and its middle `m = mid(p, q)` is in
+   has all of them (`facedist2 <= 0.001²`, 2.18) and the line from none of p, M, q to the next meets an edge of f with
+   `(1 - s) * len(d1) > 0.001`. With none, if p and q are on one edge of f (its two ends, an end
+   and a point of it, or two points of it), where the line is already; or if it runs inside f: it passes none of f's
+   corners and meets none of its edges, but for those p or q is on, with `(1 - s) * len(d1) > 0.001`, and its middle `m = mid(p, q)` is in
    f. That is so when, with the normal's dominant axis (1.2) left out and the other two called u and v in axis order, an odd
    number of f's edges (a, b) have `(a.v > m.v) != (b.v > m.v)` and
    `m.u < (b.u - a.u) * (m.v - a.v) / (b.v - a.v) + a.u`. Each candidate that has the line and existed before the

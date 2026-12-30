@@ -108,9 +108,11 @@ double point_seg_dist2(v3 p, v3 a, v3 b) {
 
 /* Squared distance from p to triangle abc (closest point by regions). */
 double point_tri_dist2(v3 p, v3 a, v3 b, v3 c) {
-    v3 n = v3_cross(v3_sub(b, a), v3_sub(c, a));
+    v3 ab = v3_sub(b, a), ac = v3_sub(c, a), n = v3_cross(ab, ac);
     double nl2 = v3_len2(n);
-    if (nl2 > 0) {
+    /* one with its corners in a row, as a face with three on a side can be split into, has no inside:
+     * rounding gives it a normal, and all of its line would count as in it */
+    if (nl2 > 1e-12 * v3_len2(ab) * v3_len2(ac)) {
         /* inside test via barycentric signs of the projection */
         v3 ap = v3_sub(p, a), bp = v3_sub(p, b), cp = v3_sub(p, c);
         double s0 = v3_dot(v3_cross(v3_sub(b, a), ap), n);
