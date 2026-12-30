@@ -23,8 +23,6 @@ c349c66b14bbcf25  tests/conformance/flipbook.plob
 139d82d8ce03c0c2  tests/conformance/knifecross.plob
 d56b75d91ccea7cf  tests/conformance/knifeover.plob
 dd86d65d906c2329  tests/conformance/language.plob
-d6c61f7ad228de94  tests/conformance/loft.plob
-e5f80cd137b016e1  tests/conformance/loftcaps.plob
 bbc13b096df97fa3  tests/conformance/loopcut.plob
 5734126cdf59b4e6  tests/conformance/markerprops.plob
 9d41690c97d46468  tests/conformance/matbake.plob
@@ -38,6 +36,7 @@ b5a20a49338a2673  tests/conformance/paint.plob
 6fe0d46d786f8059  tests/conformance/primitives.plob
 6cd3db5a9c3a1514  tests/conformance/rotateedge.plob
 92df97fc92110f83  tests/conformance/scene.plob
+84f2a083d280273f  tests/conformance/sections.plob
 853b3e0e491c1000  tests/conformance/select.plob
 f59d368aef62c74c  tests/conformance/shading.plob
 1abd0c2342aa0d97  tests/conformance/snap.plob
@@ -51,6 +50,7 @@ a5d546b663dddb84  tests/conformance/symmetry.plob
 745aec4aa7e2cc55  tests/conformance/transform.plob
 c574bfa83c175a40  tests/conformance/uv.plob
 3267ede0643ea100  tests/conformance/uvlayers.plob
+75ce065676bd7ed4  tests/conformance/uvturn.plob
 62125aefb752ac6c  models/car.plob
 df61404dbbaa8e10  models/chair.plob
 433d312126187822  models/chest.plob

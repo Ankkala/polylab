@@ -81,68 +81,6 @@ void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
     finish(c, v0, f0, c->m.nw);
 }
 
-/* The surface between outlines of as many points each, the quads between one and the next; an outline
- * of one point is a tip, triangles. */
-static void cap(pl_ctx *c, const char *kind, int r0, int n, int top, int center);
-
-/* the vertex a 'fan' cap goes round: the middle of the outline's n points from r0 on */
-static int outline_middle(mesh *m, int r0, int n) {
-    v3 p = V3(0, 0, 0);
-    int i;
-    for (i = 0; i < n; i++) p = v3_add(p, m->co[r0 + i]);
-    return mesh_add_vert(m, V3(p.x / n, p.y / n, p.z / n));
-}
-
-void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g) {
-    mesh *m = &c->m;
-    const value *rings = opt(c, "outlines");
-    int v0 = m->nv, f0 = m->nf, closed = opt_bool(c, "closed", 1), nr = rings->u.l->n, n = 1, i, k, at, mid[2];
-    const char *all = opt_str(c, "cap", "none"), *ends[2];
-    ends[0] = opt_str(c, "capStart", all);
-    ends[1] = opt_str(c, "capEnd", all);
-    if (nr < 2) pl_fail(c, "arguments", "add.loft takes at least two outlines");
-    if (!closed && (strcmp(ends[0], "none") != 0 || strcmp(ends[1], "none") != 0))
-        pl_fail(c, "arguments", "add.loft: a strip (closed: false) has no ends to cap");
-    for (i = 0; i < nr; i++) {
-        int p = rings->u.l->items[i].u.l->n;
-        if (p == 1) {
-            if (i > 0 && rings->u.l->items[i - 1].u.l->n == 1) pl_fail(c, "arguments", "add.loft: two outlines of one point in a row");
-            continue;
-        }
-        if (n > 1 && p != n) pl_fail(c, "arguments", "add.loft: outline %d has %d points, the ones before %d", i + 1, p, n);
-        n = p;
-    }
-    if (n < (closed ? 3 : 2)) pl_fail(c, "arguments", "add.loft: an outline needs at least %d points", closed ? 3 : 2);
-    for (i = 0; i < nr; i++)
-        for (k = 0; k < rings->u.l->items[i].u.l->n; k++) mesh_add_vert(m, av_vec3(&rings->u.l->items[i].u.l->items[k]));
-    if (rings->u.l->items[0].u.l->n == 1) ends[0] = "none"; /* a tip is closed */
-    if (rings->u.l->items[nr - 1].u.l->n == 1) ends[1] = "none";
-    at = m->nv - n;
-    for (i = 0; i < 2; i++) mid[i] = strcmp(ends[i], "fan") != 0 ? -1 : outline_middle(m, i ? at : v0, n);
-    for (i = 0, at = v0; i + 1 < nr; i++) {
-        int p = rings->u.l->items[i].u.l->n, q = rings->u.l->items[i + 1].u.l->n, next = at + p;
-        for (k = 0; k < (closed ? n : n - 1); k++) {
-            int k1 = (k + 1) % n, f[4];
-            if (p == 1) { /* from a tip */
-                f[0] = at;
-                f[1] = next + k1;
-                f[2] = next + k;
-                mesh_add_face(m, f, 3, -1);
-            } else {
-                f[0] = at + k;
-                f[1] = at + k1;
-                f[2] = q == 1 ? next : next + k1;
-                f[3] = next + k;
-                mesh_add_face(m, f, q == 1 ? 3 : 4, -1);
-            }
-        }
-        at = next;
-    }
-    cap(c, ends[0], v0, n, 0, mid[0]);
-    cap(c, ends[1], at, n, 1, mid[1]);
-    finish(c, v0, f0, m->nw);
-}
-
 void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *faces = opt(c, "faces");
     int v0 = c->m.nv, f0 = c->m.nf, i;

@@ -1,0 +1,46 @@
+plob3d 0.1
+# Conformance: shapes drawn through their sections a step at a time: a tower extruded and scaled story by
+# story to a tip, a tube led around a corner, a spindle, a strip pulled out of an edge; and rectangles as
+# outlines of pictures.
+texture 'page', size: [128, 128]
+material.define 'wall', texture: 'page'
+let ring = (n, r, z) => map(range(n), k => [r * cosd(360 * k / n), r * sind(360 * k / n), z])
+let shade = s => srgb(1 - s / 256)
+
+add.face ring(6, 2, 0), material: 'wall', tag: 'tower'
+extrude 3
+extrude 0.5
+scale 0.7
+extrude 3.5
+scale 0.85
+extrude [0.1, 0, 2]
+collapse
+select.faces tag: 'tower', sides: 4, expect: 18
+uv.reset pixels: concat(map(range(12), k => [10 * (k % 6), 90, 10 * (k % 6) + 10, 40]), map(range(6), k => [[0, 40], [10, 40], [8, 0], [2, 0]])), fan: true
+paint each: shade(6 * range(18))
+select.faces tag: 'tower', sides: 3, expect: 6
+uv.reset pixels: [[64, 127], [127, 127], [96, 64]]
+
+# around a corner: the end turns before it goes on
+add.circle segments: 8, radius: 0.5, at: [4, 0, 1], rotate: [90, 0, 0], fill: 'ngon', material: 'wall', tag: 'tube'
+flip
+extrude 2
+rotate z: -45
+extrude [0.6, 1.4, 0]
+rotate z: -45
+extrude [2.4, 0.6, 0.4]
+select.faces tag: 'tube', sides: 4, expect: 24
+uv.reset pixels: [0, 0, 32, 32], fan: true
+
+# both ways from the middle, each end to a point
+add.circle segments: 5, at: [-4, 0, 1], radius: 1, fill: 'ngon', tag: 'spindle'
+extrude 2
+collapse
+select.loop near: [-3.1, 0.6, 1]
+extrude [0, 0, -1]
+collapse
+
+add.plane size: [2, 1], at: [-1, -3.5, 0], rotate: [0, -14, 0], tag: 'strip'
+select.edges near: [0, -3.5, 0.25], expect: 1
+extrude [2, 0, -0.5]
+select.none

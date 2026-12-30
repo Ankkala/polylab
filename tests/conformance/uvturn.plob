@@ -1,0 +1,21 @@
+plob3d 0.1
+# Conformance: UVs turned and scaled about the middle of their bounds, all as one and each face's own, on
+# prisms with every kind of cap.
+texture 'page', size: [128, 128]
+material.define 'wall', texture: 'page'
+
+add.cylinder segments: 6, radius: 1.3, depth: 3, rings: 2, at: [0, 1.5, 0], axis: 'y', material: 'wall', tag: 'ngon'
+select.faces tag: 'ngon', sides: 4, expect: 12
+uv.fit pixels: [10, 20, 50, 100], individual: true
+uv.rotate 90, individual: true
+select.faces tag: 'ngon', sides: 6, expect: 2
+uv.planar normal: '+y'
+uv.scale [-0.5, 0.25], pivot: 'bounds'
+add.cone segments: 5, radius: 1, radiusTop: 0.7, depth: 1.5, at: [3, 0.75, 0], axis: 'y', cap: 'fan', material: 'wall', tag: 'fan'
+uv.planar normal: '+y'
+uv.rotate 30, pivot: 'bounds'
+add.cylinder segments: 6, radius: 1, depth: 1.5, at: [6, 0.75, 0], axis: 'y', capTop: 'quads', capBottom: 'none', tag: 'quads'
+add.cylinder segments: 8, radius: 1.1, depth: 1, at: [9, 0.5, 0], axis: 'y', capBottom: 'grid', capTop: 'fan', material: 'wall', tag: 'grid'
+uv.fit pixels: [0, 0, 64, 64], individual: true
+uv.scale 0.5, pivot: 'bounds', individual: true
+select.none

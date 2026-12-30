@@ -659,25 +659,12 @@ static void test_add_faces(void) {
     expect_error("add.faces with a face of two", "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0]]]\n", "arguments", 2);
 }
 
-/* add.loft: an extrusion's sides, tips and open strips; and a rectangle as an outline */
-static void test_loft(void) {
-#define RINGS "plob3d 0.1\nlet ring = z => [[-1, -1, z], [1, -1, z], [2, 0, z], [1, 1, z], [-1, 1, z]]\n"
+/* UVs turned and scaled about their middle, and a rectangle as an outline, against the same thing written out */
+static void test_uv_shorthands(void) {
     static const struct {
         const char *what, *src, *longer;
         int verts, faces;
     } cases[] = {
-        {"an extrusion's sides", RINGS "add.loft [ring(0), ring(1), ring(3)]\n", RINGS "add.faces concat(map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], ring(1)[(k + 1) % 5], ring(1)[k]]), "
-         "map(range(5), k => [ring(1)[k], ring(1)[(k + 1) % 5], ring(3)[(k + 1) % 5], ring(3)[k]]))\n", 15, 10},
-        {"a pointed roof", RINGS "add.loft [ring(0), [[0, 0, 2]]]\n", RINGS "add.faces map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], [0, 0, 2]])\n", 6, 5},
-        {"a spindle", RINGS "add.loft [[[0, 0, -1]], ring(0), [[0, 0, 2]]]\n",
-         RINGS "add.faces concat(map(range(5), k => [[0, 0, -1], ring(0)[(k + 1) % 5], ring(0)[k]]), map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], [0, 0, 2]]))\n", 7, 10},
-        {"capped ends", RINGS "add.loft [ring(0), ring(1), ring(3)], cap: 'ngon'\n",
-         RINGS "add.faces concat(map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], ring(1)[(k + 1) % 5], ring(1)[k]]), map(range(5), k => [ring(1)[k], "
-               "ring(1)[(k + 1) % 5], ring(3)[(k + 1) % 5], ring(3)[k]]), [map([0, 4, 3, 2, 1], k => ring(0)[k]), ring(3)])\n", 15, 12},
-        {"a capped foot under a tip", RINGS "add.loft [ring(0), [[0, 0, 2]]], cap: 'ngon'\n",
-         RINGS "add.faces concat(map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], [0, 0, 2]]), [map([0, 4, 3, 2, 1], k => ring(0)[k])])\n", 6, 6},
-        {"an open strip", "plob3d 0.1\nadd.loft [[[0, 0, 0], [1, 0, 0], [2, 0, 1]], [[0, 1, 0], [1, 1, 0], [2, 1, 1]]], closed: false\n",
-         "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], [[1, 0, 0], [2, 0, 1], [2, 1, 1], [1, 1, 0]]]\n", 6, 2},
         {"uv.rotate about the middle", "plob3d 0.1\nadd.plane\nuv.reset uv: [0.25, 0.5, 0.75, 0.25]\nuv.rotate 180, pivot: 'bounds'\n",
          "plob3d 0.1\nadd.plane\nuv.reset uv: [0.75, 0.25, 0.25, 0.5]\n", 4, 1},
         {"uv.rotate of each face", "plob3d 0.1\nadd.cube\nuv.reset uv: [0, 0.5, 0.5, 0]\nuv.rotate 90, individual: true\n",
@@ -706,7 +693,7 @@ static void test_loft(void) {
             }
         }
         if (!same) {
-            printf("FAIL add.loft, %s: ok %d %d, %d verts, %d faces\n", cases[i].what, plob_result_ok(r), plob_result_ok(s), m.nverts, m.nfaces);
+            printf("FAIL %s: ok %d %d, %d verts, %d faces\n", cases[i].what, plob_result_ok(r), plob_result_ok(s), m.nverts, m.nfaces);
             failures++;
         }
         plob_result_free(r);
@@ -714,17 +701,9 @@ static void test_loft(void) {
         plob_result_free(s);
         plob_program_free(q);
     }
-    expect_error("add.loft of one outline", RINGS "add.loft [ring(0)]\n", "arguments", 3);
-    expect_error("add.loft of outlines that don't match", RINGS "add.loft [ring(0), [[0, 0, 1], [1, 0, 1], [0, 1, 1]]]\n", "arguments", 3);
-    expect_error("add.loft from tip to tip", "plob3d 0.1\nadd.loft [[[0, 0, 0]], [[0, 0, 1]]]\n", "arguments", 2);
-    expect_error("add.loft of lines, closed", "plob3d 0.1\nadd.loft [[[0, 0, 0], [1, 0, 0]], [[0, 0, 1], [1, 0, 1]]]\n", "arguments", 2);
     expect_error("uv.rotate about each middle and the origin", "plob3d 0.1\nadd.plane\nuv.reset uv: [0, 0, 1, 1]\nuv.rotate 90, pivot: 'origin', individual: true\n",
                  "arguments", 4);
-    expect_error("add.loft of a strip with caps", "plob3d 0.1\nadd.loft [[[0, 0, 0], [1, 0, 0]], [[0, 0, 1], [1, 0, 1]]], closed: false, capEnd: 'ngon'\n", "arguments", 2);
-    expect_ok("add.loft with a fan at one end", RINGS "add.loft [ring(0), ring(1)], capEnd: 'fan'\nexpect closed: false\n", 11, 10);
-    expect_error("add.loft of a line of points", "plob3d 0.1\nadd.loft [[0, 0, 0], [1, 0, 0], [1, 1, 0]]\n", "type", 2);
     expect_error("uv.reset of three numbers", "plob3d 0.1\nadd.plane\nuv.reset uv: [0, 0, 1]\n", "type", 3);
-#undef RINGS
 }
 
 /* Cuts keep a face's picture where it is: a plane mapped and painted by its place, cut, is mapped and
@@ -1774,7 +1753,7 @@ int main(void) {
     test_add_faces();
     test_each();
     test_cuts_keep_mapping();
-    test_loft();
+    test_uv_shorthands();
     test_uv_snap();
     test_poke_uvs();
     test_primitive_material();

@@ -630,8 +630,7 @@ fails for any x that is not greater than 0.
 ### 4.2 Caps
 
 **Cap(kind, r0, n, top, c)** closes the ring of vertices `r0 … r0+n-1`, which runs
-counter-clockwise about the local +Z (of a loft, seen from the end it goes to). A top cap faces +Z, a bottom cap
--Z. Let
+counter-clockwise about the local +Z. A top cap faces +Z, a bottom cap -Z. Let
 `order[i] = r0 + i` for a top cap and `r0 + (n - i) mod n` for a bottom cap (reversed, keeping
 the first vertex first). Faces have no template.
 
@@ -684,35 +683,6 @@ A face for each list of points, in order, each made as `add.face` makes one, wit
 (`weld` joins them where they meet): for faces computed with `map`, such as the sides between two rings
 of corners, `add.faces map(range(8), k => [low[k], low[(k + 1) % 8], high[(k + 1) % 8], high[k]])`.
 Fails with `arguments` if one has fewer than 3 or more than 1000 points.
-
-### add.loft
-
-`add.loft outlines, closed:, cap:, capStart:, capEnd:, at:, rotate:, tag:, material:`
-
-| parameter | type | default | flags |
-| --- | --- | --- | --- |
-| outlines | list of outlines (lists of points) | | pos, req |
-| closed | boolean | true | |
-| cap | cap kind | `'none'` | |
-| capStart, capEnd | cap kind | value of cap | |
-
-A surface through outlines, one after the other, as other modelers' *loft* makes: a tower's walls from the
-ground up, a tube, a hull through its cross-sections. Each outline has the same number n of points, the
-k-th of one joined to the k-th of the next; an outline of one point is a **tip** the surface closes to, at
-an end (a pointed roof) or between two. Fails with `arguments` for fewer than 2 outlines, for outlines of
-different lengths, for two tips in a row, and unless n ≥ 3, or n ≥ 2 with closed false.
-
-Vertices: the points of every outline in order. Faces, for each outline and the next in order, and each
-k = 0 … n-1 (n-2 with closed false), k' = (k + 1) mod n: with a the vertices of the outline, b those of
-the next, `[a_k, a_k', b_k', b_k]`; to a tip b `[a_k, a_k', b]`; from a tip a `[a, b_k', b_k]`. They face
-outward when the outlines run counter-clockwise seen from the end the surface goes to: an outline drawn
-counter-clockwise seen from above, then higher ones, are an extrusion's sides, in the same order.
-
-The ends are open unless they are capped, the first outline's by capStart and the last one's by capEnd (4.2):
-an end that is a tip gets no cap. Fails with `arguments` for a cap other than `'none'` with closed false. For
-each end with a `fan` cap, start first, the center vertex `mean(…)` of its outline's points is appended after
-the outlines' vertices. After the faces above, Cap(capStart, the first outline's first vertex, n, bottom) and
-then Cap(capEnd, the last outline's first vertex, n, top) add theirs, both facing out.
 
 ### add.grid
 
