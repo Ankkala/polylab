@@ -106,6 +106,8 @@ static const opdef OPS[] = {
     {"flip", op_flip, 0, "reverse the winding of the selected faces", {{0, 0, 0, 0}}},
     {"triangulate", op_triangulate, 0, "split the selected faces into triangles", {{0, 0, 0, 0}}},
     {"connect", op_connect, 0, "split each face between its two selected corners (an editor's connect)", {{0, 0, 0, 0}}},
+    {"knife", op_knife, 0, "cut the faces along lines drawn on them, from point to point (an editor's knife)",
+        {{"path", T_LINES, PR, 0}, {"selected", T_BOOL, 0, 0}}},
     {"rotateEdge", op_rotate_edge, 0, "turn each selected edge between its two faces to the next corners (an editor's rotate edge)",
         {{"ccw", T_BOOL, 0, 0}}},
     {"poke", op_poke, 0, "fan each selected face around a new center vertex", {{"offset", T_NUM, POS, 0}}},
@@ -230,6 +232,7 @@ static const char *type_name(const pdef *p) {
     case T_RECTS: return "[x0, y0, x1, y1] | list of rectangles";
     case T_COLORS: return "list of numbers or [r, g, b]";
     case T_FACES: return "[[[x, y, z], ...], ...]";
+    case T_LINES: return "[[x, y, z], ...] | list of lines";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";

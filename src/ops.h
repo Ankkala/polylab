@@ -23,6 +23,9 @@ PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, 
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
 PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
+PLOB_INTERNAL double point_seg_dist2(v3 p, v3 a, v3 b);         /* squared distances (spec/operations.md 2.18) */
+PLOB_INTERNAL double point_tri_dist2(v3 p, v3 a, v3 b, v3 c);
+PLOB_INTERNAL double point_face_dist2(pl_ctx *c, v3 p, int f);
 PLOB_INTERNAL v3 sel_pivot_point(pl_ctx *c, const char *pivot, const int *verts, int n);
 PLOB_INTERNAL void place_new(pl_ctx *c, int v0, int f0, int w0); /* apply at/rotate/tag to new geometry */
 PLOB_INTERNAL void select_new_faces(pl_ctx *c, int f0);
@@ -88,6 +91,7 @@ PLOB_INTERNAL void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_split(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flip(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_knife(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_connect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_rotate_edge(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_paint(pl_ctx *c, const value *a, const uint8_t *g);

@@ -876,6 +876,7 @@ PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
 PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
 PLOB_INTERNAL cattrs cattrs_grow(pl_arena *A, const cattrs *s, int n);        /* with room for n corners; not a fan */
 PLOB_INTERNAL void cattrs_lerp(cattrs *s, int k, int a, int b, double t);     /* corner k: between corners a and b */
+PLOB_INTERNAL void cattrs_mix(cattrs *s, int k, int a, int b, int c, double wb, double wc); /* corner k: a + (b - a) wb + (c - a) wc */
 PLOB_INTERNAL void cattrs_mean(cattrs *s, int k, int n);                      /* corner k: the mean of corners 0 .. n-1 */
 PLOB_INTERNAL void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k); /* corner k becomes the first */
 PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */
@@ -1091,7 +1092,7 @@ typedef struct program {
 typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
-    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES,
+    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES, T_LINES,
     T_RECTS, T_OUTLINE_OR_LIST, T_COLORS,
     T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;
@@ -1444,6 +1445,9 @@ PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, 
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
 PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
+PLOB_INTERNAL double point_seg_dist2(v3 p, v3 a, v3 b);         /* squared distances (spec/operations.md 2.18) */
+PLOB_INTERNAL double point_tri_dist2(v3 p, v3 a, v3 b, v3 c);
+PLOB_INTERNAL double point_face_dist2(pl_ctx *c, v3 p, int f);
 PLOB_INTERNAL v3 sel_pivot_point(pl_ctx *c, const char *pivot, const int *verts, int n);
 PLOB_INTERNAL void place_new(pl_ctx *c, int v0, int f0, int w0); /* apply at/rotate/tag to new geometry */
 PLOB_INTERNAL void select_new_faces(pl_ctx *c, int f0);
@@ -1509,6 +1513,7 @@ PLOB_INTERNAL void op_duplicate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_split(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_flip(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_knife(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_connect(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_rotate_edge(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_paint(pl_ctx *c, const value *a, const uint8_t *g);
@@ -1568,6 +1573,7 @@ typedef struct bedge {
 PLOB_INTERNAL int region_boundary(mesh *m, pl_arena *A, const uint8_t *in, const int *faces, int n, bedge **out);
 PLOB_INTERNAL void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, const double *ts, int n);
 PLOB_INTERNAL int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb);
+PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n);
 PLOB_INTERNAL void mesh_remap_verts(mesh *m, pl_arena *A, const int *target);
 PLOB_INTERNAL void mesh_clean_wires(mesh *m, pl_arena *A);
 PLOB_INTERNAL void mesh_drop_unused_in(mesh *m, pl_arena *A, const uint8_t *cand);
@@ -3135,6 +3141,16 @@ void cattrs_lerp(cattrs *s, int k, int a, int b, double t) {
     for (l = 1; l < s->nuvl; l++) {
         double *uv = s->luv + 2 * s->n * l;
         for (j = 0; j < 2; j++) uv[2 * k + j] = uv[2 * a + j] + (uv[2 * b + j] - uv[2 * a + j]) * t;
+    }
+}
+
+void cattrs_mix(cattrs *s, int k, int a, int b, int c, double wb, double wc) {
+    int j, l;
+    for (j = 0; j < 2; j++) s->uv[2 * k + j] = s->uv[2 * a + j] + (s->uv[2 * b + j] - s->uv[2 * a + j]) * wb + (s->uv[2 * c + j] - s->uv[2 * a + j]) * wc;
+    for (j = 0; j < 4; j++) s->col[4 * k + j] = s->col[4 * a + j] + (s->col[4 * b + j] - s->col[4 * a + j]) * wb + (s->col[4 * c + j] - s->col[4 * a + j]) * wc;
+    for (l = 1; l < s->nuvl; l++) {
+        double *uv = s->luv + 2 * s->n * l;
+        for (j = 0; j < 2; j++) uv[2 * k + j] = uv[2 * a + j] + (uv[2 * b + j] - uv[2 * a + j]) * wb + (uv[2 * c + j] - uv[2 * a + j]) * wc;
     }
 }
 
@@ -5534,6 +5550,7 @@ static const char *type_desc(const pdef *pd) {
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
     case T_RECT: return "a rectangle [x0, y0, x1, y1]";
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
+    case T_LINES: return "a line, a list of at least 2 points [[x, y, z], ...], or a list of lines";
     case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
     case T_OUTLINE_OR_LIST: return "an outline, a list of 2D points [[x, y], ...] or a rectangle [x0, y0, x1, y1], or a list of them";
@@ -5611,6 +5628,22 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         for (i = 0; i < v->u.l->n; i++)
             if (v->u.l->items[i].k != V_STR) return 0;
         return 1;
+    case T_LINES: {
+        int j;
+        if (v->k == V_LIST && v->u.l->n > 0 && is_vecn(v->u.l->items[0], 3)) {
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+        }
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++) {
+            const value *o = &v->u.l->items[i];
+            if (o->k != V_LIST || o->u.l->n < 2) return 0;
+            for (j = 0; j < o->u.l->n; j++)
+                if (!is_vecn(o->u.l->items[j], 3)) return 0;
+        }
+        return 1;
+    }
     case T_REC: return v->k == V_REC;
     case T_INT_OR_VEC3:
         if (is_int(*v)) return v->u.n >= 1;
@@ -6154,6 +6187,8 @@ static const opdef OPS[] = {
     {"flip", op_flip, 0, "reverse the winding of the selected faces", {{0, 0, 0, 0}}},
     {"triangulate", op_triangulate, 0, "split the selected faces into triangles", {{0, 0, 0, 0}}},
     {"connect", op_connect, 0, "split each face between its two selected corners (an editor's connect)", {{0, 0, 0, 0}}},
+    {"knife", op_knife, 0, "cut the faces along lines drawn on them, from point to point (an editor's knife)",
+        {{"path", T_LINES, PR, 0}, {"selected", T_BOOL, 0, 0}}},
     {"rotateEdge", op_rotate_edge, 0, "turn each selected edge between its two faces to the next corners (an editor's rotate edge)",
         {{"ccw", T_BOOL, 0, 0}}},
     {"poke", op_poke, 0, "fan each selected face around a new center vertex", {{"offset", T_NUM, POS, 0}}},
@@ -6278,6 +6313,7 @@ static const char *type_name(const pdef *p) {
     case T_RECTS: return "[x0, y0, x1, y1] | list of rectangles";
     case T_COLORS: return "list of numbers or [r, g, b]";
     case T_FACES: return "[[[x, y, z], ...], ...]";
+    case T_LINES: return "[[x, y, z], ...] | list of lines";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
     case T_PAIRS: return "list of [tag, tag]";
@@ -8679,30 +8715,71 @@ void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, c
     mesh_touch(m);
 }
 
-/* Split face f along the diagonal between its corners ka and kb: f keeps corners ka..kb, the new
- * face (appended, same attributes) gets kb..ka, both with their corners' UVs and colors. Returns the
- * new face. */
-int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) {
-    int n = m->fn[f], i, n1, n2, nf;
+/* Split face f between its corners ka and kb: f keeps corners ka..kb, the new face (appended, same
+ * attributes) gets kb..ka, both with their corners' UVs and colors. Returns the new face. */
+int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) { return mesh_split_face_by(m, A, f, ka, kb, NULL, 0); }
+
+/* The same by way of the vertices mid, n of them inside the face from ka to kb: both faces get them,
+ * with the UVs and colors the face has there. The lower of ka and kb is where f starts. */
+int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n) {
+    int fn = m->fn[f], i, t, k, n1, n2, nf, back = n && ka > kb;
     pl_mark mk = pl_arena_mark(A);
-    int *p1 = PL_NEW(A, int, n + 1), *p2 = PL_NEW(A, int, n + 1), *src = PL_NEW(A, int, n + 1);
+    int *p1 = PL_NEW(A, int, fn + n + 1), *p2 = PL_NEW(A, int, fn + n + 1), *s1 = PL_NEW(A, int, fn + n + 1), *s2 = PL_NEW(A, int, fn + n + 1);
     cattrs s = mesh_save_cattrs(m, A, f);
+    if (back) { /* mid runs from kb to ka then */
+        i = ka;
+        ka = kb;
+        kb = i;
+    }
+    if (n) {
+        int *tri = PL_NEW(A, int, 3 * fn), nt = triangulate_face(m, f, tri, A);
+        s = cattrs_grow(A, &s, fn + n);
+        for (i = 0; i < n; i++) {
+            v3 p = m->co[mid[i]];
+            int best = -1;
+            double bd = 0;
+            for (t = 0; t < nt; t++) {
+                double d = point_tri_dist2(p, m->co[mesh_fv(m, f, tri[3 * t])], m->co[mesh_fv(m, f, tri[3 * t + 1])], m->co[mesh_fv(m, f, tri[3 * t + 2])]);
+                if (best < 0 || d < bd) {
+                    best = t;
+                    bd = d;
+                }
+            }
+            if (best >= 0) {
+                const int *q = tri + 3 * best;
+                v3 a = m->co[mesh_fv(m, f, q[0])], b = m->co[mesh_fv(m, f, q[1])], c = m->co[mesh_fv(m, f, q[2])];
+                v3 nn = v3_cross(v3_sub(b, a), v3_sub(c, a));
+                double l2 = v3_len2(nn);
+                cattrs_mix(&s, fn + i, q[0], q[1], q[2], v3_dot(v3_cross(v3_sub(a, c), v3_sub(p, c)), nn) / l2, v3_dot(v3_cross(v3_sub(b, a), v3_sub(p, a)), nn) / l2);
+            }
+        }
+    }
     n1 = 0;
-    for (i = ka;; i = (i + 1) % n) {
+    for (i = ka;; i = (i + 1) % fn) {
+        s1[n1] = i;
         p1[n1++] = mesh_fv(m, f, i);
         if (i == kb) break;
     }
+    for (i = 0; i < n; i++) { /* and back, from kb to ka */
+        k = back ? i : n - 1 - i;
+        s1[n1] = fn + k;
+        p1[n1++] = mid[k];
+    }
     n2 = 0;
-    for (i = kb;; i = (i + 1) % n) {
+    for (i = kb;; i = (i + 1) % fn) {
+        s2[n2] = i;
         p2[n2++] = mesh_fv(m, f, i);
         if (i == ka) break;
     }
+    for (i = 0; i < n; i++) {
+        k = back ? n - 1 - i : i;
+        s2[n2] = fn + k;
+        p2[n2++] = mid[k];
+    }
     nf = mesh_add_face(m, p2, n2, f);
     mesh_set_face_verts(m, f, p1, n1);
-    for (i = 0; i < n1; i++) src[i] = (ka + i) % n;
-    mesh_put_cattrs(m, f, &s, src);
-    for (i = 0; i < n2; i++) src[i] = (kb + i) % n;
-    mesh_put_cattrs(m, nf, &s, src);
+    mesh_put_cattrs(m, f, &s, s1);
+    mesh_put_cattrs(m, nf, &s, s2);
     pl_arena_reset(A, mk);
     return nf;
 }
@@ -11126,7 +11203,7 @@ static void commit(pl_ctx *c, int kind, uint8_t *hit, const char *what) {
 
 /* ------------------------------------------------------------------ distances for `near` */
 
-static double point_seg_dist2(v3 p, v3 a, v3 b) {
+double point_seg_dist2(v3 p, v3 a, v3 b) {
     v3 ab = v3_sub(b, a);
     double l2 = v3_len2(ab), t;
     if (l2 == 0) return v3_len2(v3_sub(p, a));
@@ -11137,7 +11214,7 @@ static double point_seg_dist2(v3 p, v3 a, v3 b) {
 }
 
 /* Squared distance from p to triangle abc (closest point by regions). */
-static double point_tri_dist2(v3 p, v3 a, v3 b, v3 c) {
+double point_tri_dist2(v3 p, v3 a, v3 b, v3 c) {
     v3 n = v3_cross(v3_sub(b, a), v3_sub(c, a));
     double nl2 = v3_len2(n);
     if (nl2 > 0) {
@@ -11158,8 +11235,7 @@ static double point_tri_dist2(v3 p, v3 a, v3 b, v3 c) {
     }
 }
 
-
-static double point_face_dist2(pl_ctx *c, v3 p, int f) {
+double point_face_dist2(pl_ctx *c, v3 p, int f) {
     mesh *m = &c->m;
     int *t = PL_NEW(&c->scratch, int, 3 * m->fn[f]);
     int nt = triangulate_face(m, f, t, &c->scratch), i;
@@ -12976,6 +13052,177 @@ void op_subsurf(pl_ctx *c, const value *a, const uint8_t *g) {
             for (i = f0; i < m->nf; i++) m->fsel[i] = 1;
         }
     }
+}
+
+/* ------------------------------------------------------------------ knife (spec/operations.md) */
+
+#define KNIFE_TOL 0.001
+
+typedef struct knife {
+    pl_ctx *c;
+    ivec cand; /* by face: may be cut */
+    ivec seg;  /* the lines' edges so far, vertex pairs */
+} knife;
+
+/* The vertex of the candidate faces at p, or a new one in the edge of theirs it lies on; -1 when it
+ * is on neither. */
+static int knife_place(knife *k, v3 p) {
+    mesh *m = &k->c->m;
+    int f, i, e, v = -1, best = -1, a, b;
+    double bd = 0, t;
+    v3 ab;
+    for (f = 0; f < m->nf; f++) {
+        if (!k->cand.a[f]) continue;
+        for (i = 0; i < m->fn[f]; i++) {
+            int w = mesh_fv(m, f, i);
+            v3 d = v3_sub(m->co[w], p);
+            if (dm_abs(d.x) <= KNIFE_TOL && dm_abs(d.y) <= KNIFE_TOL && dm_abs(d.z) <= KNIFE_TOL && (v < 0 || w < v)) v = w;
+        }
+    }
+    if (v >= 0) return v;
+    mesh_adj(m);
+    for (e = 0; e < m->ne; e++) {
+        int on = 0;
+        double d;
+        for (i = m->ef_off[e]; i < m->ef_off[e + 1]; i++) on |= k->cand.a[m->ef[i]];
+        if (!on) continue;
+        d = point_seg_dist2(p, m->co[m->ev[2 * e]], m->co[m->ev[2 * e + 1]]);
+        if (d <= KNIFE_TOL * KNIFE_TOL && (best < 0 || d < bd)) {
+            best = e;
+            bd = d;
+        }
+    }
+    if (best < 0) return -1;
+    a = m->ev[2 * best];
+    b = m->ev[2 * best + 1];
+    ab = v3_sub(m->co[b], m->co[a]);
+    t = v3_dot(v3_sub(p, m->co[a]), ab) / v3_len2(ab);
+    v = mesh_add_vert(m, p);
+    mesh_insert_edge_verts(m, &k->c->scratch, a, b, &v, &t, 1);
+    for (i = 0; i + 1 < k->seg.n; i += 2) /* an earlier line's edge, in two now */
+        if ((k->seg.a[i] == a && k->seg.a[i + 1] == b) || (k->seg.a[i] == b && k->seg.a[i + 1] == a)) {
+            k->seg.a[i] = a;
+            k->seg.a[i + 1] = v;
+            iv_push(&k->c->scratch, &k->seg, v);
+            iv_push(&k->c->scratch, &k->seg, b);
+            break;
+        }
+    return v;
+}
+
+/* Cuts every candidate face with corners at vertices u and w between them, by way of the points mid
+ * inside it. 0 when there is none; with no points, u and w at the ends of an edge are cut already. */
+static int knife_cut(knife *k, int u, int w, const v3 *mid, int n) {
+    pl_ctx *c = k->c;
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int *vs = PL_NEW(A, int, n + 1), nf0 = m->nf, f, i, pass, made = 0;
+    for (pass = n ? 1 : 0; pass < 2; pass++) /* first whether it is an edge already */
+        for (f = 0; f < nf0; f++) {
+            int ku = -1, kw = -1, fn = m->fn[f], beside;
+            if (!k->cand.a[f]) continue;
+            for (i = fn - 1; i >= 0; i--) {
+                if (mesh_fv(m, f, i) == u) ku = i;
+                if (mesh_fv(m, f, i) == w) kw = i;
+            }
+            if (ku < 0 || kw < 0) continue;
+            beside = (ku + 1) % fn == kw || (kw + 1) % fn == ku;
+            if (pass == 0) {
+                if (beside) return 1;
+                continue;
+            }
+            for (i = 0; i < n; i++)
+                if (point_face_dist2(c, mid[i], f) > KNIFE_TOL * KNIFE_TOL) break;
+            if (i < n) continue;
+            if (!made)
+                for (i = 0; i < n; i++) vs[i] = mesh_add_vert(m, mid[i]);
+            if (n || ku < kw) mesh_split_face_by(m, A, f, ku, kw, vs, n);
+            else mesh_split_face(m, A, f, kw, ku);
+            iv_push(A, &k->cand, 1);
+            made = 1;
+        }
+    if (!made) return 0;
+    for (i = 0; i <= n; i++) {
+        iv_push(A, &k->seg, i ? vs[i - 1] : u);
+        iv_push(A, &k->seg, i < n ? vs[i] : w);
+    }
+    return 1;
+}
+
+/* Where the straight line from vertex u to w first crosses an edge of a candidate face around u, as
+ * a vertex; -1 when it leaves the faces. */
+static int knife_cross(knife *k, int u, int w) {
+    mesh *m = &k->c->m;
+    v3 pu = m->co[u], d1 = v3_sub(m->co[w], pu), at = pu;
+    double len = v3_len(d1), bs = 0;
+    int f, i, found = 0;
+    for (f = 0; f < m->nf; f++) {
+        int fn = m->fn[f], has = 0;
+        if (!k->cand.a[f]) continue;
+        for (i = 0; i < fn; i++) has |= mesh_fv(m, f, i) == u;
+        if (!has) continue;
+        for (i = 0; i < fn; i++) {
+            int a = mesh_fv(m, f, i), b = mesh_fv(m, f, (i + 1) % fn);
+            v3 pa = m->co[a], d2 = v3_sub(m->co[b], pa), r = v3_sub(pa, pu), n = v3_cross(d1, d2);
+            double n2 = v3_len2(n), s, t, tol, l2 = v3_len2(d2), gap;
+            if (a == u || b == u || n2 <= 1e-12 * v3_len2(d1) * l2) continue;
+            s = v3_dot(v3_cross(r, d2), n) / n2;
+            t = v3_dot(v3_cross(r, d1), n) / n2;
+            tol = KNIFE_TOL / v3_len(d2);
+            gap = v3_dot(r, n);
+            if (s * len <= KNIFE_TOL || s > 1 || t < -tol || t > 1 + tol || gap * gap > KNIFE_TOL * KNIFE_TOL * n2) continue;
+            if (found && s >= bs) continue;
+            found = 1;
+            bs = s;
+            at = v3_lerp(pa, m->co[b], t < 0 ? 0 : t > 1 ? 1 : t);
+        }
+    }
+    return found ? knife_place(k, at) : -1;
+}
+
+void op_knife(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    const value *lines = opt(c, "path");
+    int selected = opt_bool(c, "selected", 0), l, i, f;
+    knife k;
+    memset(&k, 0, sizeof k);
+    k.c = c;
+    for (f = 0; f < m->nf; f++) iv_push(A, &k.cand, !selected);
+    if (selected) {
+        ivec fs = need_faces(c, "knife");
+        for (i = 0; i < fs.n; i++) k.cand.a[fs.a[i]] = 1;
+    }
+    for (l = 0; l < lines->u.l->n; l++) {
+        const vlist *line = lines->u.l->items[l].u.l;
+        v3 *mid = PL_NEW(A, v3, line->n), p = av_vec3(&line->items[0]), q;
+        int n = 0, u = knife_place(&k, p), w, from = 0;
+        if (u < 0) pl_fail(c, "topology", "a line starts on a corner or an edge of a face: [%g, %g, %g] isn't on one", p.x, p.y, p.z);
+        for (i = 1; i < line->n; i++) {
+            p = av_vec3(&line->items[from]);
+            q = av_vec3(&line->items[i]);
+            w = knife_place(&k, q);
+            if (w < 0) {
+                mid[n++] = q;
+                continue;
+            }
+            if (w == u) pl_fail(c, "topology", "the line comes back to [%g, %g, %g], where it was", q.x, q.y, q.z);
+            while (!knife_cut(&k, u, w, mid, n)) {
+                int x = n ? -1 : knife_cross(&k, u, w);
+                if (n) pl_fail(c, "topology", "no face has the line's points from [%g, %g, %g] to [%g, %g, %g]: give a point where it crosses an edge", p.x, p.y, p.z, q.x, q.y, q.z);
+                if (x < 0 || x == u) pl_fail(c, "topology", "the line from [%g, %g, %g] to [%g, %g, %g] leaves the faces", p.x, p.y, p.z, q.x, q.y, q.z);
+                knife_cut(&k, u, x, NULL, 0);
+                u = x;
+                if (u == w) break;
+            }
+            u = w;
+            n = 0;
+            from = i;
+        }
+        if (n) pl_fail(c, "topology", "a line ends on a corner or an edge of a face: [%g, %g, %g] isn't on one", mid[n - 1].x, mid[n - 1].y, mid[n - 1].z);
+    }
+    if (!k.seg.n) pl_fail(c, "topology", "the lines run along edges: there is nothing to cut");
+    sel_edges(m, A, k.seg.a, k.seg.n / 2);
 }
 
 /* ==== ops_mod.c ==== */

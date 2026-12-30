@@ -96,7 +96,7 @@ static void commit(pl_ctx *c, int kind, uint8_t *hit, const char *what) {
 
 /* ------------------------------------------------------------------ distances for `near` */
 
-static double point_seg_dist2(v3 p, v3 a, v3 b) {
+double point_seg_dist2(v3 p, v3 a, v3 b) {
     v3 ab = v3_sub(b, a);
     double l2 = v3_len2(ab), t;
     if (l2 == 0) return v3_len2(v3_sub(p, a));
@@ -107,7 +107,7 @@ static double point_seg_dist2(v3 p, v3 a, v3 b) {
 }
 
 /* Squared distance from p to triangle abc (closest point by regions). */
-static double point_tri_dist2(v3 p, v3 a, v3 b, v3 c) {
+double point_tri_dist2(v3 p, v3 a, v3 b, v3 c) {
     v3 n = v3_cross(v3_sub(b, a), v3_sub(c, a));
     double nl2 = v3_len2(n);
     if (nl2 > 0) {
@@ -128,8 +128,7 @@ static double point_tri_dist2(v3 p, v3 a, v3 b, v3 c) {
     }
 }
 
-
-static double point_face_dist2(pl_ctx *c, v3 p, int f) {
+double point_face_dist2(pl_ctx *c, v3 p, int f) {
     mesh *m = &c->m;
     int *t = PL_NEW(&c->scratch, int, 3 * m->fn[f]);
     int nt = triangulate_face(m, f, t, &c->scratch), i;

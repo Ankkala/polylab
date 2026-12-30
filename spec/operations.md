@@ -190,6 +190,15 @@ kb. The new face, corners `kb, kb+1, …, ka` (indices mod n), is appended with 
 f's corner list becomes corners `ka, ka+1, …, kb`. If f has UVs, both faces keep those of their
 corners, and *has-UV*.
 
+**SplitFaceBy(f, ka, kb, M)** does the same by way of the vertices M = [m0, …, mn-1] inside the
+face, in order from corner ka to kb. If kb < ka, ka and kb swap and M is reversed first. The new
+face is the corners `kb, kb+1, …, ka` and then M; f becomes the corners `ka, ka+1, …, kb` and then M
+reversed. If f has UVs, its layers and its colors at m_i are those of f's triangulation
+([output.md](output.md)) there: of its triangle (a, b, c) with the smallest `tridist2(P(m_i), …)` (2.18;
+the first of equals), with `n = cross(b - a, c - a)`, `l2 = len2(n)`,
+`wb = dot(cross(a - c, p - c), n) / l2` and `wc = dot(cross(b - a, p - a), n) / l2`:
+`uv_a + (uv_b - uv_a) * wb + (uv_c - uv_a) * wc`. With M empty it is SplitFace.
+
 ### 2.9 Merge vertices
 
 **Merge(T)** takes a target for every vertex, with `T(T(v)) = T(v)`, and replaces each vertex by
@@ -1795,6 +1804,47 @@ corner); otherwise SplitFace(f, k1, k2) (2.8), both faces keeping f's mapping. F
 if no face was split.
 
 The selection becomes (edge kind) the new edges `(v(k1), v(k2))`.
+
+### knife
+
+`knife path, selected:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| path | line or lines | | pos, req |
+| selected | boolean | false | |
+
+Cuts faces along lines drawn on them from point to point, as an editor's knife does (Blender's K). A
+point is a corner of a face, a point on an edge, which gets a corner there, or, between two of those, a
+point inside a face, where the line bends. Between corners or points on edges the line may run straight
+across several faces that lie in it.
+
+The *candidates* are all faces, or with `selected: true` need faces, and the faces cut from them. All
+distances are within 0.001. Every line is cut in the order given, its points in order:
+
+1. **Place(p)** finds a point's vertex: the lowest-numbered vertex of a candidate that is at p in every
+   coordinate; else, with e = (a, b) the edge of a candidate with the smallest `segdist2(p, e)` (the first
+   of equals in edge order) if that is within 0.001², a new vertex v at p, by InsertVerts(a, b, [v]) with
+   `t = dot(p - P(a), P(b) - P(a)) / len2(P(b) - P(a))` (2.7), so that every face with the edge gets the
+   corner; else none: the point is inside a face.
+2. The line's first point and its last must have a vertex (`topology` otherwise). From vertex u of one point
+   with a vertex to w of the next, with the points M between them inside a face (`topology` if u = w):
+   **Cut(u, w, M)**. If M is empty and a candidate has u and w as neighbouring corners, the line runs along
+   that edge and nothing is cut. Otherwise every candidate f, ascending, with corners at both (the first at
+   each) and, for each point of M, `facedist2 <= 0.001²`, is split by SplitFaceBy(f, u's corner, w's, M)
+   (2.8), the lower corner first when M is empty; the vertices of M are appended before the first split.
+3. If no candidate was split so: with points in M the step fails with `topology`. Without, the line **crosses**
+   an edge on the way: over the candidates f with a corner at u, ascending, and their edges (a, b) in corner
+   order, neither end u, with `d1 = P(w) - P(u)`, `d2 = P(b) - P(a)`, `r = P(a) - P(u)`, `n = cross(d1, d2)` (skipped
+   if `len2(n) <= 1e-12 * len2(d1) * len2(d2)`), `s = dot(cross(r, d2), n) / len2(n)` and
+   `t = dot(cross(r, d1), n) / len2(n)`: the one with the smallest s, the first of equals, of those with
+   `s * len(d1) > 0.001`, `s <= 1`, t within `0.001 / len(d2)` of 0 to 1, and
+   `dot(r, n)^2 <= 0.001^2 * len2(n)`. Fails with `topology` if there is none: the line leaves the faces.
+   With t clamped to 0..1, `x = Place(lerp(P(a), P(b), t))`; Cut(u, x), and on from x to w in the same way.
+
+Fails with `topology` if no line cut anything or ran along an edge. The faces cut keep their attributes and
+their picture, *fan* excepted. The selection becomes (edge kind) the edges of the lines, those they run
+along included.
 
 ### rotateEdge
 

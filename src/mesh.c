@@ -242,6 +242,16 @@ void cattrs_lerp(cattrs *s, int k, int a, int b, double t) {
     }
 }
 
+void cattrs_mix(cattrs *s, int k, int a, int b, int c, double wb, double wc) {
+    int j, l;
+    for (j = 0; j < 2; j++) s->uv[2 * k + j] = s->uv[2 * a + j] + (s->uv[2 * b + j] - s->uv[2 * a + j]) * wb + (s->uv[2 * c + j] - s->uv[2 * a + j]) * wc;
+    for (j = 0; j < 4; j++) s->col[4 * k + j] = s->col[4 * a + j] + (s->col[4 * b + j] - s->col[4 * a + j]) * wb + (s->col[4 * c + j] - s->col[4 * a + j]) * wc;
+    for (l = 1; l < s->nuvl; l++) {
+        double *uv = s->luv + 2 * s->n * l;
+        for (j = 0; j < 2; j++) uv[2 * k + j] = uv[2 * a + j] + (uv[2 * b + j] - uv[2 * a + j]) * wb + (uv[2 * c + j] - uv[2 * a + j]) * wc;
+    }
+}
+
 static double column_mean(const double *v, int stride, int n) {
     double sum = 0;
     int i;

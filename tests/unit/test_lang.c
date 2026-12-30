@@ -1639,6 +1639,20 @@ int main(void) {
     expect_error("expect count", "plob3d 0.1\nadd.cube\nselect.faces '+z', expect: 2\n", "expect", 3);
     expect_error("empty selection", "plob3d 0.1\nadd.cube\nselect.faces where: f => f.z > 5\n", "empty-selection", 3);
     expect_error("unknown tag", "plob3d 0.1\nadd.cube\nselect.tagged 'nope'\n", "unknown-tag", 3);
+    /* knife: lines from point to point */
+    expect_ok("knife across a quad", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [1, 0.5, 0]]\nexpect maxTris: 4\n", 6, 2);
+    expect_ok("knife along the diagonal", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, -1, 0], [1, 1, 0]]\n", 4, 2);
+    expect_ok("knife through a point inside", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [0, 0.5, 0], [1, 0, 0]]\n", 7, 2);
+    expect_ok("knife: out of a corner and back into its neighbour", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, -1, 0], [0, 0, 0], [1, -1, 0]]\n", 5, 2);
+    expect_ok("knife: several lines, one from a point of another", "plob3d 0.1\nadd.plane size: 2\nknife [[[-1, 0, 0], [0, 0.5, 0], [1, 0, 0]], [[0, 0.5, 0], [0, 1, 0]]]\n", 8, 3);
+    expect_ok("knife straight across a grid", "plob3d 0.1\nadd.grid size: 3, divisions: 3\nknife [[-1.5, -1, 0], [1.5, 1, 0]]\n", 22, 14);
+    expect_ok("knife across a grid through a corner", "plob3d 0.1\nadd.grid size: 2, divisions: 2\nknife [[-1, -1, 0], [1, 1, 0]]\n", 9, 6);
+    expect_ok("knife round a cube's corner", "plob3d 0.1\nadd.cube size: 2\nknife [[0, -1, 1], [1, -1, 0], [1, 0, 1], [0, -1, 1]]\n", 11, 9);
+    expect_ok("knife: only the selected faces", "plob3d 0.1\nadd.plane size: 2\nadd.plane size: 2\nknife [[-1, 0, 0], [1, 0, 0]], selected: true\n", 10, 3);
+    expect_error("knife: a line from inside a face", "plob3d 0.1\nadd.plane size: 2\nknife [[0, 0, 0], [1, 0, 0]]\n", "topology", 3);
+    expect_error("knife: a line that ends inside", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [0, 0, 0]]\n", "topology", 3);
+    expect_error("knife off the faces", "plob3d 0.1\nadd.cube size: 2\nknife [[-1, -1, -1], [1, 1, 1]]\n", "topology", 3);
+    expect_error("knife: a line of one point", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0]]\n", "type", 3);
     expect_error("unknown tag in a list", "plob3d 0.1\nadd.cube tag: 'a'\nselect.tagged ['a', 'nope']\n", "unknown-tag", 3);
     expect_error("an empty list of tags", "plob3d 0.1\nadd.cube tag: 'a'\nselect.tagged []\n", "empty-selection", 3);
     expect_error("a list with something else than tags", "plob3d 0.1\nadd.cube tag: 'a'\nselect.tagged ['a', 2]\n", "type", 3);

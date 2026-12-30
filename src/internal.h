@@ -260,6 +260,7 @@ PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
 PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
 PLOB_INTERNAL cattrs cattrs_grow(pl_arena *A, const cattrs *s, int n);        /* with room for n corners; not a fan */
 PLOB_INTERNAL void cattrs_lerp(cattrs *s, int k, int a, int b, double t);     /* corner k: between corners a and b */
+PLOB_INTERNAL void cattrs_mix(cattrs *s, int k, int a, int b, int c, double wb, double wc); /* corner k: a + (b - a) wb + (c - a) wc */
 PLOB_INTERNAL void cattrs_mean(cattrs *s, int k, int n);                      /* corner k: the mean of corners 0 .. n-1 */
 PLOB_INTERNAL void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k); /* corner k becomes the first */
 PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */
@@ -475,7 +476,7 @@ typedef struct program {
 typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
-    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES,
+    T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES, T_LINES,
     T_RECTS, T_OUTLINE_OR_LIST, T_COLORS,
     T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;

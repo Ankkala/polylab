@@ -93,6 +93,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `array count:, offset:, rotate: { axis:, degrees:, pivot: }` | copies of the selected faces |
 | `bridge` | two selected face regions (removed and tunnelled) or two edge loops |
 | `delete`, `dissolve`, `merge`, `weld`, `fill`, `gridFill`, `duplicate`, `flip` | |
+| `knife [p0, p1, ...]` | cut the faces along a line from point to point, the way to draw a break, a doorway's outline or a road on a wall or the ground: a point is a corner, or lies on an edge (which gets a corner there), or between those inside a face, where the line bends. A list of lines cuts them all: `knife [[[0, -1, 0], [0, 1, 0]], [[0, 0, 0], [1, 0, 0]]]`. `selected: true` cuts only the selected faces. The picture stays where it was |
 | `connect` | split each face between its two selected corners (select the two vertices): the way to pick which diagonal a quad is split along, keeping its UVs |
 | `select.edges ...` then `subdivide` | cut corners into the selected edges (`cuts:` per edge; the faces on them keep the new corners as n-gons) and select them, to move them where a corner belongs; `connect` then splits the faces at them. With faces selected, `subdivide` grid-splits quads instead |
 | `rotateEdge` | turn each selected edge between its two faces to the next corners (Blender's Rotate Edge): two triangles swap their shared diagonal, so a fan around a `poke` center can be laid out another way without dissolving into a folded polygon |
