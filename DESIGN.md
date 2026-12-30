@@ -176,7 +176,8 @@ library evaluates it on the CPU, so every consumer gets the same maps.
   single asset, so a level gets a fix to its crate, and they map directly onto engine scene
   instances and glTF nodes. The transform is stored as a matrix, not as at/rotate/scale, so
   composing operations (scale, rotate, scale) never loses anything; mirroring is allowed and
-  flagged. Referenced models run once per file and params, and a cycle is an error.
+  flagged. Referenced models run once per file and params, for as many runs as share them
+  (`plob_run_refs`), and a cycle is an error.
 - **Params** make a file a family of assets (`param size = 0.6`), set where it is used. Paths stay
   literals, so params never change which files a model uses.
 - **Our own tangents.** Normal maps need a tangent frame that the baker, the exporter and the
