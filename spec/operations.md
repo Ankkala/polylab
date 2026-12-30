@@ -1418,8 +1418,8 @@ leaves the faces around them with the new corners (`connect` splits them where w
 
 The selection becomes (vert kind) the new vertices. No groups.
 
-**Faces** (any other selection kind): grid-splits quads. L = need faces. Fails with `topology` if
-a face of L is not a quad.
+**Faces** (any other selection kind): grid-splits quads, and triangles into triangles like them. L = need
+faces. Fails with `topology` if a face of L has more than 4 corners.
 
 1. **Edge points**: for each edge (a, b) of a face of L, in edge order: for k = 1 … cuts append
    `lerp(P(a), P(b), k / n)` as `E(a,b)[k]`.
@@ -1429,11 +1429,15 @@ a face of L is not a quad.
    end of that edge, else `E[cuts + 1 - t]`, at `(t, 0)` for s = 0, `(n, t)` for s = 1,
    `(n - t, n)` for s = 2, `(0, n - t)` for s = 3. Interior points, for j = 1 … n-1 (outer),
    i = 1 … n-1 (inner): `lerp(lerp(p0, p1, i/n), lerp(p3, p2, i/n), j/n)` appended as `G(i, j)`.
+   A triangle's grid is the half with i + j ≤ n: `G(0,0) = q0`, `G(n,0) = q1`, `G(0,n) = q2`; its sides
+   fill `(t, 0)`, `(n - t, t)` and `(0, n - t)` in the same way; its interior points, for j = 1 … n-1 (outer),
+   i = 1 … n-j-1 (inner), are `lerp(lerp(p0, p2, j/n), lerp(p1, p2, j/n), i/(n - j))`.
 3. For each edge of step 1 in order: InsertVerts(a, b, E(a,b)[1 … cuts]). This also adds the
    points to unselected faces and loose edges on those edges.
 4. For each face f of L in order, for j = 0 … n-1 (outer), i = 0 … n-1 (inner), the quad
-   `[G(i,j), G(i+1,j), G(i+1,j+1), G(i,j+1)]`: the first replaces f's corners, the others are
-   appended with template f. If f has UVs, the quads keep its mapping: the corner at `G(i, j)` gets
+   `[G(i,j), G(i+1,j), G(i+1,j+1), G(i,j+1)]`; for a triangle, i = 0 … n-j-1 (inner), the triangle
+   `[G(i,j), G(i+1,j), G(i,j+1)]` and, if i < n-j-1, `[G(i+1,j), G(i+1,j+1), G(i,j+1)]`. The first replaces f's
+   corners, the others are appended with template f. If f has UVs, the new faces keep its mapping: the corner at `G(i, j)` gets
    what its point is computed from, with f's UVs at q0 … q3 in place of p0 … p3.
 
 The selection becomes the faces of L and all new faces. No groups.

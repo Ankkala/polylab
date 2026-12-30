@@ -341,12 +341,12 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
     fs = need_faces(c, "subdivide");
     n = cuts + 1;
     for (i = 0; i < fs.n; i++)
-        if (m->fn[fs.a[i]] != 4) pl_fail(c, "topology", "subdivide works on quads; a selected face has %d sides", m->fn[fs.a[i]]);
+        if (m->fn[fs.a[i]] > 4) pl_fail(c, "topology", "subdivide works on quads and triangles; a selected face has %d sides", m->fn[fs.a[i]]);
     mesh_adj(m);
     /* edges of the selected faces in edge order, each cut once (vertices from the lower end) */
     ef = PL_NEW(A, int, m->ne + 1);
     for (i = 0; i < fs.n; i++)
-        for (k = 0; k < 4; k++) ef[m->cedge[m->fc[fs.a[i]] + k]] = 1;
+        for (k = 0; k < m->fn[fs.a[i]]; k++) ef[m->cedge[m->fc[fs.a[i]] + k]] = 1;
     imap_init(A, &eidx, 64);
     epts = PL_NEW(A, int, m->ne * cuts + 1);
     edges_of_faces = PL_NEW(A, int, 2 * m->ne + 2);
@@ -364,42 +364,54 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
     }
     {
         /* grids before the edges change */
-        int **grid = PL_NEW(A, int *, fs.n + 1);
-        cattrs *attrs = PL_NEW(A, cattrs, fs.n + 1); /* corners 0 .. 3 the quad's, 4 + j (n + 1) + i the grid's */
+        int **grid = PL_NEW(A, int *, fs.n + 1), *nsides = PL_NEW(A, int, fs.n + 1);
+        cattrs *attrs = PL_NEW(A, cattrs, fs.n + 1); /* corners 0 .. 3 the face's, 4 + j (n + 1) + i the grid's */
         for (i = 0; i < fs.n; i++) {
-            int f = fs.a[i], q[4], s, ii, jj;
+            int f = fs.a[i], sides = m->fn[f], q[4], s, ii, jj; /* a triangle's grid is the half with i + j <= n */
             int *G = PL_NEW(A, int, (n + 1) * (n + 1));
             v3 p[4];
             cattrs s4 = mesh_save_cattrs(m, A, f), at = cattrs_grow(A, &s4, 4 + (n + 1) * (n + 1) + 2);
-            for (k = 0; k < 4; k++) {
+            for (k = 0; k < sides; k++) {
                 q[k] = mesh_fv(m, f, k);
                 p[k] = m->co[q[k]];
             }
             cattrs_lerp(&at, 4, 0, 0, 0);
             cattrs_lerp(&at, 4 + n, 1, 1, 0);
-            cattrs_lerp(&at, 4 + n * (n + 1) + n, 2, 2, 0);
-            cattrs_lerp(&at, 4 + n * (n + 1), 3, 3, 0);
+            cattrs_lerp(&at, 4 + n * (n + 1), sides - 1, sides - 1, 0);
             G[0] = q[0];
             G[n] = q[1];
-            G[n * (n + 1) + n] = q[2];
-            G[n * (n + 1)] = q[3];
+            G[n * (n + 1)] = q[sides - 1];
+            if (sides == 4) {
+                cattrs_lerp(&at, 4 + n * (n + 1) + n, 2, 2, 0);
+                G[n * (n + 1) + n] = q[2];
+            }
             /* sides: (corner from, corner to, start index, step) */
-            for (s = 0; s < 4; s++) {
-                int from = q[s], to = q[(s + 1) % 4];
+            for (s = 0; s < sides; s++) {
+                int from = q[s], to = q[(s + 1) % sides];
                 int ed = imap_get(&eidx, pl_pair_key(from, to), -1), t;
                 for (t = 1; t <= cuts; t++) {
                     int low = from == m->ev[2 * ed], vid = low ? epts[ed * cuts + t - 1] : epts[ed * cuts + cuts - t];
                     int gi, gj;
                     if (s == 0) { gi = t; gj = 0; }
-                    else if (s == 1) { gi = n; gj = t; }
-                    else if (s == 2) { gi = n - t; gj = n; }
+                    else if (s == 1) { gi = sides == 4 ? n : n - t; gj = t; }
+                    else if (s == 2 && sides == 4) { gi = n - t; gj = n; }
                     else { gi = 0; gj = n - t; }
                     G[gj * (n + 1) + gi] = vid;
-                    if (low) cattrs_lerp(&at, 4 + gj * (n + 1) + gi, s, (s + 1) % 4, (double)t / n);
-                    else cattrs_lerp(&at, 4 + gj * (n + 1) + gi, (s + 1) % 4, s, (double)(n - t) / n); /* as the point: from the lower end */
+                    if (low) cattrs_lerp(&at, 4 + gj * (n + 1) + gi, s, (s + 1) % sides, (double)t / n);
+                    else cattrs_lerp(&at, 4 + gj * (n + 1) + gi, (s + 1) % sides, s, (double)(n - t) / n); /* as the point: from the lower end */
                 }
             }
-            for (jj = 1; jj < n; jj++)
+            for (jj = 1; jj < n && sides == 3; jj++)
+                for (ii = 1; ii < n - jj; ii++) {
+                    double sx = (double)ii / (n - jj), ty = (double)jj / n;
+                    v3 pp = v3_lerp(v3_lerp(p[0], p[2], ty), v3_lerp(p[1], p[2], ty), sx);
+                    int e2 = 4 + (n + 1) * (n + 1);
+                    G[jj * (n + 1) + ii] = mesh_add_vert(m, pp);
+                    cattrs_lerp(&at, e2, 0, 2, ty);
+                    cattrs_lerp(&at, e2 + 1, 1, 2, ty);
+                    cattrs_lerp(&at, 4 + jj * (n + 1) + ii, e2, e2 + 1, sx);
+                }
+            for (jj = 1; jj < n && sides == 4; jj++)
                 for (ii = 1; ii < n; ii++) {
                     double sx = (double)ii / n, ty = (double)jj / n;
                     v3 pp = v3_lerp(v3_lerp(p[0], p[1], sx), v3_lerp(p[3], p[2], sx), ty);
@@ -410,6 +422,7 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
                     cattrs_lerp(&at, 4 + jj * (n + 1) + ii, e2, e2 + 1, ty);
                 }
             grid[i] = G;
+            nsides[i] = sides;
             attrs[i] = at;
         }
         for (i = 0; i < nfs; i++) {
@@ -419,7 +432,23 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         for (i = 0; i < fs.n; i++) {
             int *G = grid[i], ii, jj, first = 1;
-            for (jj = 0; jj < n; jj++)
+            for (jj = 0; jj < n && nsides[i] == 3; jj++)
+                for (ii = 0; ii < 2 * (n - jj) - 1; ii++) { /* the row's triangles, one up and one down by turns */
+                    int q[3], src[3], f = fs.a[i], at = jj * (n + 1) + ii / 2;
+                    src[0] = ii % 2 ? at + 1 : at;
+                    src[1] = ii % 2 ? at + n + 2 : at + 1;
+                    src[2] = at + n + 1;
+                    for (k = 0; k < 3; k++) {
+                        q[k] = G[src[k]];
+                        src[k] += 4;
+                    }
+                    if (first) mesh_set_face_verts(m, f, q, 3);
+                    else f = mesh_add_face(m, q, 3, fs.a[i]);
+                    mesh_put_cattrs(m, f, &attrs[i], src);
+                    iv_push(A, &out, f);
+                    first = 0;
+                }
+            for (jj = 0; jj < n && nsides[i] == 4; jj++)
                 for (ii = 0; ii < n; ii++) {
                     int q[4], src[4], f = fs.a[i];
                     src[0] = jj * (n + 1) + ii;

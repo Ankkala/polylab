@@ -672,6 +672,7 @@ static void test_cuts_keep_mapping(void) {
         {"loopCut x: [-0.3, 0.5]\nselect.all\nloopCut y: 0.25\n", 6},
         {"loopCut near: [0, -1, 0], cuts: 3\n", 4},
         {"subdivide 2\n", 9},
+        {"triangulate\nsubdivide 2\n", 18},
         {"select.edges near: [[0, -1, 0], [1, 0, 0]]\nsubdivide 2\nselect.verts where: v => abs(v.x + 1 / 3) < 0.001 or abs(v.y - 1 / 3) < 0.001\nconnect\n", 2},
         {"bisect x: 0.2, y: [-0.6, 0.1]\n", 6},
         {"bisect at: [0.1, 0, 0], normal: [1, 2, 0]\n", 2},
@@ -1266,6 +1267,9 @@ static void test_subdivide_edges(void) {
     snprintf(src, sizeof src, "%ssubdivide\nselect.verts where: v => abs(v.x) < 0.01 or (v.x > 1 and v.y > 1 and v.z > 1), expect: 2\nconnect\n",
              cube);
     expect_ok("connect at a point cut into an edge", src, 9, 7);
+    expect_ok("subdivide a triangle", "plob3d 0.1\nadd.face [[0, 0, 0], [3, 0, 0], [0, 3, 0]]\nsubdivide\nselect.faces '+z', where: f => abs(f.area - 4.5 / 4) < 0.001, expect: 4\n", 6, 4);
+    expect_ok("subdivide two triangles", "plob3d 0.1\nadd.plane size: 2\ntriangulate\nsubdivide 3\nselect.faces '+z', where: f => abs(f.area - 2 / 16) < 0.001, expect: 32\n", 25, 32);
+    expect_error("subdivide of a pentagon", "plob3d 0.1\nadd.face [[0, 0, 0], [2, 0, 0], [3, 1, 0], [1, 2, 0], [-1, 1, 0]]\nsubdivide\n", "topology", 3);
     expect_error("subdivide with no edges selected", "plob3d 0.1\nadd.cube\nselect.edges where: e => e.a.x > 5, allowEmpty: true\nsubdivide\n",
                  "selection", 4);
 }

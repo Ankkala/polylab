@@ -13,3 +13,14 @@ select.edges tag: 's', axis: 'z'
 crease
 select.tagged 's'
 subsurf 2
+
+# Triangles into triangles, on edges they share with each other and with a quad.
+add.plane size: 2, at: [9, 0, 0], tag: 'fan'
+poke 1
+uv.planar
+select.faces near: [9, -1, 0], tag: 'fan'
+extrude 1
+select.last 'sides'
+select.faces tag: 'fan', sides: 3, add: true
+subdivide 2
+select.none
