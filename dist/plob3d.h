@@ -6226,7 +6226,7 @@ static const opdef OPS[] = {
         {{"color", T_NUM_OR_VEC3, POS, 0}, {"alpha", T_NUM, 0, 0}, {"each", T_COLORS, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
     {"fan", op_fan, 0, "triangulate the selected faces as fans from their first corner (which diagonal a quad is split along)",
-        {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}, {"corner", T_INT, 0, 0}}},
+        {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}, {"corner", T_INT, 0, 0}, {"along", T_LINES, 0, 0}}},
     {"markSharp", op_mark_sharp, 0, "mark the selected edges sharp", {{"on", T_BOOL, POS, 0}}},
     {"markSeam", op_mark_seam, 0, "mark the selected edges as UV seams", {{"on", T_BOOL, POS, 0}}},
     {"crease", op_crease, 0, "mark the selected edges creased (subsurf keeps them sharp)", {{"on", T_BOOL, POS, 0}}},
@@ -10607,15 +10607,55 @@ void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on) {
         }
 }
 
-/* fan on, from: (spec/operations.md): the faces' triangulation, the fan from their first corner */
+static int at_point(v3 p, v3 q) { return dm_abs(p.x - q.x) <= 0.001 && dm_abs(p.y - q.y) <= 0.001 && dm_abs(p.z - q.z) <= 0.001; }
+
+/* fan along: the faces of fs with opposite corners at two points of a line start at the first */
+static void fan_along(pl_ctx *c, const ivec *fs, const value *lines) {
+    mesh *m = &c->m;
+    ivec out;
+    int l, s, i, k, *start = PL_NEW(&c->scratch, int, m->nf + 1), *set = PL_NEW(&c->scratch, int, m->nf + 1);
+    memset(&out, 0, sizeof out);
+    for (i = 0; i < m->nf; i++) set[i] = -1;
+    for (l = 0; l < lines->u.l->n; l++) {
+        const vlist *line = lines->u.l->items[l].u.l;
+        for (s = 0; s + 1 < line->n; s++) {
+            v3 p = av_vec3(&line->items[s]), q = av_vec3(&line->items[s + 1]);
+            int hit = 0;
+            for (i = 0; i < fs->n; i++) {
+                int f = fs->a[i], n = m->fn[f], kp = -1, kq = -1;
+                for (k = n - 1; k >= 0; k--) {
+                    if (at_point(m->co[mesh_fv(m, f, k)], p)) kp = k;
+                    if (at_point(m->co[mesh_fv(m, f, k)], q)) kq = k;
+                }
+                if (kp < 0 || kq < 0 || kp == kq || (kp + 1) % n == kq || (kq + 1) % n == kp) continue;
+                set[f] = kp;
+                hit = 1;
+            }
+            if (!hit) pl_fail(c, "arguments", "fan: no selected face has opposite corners at [%g, %g, %g] and [%g, %g, %g]", p.x, p.y, p.z, q.x, q.y, q.z);
+        }
+    }
+    for (i = 0; i < fs->n; i++)
+        if (set[fs->a[i]] >= 0) {
+            start[out.n] = set[fs->a[i]];
+            iv_push(&c->scratch, &out, fs->a[i]);
+        }
+    set_fans(c, &out, start, 1);
+}
+
+/* fan on, from:, corner:, along: (spec/operations.md): the faces' triangulation, the fan from their
+ * first corner */
 void op_fan(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "fan");
-    const value *from = opt(c, "from"), *corner = opt(c, "corner");
+    const value *from = opt(c, "from"), *corner = opt(c, "corner"), *along = opt(c, "along");
     int on = opt_bool(c, "on", 1), i, k, j, *start = NULL;
-    if (!on && (from || corner))
-        pl_fail(c, "arguments", "fan false: takes no from: or corner: (the faces are triangulated by their shape again)");
-    if (from && corner) pl_fail(c, "arguments", "fan: takes from: or corner:, not both");
+    if (!on && (from || corner || along))
+        pl_fail(c, "arguments", "fan false: takes no from:, corner: or along: (the faces are triangulated by their shape again)");
+    if ((from != NULL) + (corner != NULL) + (along != NULL) > 1) pl_fail(c, "arguments", "fan: takes one of from:, corner: and along:");
+    if (along) {
+        fan_along(c, &fs, along);
+        return;
+    }
     if (corner) {
         start = PL_NEW(&c->scratch, int, fs.n + 1);
         for (i = 0; i < fs.n; i++) {
@@ -10629,11 +10669,8 @@ void op_fan(pl_ctx *c, const value *a, const uint8_t *g) {
         for (i = 0; i < fs.n; i++) {
             start[i] = -1;
             for (k = 0; k < m->fn[fs.a[i]] && start[i] < 0; k++) {
-                v3 p = m->co[mesh_fv(m, fs.a[i], k)];
-                for (j = 0; j < from->u.l->n && start[i] < 0; j++) {
-                    v3 q = av_vec3(&from->u.l->items[j]);
-                    if (dm_abs(p.x - q.x) <= 0.001 && dm_abs(p.y - q.y) <= 0.001 && dm_abs(p.z - q.z) <= 0.001) start[i] = k;
-                }
+                for (j = 0; j < from->u.l->n && start[i] < 0; j++)
+                    if (at_point(m->co[mesh_fv(m, fs.a[i], k)], av_vec3(&from->u.l->items[j]))) start[i] = k;
             }
             if (start[i] < 0) {
                 plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "fan: a selected face has no corner at a point of from:");

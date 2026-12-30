@@ -2303,13 +2303,14 @@ of those faces are shaded faces too.
 
 ### fan
 
-`fan on, from:, corner:`
+`fan on, from:, corner:, along:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | on | boolean | true | pos |
 | from | [x, y, z] or list of points | – | |
 | corner | integer | – | |
+| along | line or lines | – | |
 
 How the selected faces are triangulated, without cutting them: the hidden diagonal of a quad, as
 3ds Max's Edit Triangulation and Maya's Flip Triangle Edge turn it. L = need faces.
@@ -2321,9 +2322,14 @@ How the selected faces are triangulated, without cutting them: the hidden diagon
   its corner number `corner`, counted from its first (0) and round (−1 is the last, and a quad's 5
   its 1): for faces an operation made alike, such as an extrusion's sides, or turned over (`flip`
   keeps the first corner, so the back of a card starts at its other end with `corner: 1`). Fails with
-  `arguments` if both are given.
-- `fan false` clears *fan* on the faces of L: they are triangulated by their shape again. It takes no
-  `from` and no `corner` (`arguments`).
+  `arguments` if more than one of from, corner and along are given.
+- `along` gives the diagonals themselves, as lines: for each line in order and each point p of it and
+  the next, q, the faces of L with a corner within 0.001 (each coordinate) of p and one of q (the first
+  such corner of each) that aren't the same or neighbours get StartAt that of p, and *fan*, a later line
+  over an earlier one. The other faces of L stay as they are. Fails with `arguments` if a pair p, q is in no
+  face of L.
+- `fan false` clears *fan* on the faces of L: they are triangulated by their shape again. It takes none
+  of the others (`arguments`).
 
 While mirror editing is on (6.2), the mirror face (2.23) g of each face f of L, ascending, does as f
 does, unless g is in L or was set by an earlier face: it starts at the mirror twin of f's first
