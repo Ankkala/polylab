@@ -7,6 +7,10 @@ select.faces '+z', expect: 5
 select.faces normal: '-z', add: true, expect: 10
 select.faces where: f => f.x > 0, and: true, expect: 6
 select.faces tag: 'body', sub: true, expect: 2
+select.tagged ['body', 'other'], expect: 30
+select.faces '+z', tag: ['body', 'other'], expect: 5
+select.edges axis: 'x', tag: ['other', 'body'], expect: 20
+select.verts tag: ['other', 'body'], expect: 34
 select.tagged 'other'
 select.faces material: 'red', sides: 4, expect: 6
 select.faces near: [[0.25, -0.6, 0.25], [-0.25, -0.6, -0.25]], expect: 2

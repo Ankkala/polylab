@@ -899,16 +899,16 @@ not tested further. Then `where`, then `near`:
 | normal | direction | – | pos |
 | tol | number (degrees) | 5 | |
 | where | predicate (faces) | – | |
-| tag | string | – | |
+| tag | string or list of strings | – | |
 | material | string | – | |
 | sides | whole number | – | |
 | near | points | – | |
 
-Fails with `unknown-tag` if `tag` names a tag that doesn't exist, then with `unknown-material` if
-`material` names a material not in the material table. Candidates: every face, ascending.
-Filters: `normal`: `dot(normal(f), d) >= cosd(tol)` with d the unit direction; `tag`: the face
-has the tag; `material`: the face has that material; `sides`: the corner count equals sides.
-Then where, near, and Commit(face).
+Fails with `unknown-tag` if `tag` names a tag that doesn't exist (the first such in a list),
+then with `unknown-material` if `material` names a material not in the material table.
+Candidates: every face, ascending. Filters: `normal`: `dot(normal(f), d) >= cosd(tol)` with d
+the unit direction; `tag`: the face has the tag, or any of a list's; `material`: the face has
+that material; `sides`: the corner count equals sides. Then where, near, and Commit(face).
 
 ### select.edges
 
@@ -921,7 +921,7 @@ Then where, near, and Commit(face).
 | boundary | boolean | – | |
 | sharp | boolean | – | |
 | angle | number (degrees) | – | |
-| tag | string | – | |
+| tag | string or list of strings | – | |
 | near | points | – | |
 
 Fails with `unknown-tag` for an unknown tag. Candidates: every edge (a, b) in edge order.
@@ -933,7 +933,7 @@ Filters:
 - `angle`: the edge must have exactly two faces f0 < f1, and
   `acosd(clamp(dot(normal(f0), normal(f1))))` must be `> angle` (clamp to [-1, 1]: a value above
   1 becomes 1, below -1 becomes -1).
-- `tag`: some face of the edge has the tag.
+- `tag`: some face of the edge has the tag, or any of a list's.
 
 Then where, near, and Commit(edge).
 
@@ -944,11 +944,11 @@ Then where, near, and Commit(edge).
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | where | predicate (vertices) | – | |
-| tag | string | – | |
+| tag | string or list of strings | – | |
 | near | points | – | |
 
 Fails with `unknown-tag` for an unknown tag. Candidates: every vertex. Filter `tag`: some face
-using the vertex has the tag. Then where, near, and Commit(vert).
+using the vertex has the tag, or any of a list's. Then where, near, and Commit(vert).
 
 ### select.tagged
 
@@ -956,9 +956,10 @@ using the vertex has the tag. Then where, near, and Commit(vert).
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| tag | string | | pos, req |
+| tag | string or list of strings | | pos, req |
 
-Fails with `unknown-tag` for an unknown tag. H: the faces with the tag. Commit(face).
+Fails with `unknown-tag` for an unknown tag. H: the faces with the tag, or with any of a list's
+(an empty list has none). Commit(face).
 
 ### select.last
 

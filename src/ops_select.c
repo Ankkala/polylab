@@ -210,10 +210,18 @@ static void run_where(pl_ctx *c, int kind, uint8_t *cand, int n) {
     }
 }
 
-static int tag_or_fail(pl_ctx *c, const char *name) {
-    int t = pl_tag(c, name, 0);
-    if (t < 0) pl_fail(c, "unknown-tag", "no face has ever been tagged '%s'", name);
-    return t;
+/* The faces with any of the tags in a list of names, as a mask. */
+static uint8_t *tagged_faces(pl_ctx *c, const value *names) {
+    const mesh *m = &c->m;
+    uint8_t *has = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
+    int i, f;
+    for (i = 0; i < names->u.l->n; i++) {
+        const char *name = names->u.l->items[i].u.s;
+        int t = pl_tag(c, name, 0);
+        if (t < 0) pl_fail(c, "unknown-tag", "no face has ever been tagged '%s'", name);
+        for (f = 0; f < m->nf; f++) has[f] |= (uint8_t)mesh_face_has_tag(m, f, t);
+    }
+    return has;
 }
 
 void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -224,7 +232,7 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     int i;
     double cs = dm_cosd(opt_num(c, "tol", 5));
     v3 d = nv ? av_dir(nv) : V3(0, 0, 0);
-    int t = tag ? tag_or_fail(c, tag->u.s) : -1;
+    const uint8_t *tagged = tag ? tagged_faces(c, tag) : NULL;
     int mi = -1;
     if (mat) {
         for (i = 0; i < c->nmats; i++)
@@ -235,7 +243,7 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < m->nf; i++) {
         int ok = 1;
         if (nv && v3_dot(mesh_face_normal(m, i), d) < cs) ok = 0;
-        if (ok && tag && !mesh_face_has_tag(m, i, t)) ok = 0;
+        if (ok && tag && !tagged[i]) ok = 0;
         if (ok && mat && m->fmat[i] != mi) ok = 0;
         if (ok && sides && m->fn[i] != (int)sides->u.n) ok = 0;
         cand[i] = (uint8_t)ok;
@@ -254,7 +262,8 @@ void op_select_edges(pl_ctx *c, const value *a, const uint8_t *g) {
     uint8_t *cand;
     const value *axis = opt(c, "axis"), *bd = opt(c, "boundary"), *sharp = opt(c, "sharp"), *ang = opt(c, "angle");
     const value *tag = opt(c, "tag"), *near = opt(c, "near");
-    int e, t = tag ? tag_or_fail(c, tag->u.s) : -1;
+    const uint8_t *tagged = tag ? tagged_faces(c, tag) : NULL;
+    int e;
     mesh_adj(m);
     cand = PL_NEW(&c->scratch, uint8_t, m->ne + 1);
     for (e = 0; e < m->ne; e++) {
@@ -277,7 +286,7 @@ void op_select_edges(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         if (ok && tag) {
             int any = 0;
-            for (k = m->ef_off[e]; k < m->ef_off[e + 1]; k++) any |= mesh_face_has_tag(m, m->ef[k], t);
+            for (k = m->ef_off[e]; k < m->ef_off[e + 1]; k++) any |= tagged[m->ef[k]];
             ok = any;
         }
         cand[e] = (uint8_t)ok;
@@ -295,13 +304,14 @@ void op_select_verts(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     uint8_t *cand = PL_NEW(&c->scratch, uint8_t, m->nv + 1);
     const value *tag = opt(c, "tag"), *near = opt(c, "near");
-    int v, t = tag ? tag_or_fail(c, tag->u.s) : -1, k;
+    const uint8_t *tagged = tag ? tagged_faces(c, tag) : NULL;
+    int v, k;
     mesh_adj(m);
     for (v = 0; v < m->nv; v++) {
         int ok = 1;
         if (tag) {
             int any = 0;
-            for (k = m->vf_off[v]; k < m->vf_off[v + 1]; k++) any |= mesh_face_has_tag(m, m->vf[k], t);
+            for (k = m->vf_off[v]; k < m->vf_off[v + 1]; k++) any |= tagged[m->vf[k]];
             ok = any;
         }
         cand[v] = (uint8_t)ok;
@@ -316,11 +326,7 @@ void op_select_verts(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 void op_select_tagged(pl_ctx *c, const value *a, const uint8_t *g) {
-    mesh *m = &c->m;
-    uint8_t *cand = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
-    int t = tag_or_fail(c, opt_str(c, "tag", "")), i;
-    for (i = 0; i < m->nf; i++) cand[i] = (uint8_t)mesh_face_has_tag(m, i, t);
-    commit(c, K_FACE, cand, "select.tagged");
+    commit(c, K_FACE, tagged_faces(c, &a[0]), "select.tagged");
 }
 
 void op_select_last(pl_ctx *c, const value *a, const uint8_t *g) {

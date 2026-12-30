@@ -64,7 +64,7 @@ selection.
 | --- | --- |
 | faces facing a direction | `select.faces '+z'` (within 5°; `tol:` changes it) |
 | by position or shape | `select.faces where: f => abs(f.x) > 0.18 and f.z < 0.1` |
-| a part you named earlier | `select.tagged 'turret'`, or `tag: 'turret'` inside a query |
+| a part you named earlier | `select.tagged 'turret'`, or `tag: 'turret'` inside a query; several: `['turret', 'gun']` |
 | what the last operation made | `select.last 'sides'` (extrude), `'ring'`/`'inner'` (inset), `'edges'` (loopCut), `'bevel'`, `'inner'`/`'rim'` (solidify) |
 | edges | `select.edges axis: 'z', where: e => e.z > 0.4`, `select.loop near: [x, y, z]`, `select.ring near: ...` |
 | vertices | `select.verts where: v => v.has('hull') and v.y < -1.5` |

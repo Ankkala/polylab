@@ -1639,6 +1639,9 @@ int main(void) {
     expect_error("expect count", "plob3d 0.1\nadd.cube\nselect.faces '+z', expect: 2\n", "expect", 3);
     expect_error("empty selection", "plob3d 0.1\nadd.cube\nselect.faces where: f => f.z > 5\n", "empty-selection", 3);
     expect_error("unknown tag", "plob3d 0.1\nadd.cube\nselect.tagged 'nope'\n", "unknown-tag", 3);
+    expect_error("unknown tag in a list", "plob3d 0.1\nadd.cube tag: 'a'\nselect.tagged ['a', 'nope']\n", "unknown-tag", 3);
+    expect_error("an empty list of tags", "plob3d 0.1\nadd.cube tag: 'a'\nselect.tagged []\n", "empty-selection", 3);
+    expect_error("a list with something else than tags", "plob3d 0.1\nadd.cube tag: 'a'\nselect.tagged ['a', 2]\n", "type", 3);
     expect_error("nothing selected", "plob3d 0.1\nadd.cube\nselect.none\nextrude 1\n", "selection", 4);
     expect_error("closed extrude", "plob3d 0.1\nadd.cube\nextrude 1\n", "topology", 3);
     expect_error("select.last unknown", "plob3d 0.1\nadd.cube\nselect.last 'sides'\n", "unknown-group", 3);
