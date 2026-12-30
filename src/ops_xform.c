@@ -380,9 +380,17 @@ static void flip_moved_faces(pl_ctx *c, const ivec *vs) {
     mesh_touch(m);
 }
 
+/* What move and scale take: all of it (name), or x:, y:, z:, the axes not given left as they are (none). */
+v3 opt_axes(pl_ctx *c, const char *what, const char *name, double none) {
+    const value *x = opt(c, "x"), *y = opt(c, "y"), *z = opt(c, "z");
+    if (!opt(c, name) == !(x || y || z)) pl_fail(c, "arguments", "%s needs its %s, or x:, y: or z:, not both", what, name);
+    if (opt(c, name)) return opt_num_or_vec(c, name, V3(none, none, none));
+    return V3(x ? x->u.n : none, y ? y->u.n : none, z ? z->u.n : none);
+}
+
 void op_move(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec vs = need_verts(c, "move");
-    v3 d = opt_vec3(c, "offset", V3(0, 0, 0));
+    v3 d = opt_axes(c, "move", "offset", 0);
     double *w = falloff_weights(c, &vs);
     ivec mv = moved_verts(c, &vs, w);
     int i;
@@ -413,7 +421,7 @@ static void affine(pl_ctx *c, const char *what, int is_scale, v3 s, m3 r) {
 }
 
 void op_scale(pl_ctx *c, const value *a, const uint8_t *g) {
-    v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1));
+    v3 s = opt_axes(c, "scale", "factor", 1);
     m3 r = m3_identity();
     if (c->sym_axis >= 0 && s.x * s.y * s.z < 0)
         pl_fail(c, "arguments", "scale: a mirroring factor (negative product) can't be used while symmetry is on");

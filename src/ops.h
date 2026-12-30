@@ -13,6 +13,7 @@ PLOB_INTERNAL const char *opt_str(pl_ctx *c, const char *name, const char *dflt)
 PLOB_INTERNAL v3 opt_vec3(pl_ctx *c, const char *name, v3 dflt);
 /* A number or a vector: a number s gives (s, s, s) (or (s, s, 1) with flat2 for 2-vectors). */
 PLOB_INTERNAL v3 opt_num_or_vec(pl_ctx *c, const char *name, v3 dflt);
+PLOB_INTERNAL v3 opt_axes(pl_ctx *c, const char *what, const char *name, double none);
 
 /* Shared helpers */
 PLOB_INTERNAL pl_eval pl_run_eval(pl_ctx *c, jmp_buf *jb, char *errbuf);

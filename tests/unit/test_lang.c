@@ -304,6 +304,8 @@ static void test_models_using_models(void) {
         const char *what, *src, *code;
     } errs[] = {
         {"edit an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nextrude 0.1\n", "instance"},
+        {"moveTo each on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmoveTo each: [[0, 0, 0]]\n", "instance"},
+        {"moveTo nowhere on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmoveTo pivot: 'origin'\n", "arguments"},
         {"falloff on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmove [1, 0, 0], falloff: 1\n", "instance"},
         {"individual pivot", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nscale 2, pivot: 'individual'\n", "instance"},
         {"missing model", "plob3d 0.1\ninstance 'c', of: 'nope.plob'\n", "unresolved"},
@@ -752,12 +754,16 @@ static void test_each(void) {
               "select.faces sides: 4\nuv.reset uv: [[0.1, 0.2], [0.2, 0.2], [0.2, 0.4], [0.1, 0.4]], fan: true\n" END},
         {"uv.corners", PAGE "add.plane size: 2, material: 'm'\nuv.corners at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[1, 30], [20, 31], [22, 3], [0, 2]]\n" END,
          PAGE "add.plane size: 2, material: 'm'\nuv.set at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[1, 30], [20, 31], [22, 3], [0, 2]]\n" END},
-        {"uv.corners of some", PAGE "add.plane size: 2, material: 'm'\nuv.fit pixels: [0, 0, 32, 32]\nuv.corners at: [1, -1, 0], pixels: [[20, 30]]\n" END,
+        {"uv.corners of some", PAGE "add.plane size: 2, material: 'm'\nuv.fit pixels: [0, 0, 32, 32]\nuv.corners at: [1, -1, 0], pixels: [20, 30]\n" END,
          PAGE "add.plane size: 2, material: 'm'\nuv.set at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[0, 32], [20, 30], [32, 0], [0, 0]]\n" END},
         {"uv.fit individual", PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: [20, 10, 60, 40], individual: true\n" END,
          PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: map(range(4), k => [20, 10, 60, 40])\n" END},
         {"uv.fit mirrored", PAGE "add.plane material: 'm'\nuv.fit pixels: [60, 10, 20, 40]\n" END,
          PAGE "add.plane material: 'm'\nuv.fit pixels: [20, 10, 60, 40], flip: 'u'\n" END},
+        {"move along an axis", "plob3d 0.1\nadd.cube\nmove z: -1.5\nselect.verts where: v => v.x > 0\nmove x: 1, y: 2, falloff: 2\n" END,
+         "plob3d 0.1\nadd.cube\nmove [0, 0, -1.5]\nselect.verts where: v => v.x > 0\nmove [1, 2, 0], falloff: 2\n" END},
+        {"scale along an axis", "plob3d 0.1\nadd.cube\nscale x: 0.5, z: 3, pivot: [1, 1, 1]\n" END,
+         "plob3d 0.1\nadd.cube\nscale [0.5, 1, 3], pivot: [1, 1, 1]\n" END},
         {"moveTo each", PAGE "add.plane size: 2\nmoveTo each: [[0, 0, 1], [3, 0, 2], [3, 3, 3], [0, 3, 4]]\n" END,
          PAGE "add.plane size: 2\nmove [1, 1, 0]\nselect.verts where: v => v.x > 1\nalign x: 3\nselect.verts where: v => v.y > 1\nalign y: 3\n"
               "select.verts near: [0, 0, 0]\nalign z: 1\nselect.verts near: [3, 0, 0]\nalign z: 2\nselect.verts near: [3, 3, 0]\nalign z: 3\n"
@@ -829,6 +835,9 @@ static void test_each(void) {
     expect_error("uv.corners of too few", PAGE "add.plane size: 2, material: 'm'\nuv.corners at: [[1, -1, 0], [1, 1, 0]], pixels: [[20, 30]]\n", "arguments", 5);
     expect_error("uv.fit of too few", PAGE "add.cube material: 'm'\nuv.fit rect: [[0, 0, 1, 1], [0, 0, 1, 1]]\n", "arguments", 5);
     expect_error("uv.fit on nothing", PAGE "add.plane material: 'm'\nuv.fit rect: [0.5, 0, 0.5, 1]\n", "arguments", 5);
+    expect_error("move nowhere", "plob3d 0.1\nadd.plane\nmove falloff: 1\n", "arguments", 3);
+    expect_error("move twice over", "plob3d 0.1\nadd.plane\nmove [1, 0, 0], x: 1\n", "arguments", 3);
+    expect_error("scale by nothing", "plob3d 0.1\nadd.plane\nscale pivot: 'origin'\n", "arguments", 3);
     expect_error("moveTo nowhere", "plob3d 0.1\nadd.plane\nmoveTo pivot: 'origin'\n", "arguments", 3);
     expect_error("moveTo each of too few", "plob3d 0.1\nadd.plane\nmoveTo each: [[0, 0, 0]]\n", "arguments", 3);
     expect_error("moveTo each about a pivot", "plob3d 0.1\nadd.plane\nselect.verts near: [0.5, 0.5, 0]\nmoveTo each: [[0, 0, 0]], pivot: 'origin'\n", "arguments", 4);

@@ -26,3 +26,5 @@ push 0.05
 seed 7
 randomize 0.01
 randomize 0.02, seed: 3, normal: true
+move y: -1.5
+scale x: 2, z: 0.75, pivot: 'origin'

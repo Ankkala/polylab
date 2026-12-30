@@ -292,18 +292,22 @@ int pl_instance_transform(pl_ctx *c, const char *op) {
     if ((!strcmp(op, "move") || !strcmp(op, "rotate") || !strcmp(op, "scale")) && opt(c, "falloff"))
         pl_fail(c, "instance", "falloff: bends geometry; an instance moves as a whole");
     if (!strcmp(op, "move")) {
-        v3 d = opt_vec3(c, "offset", V3(0, 0, 0));
+        v3 d = opt_axes(c, "move", "offset", 0);
         x[3] = x[3] + d.x;
         x[7] = x[7] + d.y;
         x[11] = x[11] + d.z;
     } else if (!strcmp(op, "moveTo")) {
         const value *tv = opt(c, "target");
-        v3 target = tv->k == V_STR ? c->cursor : av_vec3(tv), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
+        v3 target, pv;
+        if (opt(c, "each")) pl_fail(c, "instance", "moveTo each: moves vertices; an instance moves as a whole");
+        if (!tv) pl_fail(c, "arguments", "moveTo needs a target");
+        target = tv->k == V_STR ? c->cursor : av_vec3(tv);
+        pv = instance_pivot(c, o, opt(c, "pivot"), "median");
         x[3] = x[3] + (target.x - pv.x);
         x[7] = x[7] + (target.y - pv.y);
         x[11] = x[11] + (target.z - pv.z);
     } else if (!strcmp(op, "scale")) {
-        v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1)), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
+        v3 s = opt_axes(c, "scale", "factor", 1), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
         if (s.x == 0 || s.y == 0 || s.z == 0) pl_fail(c, "arguments", "an instance can't be scaled to zero");
         for (i = 0; i < 3; i++) {
             double si = v3_comp(s, i), p = v3_comp(pv, i);

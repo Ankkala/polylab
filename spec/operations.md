@@ -481,7 +481,7 @@ transform; it can be moved, rotated and scaled, but not edited.
 transform is `T·M` with T the operation's transform about its pivot. Every other operation fails
 with `instance`. The pivots: `'origin'`, `'cursor'`, a point, `'median'` (the default: the
 instance's own origin, the translation t) and `'bounds'` (the center of the box around the model's
-exported vertices under M); `'individual'` and `falloff` fail (`instance`).
+exported vertices under M); `'individual'`, `falloff` and `moveTo`'s `each` fail (`instance`).
 
 - move: `t = t + offset`, component by component.
 - moveTo: `t = t + (target − pivot)`.
@@ -1136,27 +1136,33 @@ side (see merge). The others work on what is selected, both sides when both are.
 
 ### move
 
-`move offset, falloff:, curve:`
+`move offset, x:, y:, z:, falloff:, curve:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| offset | [x, y, z] | | pos, req |
+| offset | [x, y, z] | – | pos |
+| x, y, z | number | 0 | |
+
+The offset is given whole, or by the axes it moves along (Blender's *G Z*): `move z: -1.5` is
+`move [0, 0, -1.5]`. Fails with `arguments` with both or neither.
 
 For each moved vertex u in order: `P(u) = P(u) + offset` without falloff, else
 `P(u) = P(u) + offset * w(u)`.
 
 ### scale, rotate
 
-`scale factor, pivot:, falloff:, curve:` and `rotate axis, degrees, pivot:, falloff:, curve:`
+`scale factor, x:, y:, z:, pivot:, falloff:, curve:` and `rotate axis, degrees, pivot:, falloff:, curve:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| factor (scale) | number or [x, y, z] | | pos, req |
+| factor (scale) | number or [x, y, z] | – | pos |
+| x, y, z (scale) | number | 1 | |
 | axis (rotate) | direction | | pos, req |
 | degrees (rotate) | number | | pos, req |
 | pivot | pivot | `'median'` | |
 
-A number factor s means (s, s, s). The rotation is `R = rot(k, degrees)` with k the unit axis.
+A number factor s means (s, s, s). The factor is given whole or by axis: `scale x: 0.5` is
+`scale [0.5, 1, 1]`; `scale` fails with `arguments` with both or neither. The rotation is `R = rot(k, degrees)` with k the unit axis.
 
 **Pivots.** A point argument is the pivot. `'median'`, `'bounds'`, `'origin'`, `'cursor'` give one
 pivot (2.15, over V). `'individual'` gives one pivot per **group**: the vertices of V connected
@@ -2487,8 +2493,8 @@ the same picture. (With a list it changes nothing.)
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | at | list of 3 to 16 points | | req |
-| pixels | list of [x, y] | – | |
-| uv | list of [u, v] | – | |
+| pixels | [x, y] or list of them | – | |
+| uv | [u, v] or list of them | – | |
 | tol | number (m) | 0.001 | |
 | fan | boolean | false | |
 
@@ -2539,8 +2545,8 @@ new topology: faces split differently than the reference still match it.
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | at | points | | req |
-| pixels | list of [x, y] | – | |
-| uv | list of [u, v] | – | |
+| pixels | [x, y] or list of them | – | |
+| uv | [u, v] or list of them | – | |
 | tol | number (m) | 0.001 | |
 
 UVs for places on the surface, as when its points are moved one by one over the image in a UV editor: a

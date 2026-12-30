@@ -12,6 +12,7 @@
 #define ROUND PLACE, {"axis", T_AXIS, 0, 0}, {"spin", T_NUM, 0, 0}
 #define COMBINE {"add", T_BOOL, 0, 0}, {"sub", T_BOOL, 0, 0}, {"and", T_BOOL, 0, 0}, {"expect", T_INT, 0, 0}, {"allowEmpty", T_BOOL, 0, 0}
 #define FALLOFF {"falloff", T_NUM, 0, 0}, {"curve", T_ENUM, 0, "smooth|linear|sharp|root|sphere|constant"}
+#define AXES {"x", T_NUM, 0, 0}, {"y", T_NUM, 0, 0}, {"z", T_NUM, 0, 0}
 #define CAPS "ngon|fan|quads|grid|none"
 
 static const opdef OPS[] = {
@@ -73,8 +74,8 @@ static const opdef OPS[] = {
     {"select.mode", op_select_mode, 0, "convert the selection to faces, edges or vertices", {{"mode", T_ENUM, PR, "face|edge|vert"}}},
 
     /* ---------------------------------------------------------------- transforms */
-    {"move", op_move, 0, "move the selection", {{"offset", T_VEC3, PR, 0}, FALLOFF}},
-    {"scale", op_scale, 0, "scale the selection", {{"factor", T_NUM_OR_VEC3, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
+    {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, FALLOFF}},
+    {"scale", op_scale, 0, "scale the selection, evenly or along single axes", {{"factor", T_NUM_OR_VEC3, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
         {"z", T_NUMS, 0, 0}}},
@@ -228,7 +229,7 @@ static const char *type_name(const pdef *p) {
     case T_INT_OR_VEC3: return "whole number | [nx, ny, nz]";
     case T_INT_OR_VEC2: return "whole number | [nx, ny]";
     case T_RECT: return "[x0, y0, x1, y1]";
-    case T_VEC2S: return "[[x, y], ...]";
+    case T_VEC2S: return "[x, y] | list of points";
     case T_OUTLINES: return "[[[x, y], ...], ...]";
     case T_OUTLINE_OR_LIST: return "[[x, y], ...] | [x0, y0, x1, y1] | list of them";
     case T_RECTS: return "[x0, y0, x1, y1] | list of rectangles";

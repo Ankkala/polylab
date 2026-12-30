@@ -84,7 +84,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `extrude d` | selected faces along their region normal. `mode: 'individual'` per face, `mode: 'normals'` keeps an even thickness. `extrude [x, y, z]` extrudes by a vector (also border or loose edges). |
 | `inset t, depth:` | inner faces stay selected. `individual: true` insets each face separately. |
 | `bevel w, segments:, angle:` | selected edges (a face selection uses all its edges). `angle: 30` bevels only edges sharper than 30°, the usual chamfer for a whole part. |
-| `move [x,y,z]`, `scale s \| [sx,sy,sz]`, `rotate axis, deg` | `pivot: 'median' \| 'bounds' \| 'origin' \| 'individual' \| 'cursor' \| [x,y,z]`. `falloff: r` gives proportional editing. |
+| `move [x,y,z]`, `scale s \| [sx,sy,sz]`, `rotate axis, deg` | `move z: -1.5`, `scale x: 0.5` for single axes. `pivot: 'median' \| 'bounds' \| 'origin' \| 'individual' \| 'cursor' \| [x,y,z]`. `falloff: r` gives proportional editing. |
 | `align z: 0` | set coordinates, e.g. flatten feet onto the floor. A list gives every selected vertex its own: `align z: [0, 0.4, 1.2, ...]`, the heights of a grid |
 | `moveTo [x, y, z]`, `moveTo each: [p0, p1, ...]` | the selection to a point, or every selected vertex to a point of its own |
 | `snap 0.1` | the selected vertices to the nearest grid point: a turned box or a ring on round numbers |

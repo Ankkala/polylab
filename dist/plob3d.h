@@ -1435,6 +1435,7 @@ PLOB_INTERNAL const char *opt_str(pl_ctx *c, const char *name, const char *dflt)
 PLOB_INTERNAL v3 opt_vec3(pl_ctx *c, const char *name, v3 dflt);
 /* A number or a vector: a number s gives (s, s, s) (or (s, s, 1) with flat2 for 2-vectors). */
 PLOB_INTERNAL v3 opt_num_or_vec(pl_ctx *c, const char *name, v3 dflt);
+PLOB_INTERNAL v3 opt_axes(pl_ctx *c, const char *what, const char *name, double none);
 
 /* Shared helpers */
 PLOB_INTERNAL pl_eval pl_run_eval(pl_ctx *c, jmp_buf *jb, char *errbuf);
@@ -5556,7 +5557,7 @@ static const char *type_desc(const pdef *pd) {
     case T_INT_OR_VEC3: return "a positive whole number or a vector of three";
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
     case T_RECT: return "a rectangle [x0, y0, x1, y1]";
-    case T_VEC2S: return "a list of 2D points [[x, y], ...]";
+    case T_VEC2S: return "a 2D point [x, y] or a list of them";
     case T_LINES: return "a line, a list of at least 2 points [[x, y, z], ...], or a list of lines";
     case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
@@ -5660,6 +5661,12 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         return 1;
     case T_RECT: return is_vecn(*v, 4);
     case T_VEC2S:
+        if (is_vecn(*v, 2)) {
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+            return 1;
+        }
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
         for (i = 0; i < v->u.l->n; i++)
             if (!is_vecn(v->u.l->items[i], 2)) return 0;
@@ -6100,6 +6107,7 @@ void pl_bind_program(program *p) {
 #define ROUND PLACE, {"axis", T_AXIS, 0, 0}, {"spin", T_NUM, 0, 0}
 #define COMBINE {"add", T_BOOL, 0, 0}, {"sub", T_BOOL, 0, 0}, {"and", T_BOOL, 0, 0}, {"expect", T_INT, 0, 0}, {"allowEmpty", T_BOOL, 0, 0}
 #define FALLOFF {"falloff", T_NUM, 0, 0}, {"curve", T_ENUM, 0, "smooth|linear|sharp|root|sphere|constant"}
+#define AXES {"x", T_NUM, 0, 0}, {"y", T_NUM, 0, 0}, {"z", T_NUM, 0, 0}
 #define CAPS "ngon|fan|quads|grid|none"
 
 static const opdef OPS[] = {
@@ -6161,8 +6169,8 @@ static const opdef OPS[] = {
     {"select.mode", op_select_mode, 0, "convert the selection to faces, edges or vertices", {{"mode", T_ENUM, PR, "face|edge|vert"}}},
 
     /* ---------------------------------------------------------------- transforms */
-    {"move", op_move, 0, "move the selection", {{"offset", T_VEC3, PR, 0}, FALLOFF}},
-    {"scale", op_scale, 0, "scale the selection", {{"factor", T_NUM_OR_VEC3, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
+    {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, FALLOFF}},
+    {"scale", op_scale, 0, "scale the selection, evenly or along single axes", {{"factor", T_NUM_OR_VEC3, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
         {"z", T_NUMS, 0, 0}}},
@@ -6316,7 +6324,7 @@ static const char *type_name(const pdef *p) {
     case T_INT_OR_VEC3: return "whole number | [nx, ny, nz]";
     case T_INT_OR_VEC2: return "whole number | [nx, ny]";
     case T_RECT: return "[x0, y0, x1, y1]";
-    case T_VEC2S: return "[[x, y], ...]";
+    case T_VEC2S: return "[x, y] | list of points";
     case T_OUTLINES: return "[[[x, y], ...], ...]";
     case T_OUTLINE_OR_LIST: return "[[x, y], ...] | [x0, y0, x1, y1] | list of them";
     case T_RECTS: return "[x0, y0, x1, y1] | list of rectangles";
@@ -12201,9 +12209,17 @@ static void flip_moved_faces(pl_ctx *c, const ivec *vs) {
     mesh_touch(m);
 }
 
+/* What move and scale take: all of it (name), or x:, y:, z:, the axes not given left as they are (none). */
+v3 opt_axes(pl_ctx *c, const char *what, const char *name, double none) {
+    const value *x = opt(c, "x"), *y = opt(c, "y"), *z = opt(c, "z");
+    if (!opt(c, name) == !(x || y || z)) pl_fail(c, "arguments", "%s needs its %s, or x:, y: or z:, not both", what, name);
+    if (opt(c, name)) return opt_num_or_vec(c, name, V3(none, none, none));
+    return V3(x ? x->u.n : none, y ? y->u.n : none, z ? z->u.n : none);
+}
+
 void op_move(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec vs = need_verts(c, "move");
-    v3 d = opt_vec3(c, "offset", V3(0, 0, 0));
+    v3 d = opt_axes(c, "move", "offset", 0);
     double *w = falloff_weights(c, &vs);
     ivec mv = moved_verts(c, &vs, w);
     int i;
@@ -12234,7 +12250,7 @@ static void affine(pl_ctx *c, const char *what, int is_scale, v3 s, m3 r) {
 }
 
 void op_scale(pl_ctx *c, const value *a, const uint8_t *g) {
-    v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1));
+    v3 s = opt_axes(c, "scale", "factor", 1);
     m3 r = m3_identity();
     if (c->sym_axis >= 0 && s.x * s.y * s.z < 0)
         pl_fail(c, "arguments", "scale: a mirroring factor (negative product) can't be used while symmetry is on");
@@ -20692,18 +20708,22 @@ int pl_instance_transform(pl_ctx *c, const char *op) {
     if ((!strcmp(op, "move") || !strcmp(op, "rotate") || !strcmp(op, "scale")) && opt(c, "falloff"))
         pl_fail(c, "instance", "falloff: bends geometry; an instance moves as a whole");
     if (!strcmp(op, "move")) {
-        v3 d = opt_vec3(c, "offset", V3(0, 0, 0));
+        v3 d = opt_axes(c, "move", "offset", 0);
         x[3] = x[3] + d.x;
         x[7] = x[7] + d.y;
         x[11] = x[11] + d.z;
     } else if (!strcmp(op, "moveTo")) {
         const value *tv = opt(c, "target");
-        v3 target = tv->k == V_STR ? c->cursor : av_vec3(tv), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
+        v3 target, pv;
+        if (opt(c, "each")) pl_fail(c, "instance", "moveTo each: moves vertices; an instance moves as a whole");
+        if (!tv) pl_fail(c, "arguments", "moveTo needs a target");
+        target = tv->k == V_STR ? c->cursor : av_vec3(tv);
+        pv = instance_pivot(c, o, opt(c, "pivot"), "median");
         x[3] = x[3] + (target.x - pv.x);
         x[7] = x[7] + (target.y - pv.y);
         x[11] = x[11] + (target.z - pv.z);
     } else if (!strcmp(op, "scale")) {
-        v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1)), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
+        v3 s = opt_axes(c, "scale", "factor", 1), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
         if (s.x == 0 || s.y == 0 || s.z == 0) pl_fail(c, "arguments", "an instance can't be scaled to zero");
         for (i = 0; i < 3; i++) {
             double si = v3_comp(s, i), p = v3_comp(pv, i);
