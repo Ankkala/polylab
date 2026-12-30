@@ -36,3 +36,17 @@ add.plane size: 2, at: [4, 4, 0], material: 'm', tag: 'over'
 knife [[3, 4, 0], [4, 4.5, 0], [5, 4, 0]], selected: true
 select.faces tag: 'under', expect: 1
 select.faces tag: 'over', expect: 2
+
+# A plan drawn as one line round and back to its start, before the lines from it to the edges; another that starts at
+# a corner; and lines from both sides that meet inside.
+add.plane size: 6, at: [14, 0, 0], material: 'm', tag: 'plan'
+uv.fit pixels: [0, 0, 64, 64]
+let house = [[13, -1, 0], [15.5, -1, 0], [15.5, 0, 0], [14, 0, 0], [14, 1.5, 0], [13, 1.5, 0]]
+knife [
+    concat(house, [house[0]]), [house[1], [17, -3, 0]], [house[0], [11, -3, 0]], [[17, 3, 0], [15.2, 1.2, 0], house[3]],
+    [[15.2, 1.2, 0], [17, 0, 0]], [house[5], [11, 3, 0]]]
+select.faces tag: 'plan', expect: 6
+add.plane size: 4, at: [20, 0, 0], material: 'm'
+uv.fit pixels: [0, 0, 64, 64]
+knife [[[18, -2, 0], [21, -1, 0], [21, 1, 0], [19, 1, 0], [18, -2, 0]], [[21, 1, 0], [22, 2, 0]]]
+select.none

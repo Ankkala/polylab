@@ -1830,16 +1830,19 @@ Cuts faces along lines drawn on them from point to point, as an editor's knife d
 point is a corner of a face, a point on an edge, which gets a corner there, or, between two of those, a
 point inside a face, where the line bends. Every face the line lies on is cut, whichever part it is of: a
 line runs on from a wall to the roof laid on it, and cuts both sides of a card. Between corners or points
-on edges it may run straight across several faces.
+on edges it may run straight across several faces. The lines can be drawn in any order, and a line may end
+inside a face where another goes on, or come back to where it was: an outline drawn as one line, and others
+from its corners to the edges round it.
 
 The *candidates* are all faces, or with `selected: true` need faces, and the faces cut from them. Point p
 is **on** face f at its first corner within 0.001 of p in every coordinate, or else on the edge of f with the
-smallest `segdist2(p, edge)` (the first of equals in corner order) if that is within 0.001². Every line is cut
-in the order given:
+smallest `segdist2(p, edge)` (the first of equals in corner order) if that is within 0.001²; two points are
+in the same **place** if `len2(q - p) <= 0.001²`. Every line is cut in the order given:
 
-1. Its first and its last point must be on a candidate (`topology` otherwise). Its stretches run from each
-   point p on a candidate to the next one, q, by way of the points M between them, which are on none
-   (`topology` if `len2(q - p) <= 0.001²`).
+1. Its stretches run from each point p on a candidate to the next one, q, by way of the points M between
+   them, which are on none, each cut before the next is looked for. Fails with `topology` if p and q are in the
+   same place and M is empty. If they are and M isn't, that part of the line **waits**, and so do the parts before
+   its first point on a candidate and after its last: a *piece* for each two points in a row, in order.
 2. The line from p towards q **meets** an edge (a, b) with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`,
    `n = cross(d1, d2)`, `s = dot(cross(r, d2), n) / len2(n)`, `t = dot(cross(r, d1), n) / len2(n)` and
    `e = 0.001 / len(d2)` if `len2(n) > 1e-12 * len2(d1) * len2(d2)`, `s * len(d1) > 0.001`, `s <= 1`,
@@ -1861,6 +1864,14 @@ in the order given:
    edges in corner order, but for those that p is on, the one with the smallest s, the first of equals. Fails
    with `topology` if there is none: the line leaves the faces. It crosses at `x = P(a)` if `t <= e`, `P(b)` if
    `t >= 1 - e`, else `lerp(P(a), P(b), t)`: Cut(p, x, []), and the rest from x to q in the same way.
+5. When all lines are through, the waiting pieces are cut, a **way** at a time, until none is left. A way is a
+   stretch from an end p of a piece on a candidate, along it and other pieces, each from where the one before
+   ends to its other end, to the first end q on a candidate, in another place than p. It starts at the first
+   piece's end, its first before its second, in the pieces' order, that has a way, and is the one found first when
+   the ends reached are taken in the order they are reached, and from each the pieces that have an end there and
+   weren't reached before in their order, the first end before the second. Its pieces are done with. Fails with
+   `topology` if there is no way: a line ends inside a face, or an outline has fewer than two lines to the
+   edges round it.
 
 Fails with `topology` if no face was cut. The faces cut keep their attributes and their picture, *fan*
 excepted. The selection becomes (edge kind) the edges the cuts made.

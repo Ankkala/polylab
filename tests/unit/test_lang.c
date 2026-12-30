@@ -1703,6 +1703,14 @@ int main(void) {
     expect_ok("knife: not across the hollow of an L", "plob3d 0.1\nadd.plane size: 4\nknife [[0, 2, 0], [0, 0, 0], [2, 0, 0]]\nknife [[0, 2, 0], [2, 0, 0]]\n", 7, 3);
     expect_ok("knife: through a corner on the way", "plob3d 0.1\nadd.plane size: 4\nknife [[0, 2, 0], [0, 0, 0], [2, 0, 0]]\nknife [[-2, -2, 0], [2, 2, 0]]\n", 7, 4);
     expect_ok("knife: only the selected faces", "plob3d 0.1\nadd.plane size: 2\nadd.plane size: 2\nknife [[-1, 0, 0], [1, 0, 0]], selected: true\n", 10, 3);
+    expect_ok("knife: an outline, then the lines to it", "plob3d 0.1\nadd.plane size: 4\nknife [[[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]],"
+              " [[-1, -1, 0], [-2, -2, 0]], [[2, 2, 0], [1, 1, 0]]]\n", 8, 3);
+    expect_ok("knife: an outline that starts at a corner", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, -2, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-2, -2, 0]], [[1, 1, 0], [2, 2, 0]]]\n", 7, 3);
+    expect_ok("knife: in from a corner and round", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]], [[1, 1, 0], [2, 2, 0]]]\n", 7, 3);
+    expect_ok("knife: two lines that meet inside a face", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 2, 0]]]\n", 7, 2);
+    expect_ok("knife: a line from inside, on across the edge", "plob3d 0.1\nadd.grid size: 4, divisions: 2\nknife [[[-1, -1, 0], [0, -1, 0], [2, 0, 0]], [[-2, -2, 0], [-1, -1, 0]]]\n", 11, 6);
+    expect_error("knife: an outline with one line to it", "plob3d 0.1\nadd.plane size: 4\nknife [[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
+    expect_error("knife: an outline by itself", "plob3d 0.1\nadd.plane size: 4\nknife [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
     expect_error("knife: a line from inside a face", "plob3d 0.1\nadd.plane size: 2\nknife [[0, 0, 0], [1, 0, 0]]\n", "topology", 3);
     expect_error("knife: a line that ends inside", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [0, 0, 0]]\n", "topology", 3);
     expect_error("knife off the faces", "plob3d 0.1\nadd.cube size: 2\nknife [[-1, -1, -1], [1, 1, 1]]\n", "topology", 3);
