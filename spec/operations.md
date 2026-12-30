@@ -1350,9 +1350,12 @@ order:
    cs = dot(dir, d1);  if cs < 0.2: cs = 0.2
    ```
    append the vertex `P(v) + dir * (thickness / cs)` as inner(v).
-4. Each face of R has its corners replaced by inner(v) where defined (*has-UV* cleared).
+4. Each face f of R has its corners replaced by inner(v) where defined. If f has UVs or colors it keeps them:
+   its picture stays in place, so its layers and its colors at inner(v) are those of f as it was before the
+   step at `P(inner(v))` (2.8, with Q that f).
 5. For each entry `(a, b, f)` of B in order, append the ring face `[a, b, inner(b), inner(a)]` with
-   template f.
+   template f. If f has UVs or colors, so does it, the same way: f's own at a and b, and those of f as it was
+   at the inner two.
 6. If depth is given: each vertex used by R's faces (face order, corner order, once):
    `P + n * depth`.
 

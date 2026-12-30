@@ -17,6 +17,7 @@ typedef struct facepic { /* a face's picture: its corners, their attributes and 
     int *tri, nt;
 } facepic;
 PLOB_INTERNAL void facepic_take(const mesh *m, pl_arena *A, int f, facepic *q);
+PLOB_INTERNAL void facepic_mix(cattrs *s, int k, const facepic *q, v3 p); /* corner k of s: the picture at p */
 PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n, const facepic *q);
 PLOB_INTERNAL void mesh_remap_verts(mesh *m, pl_arena *A, const int *target);
 PLOB_INTERNAL void mesh_clean_wires(mesh *m, pl_arena *A);

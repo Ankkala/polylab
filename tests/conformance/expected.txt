@@ -15,6 +15,7 @@ a78e21fab5f53c41  tests/conformance/connect.plob
 77e37bbb633cc393  tests/conformance/filebake.plob
 c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob
+7e11222f00538955  tests/conformance/insetuv.plob
 a1ef49321cd722d7  tests/conformance/knife.plob
 dd86d65d906c2329  tests/conformance/language.plob
 d6c61f7ad228de94  tests/conformance/loft.plob
@@ -50,7 +51,7 @@ df61404dbbaa8e10  models/chair.plob
 f4bbe2cab47efc85  models/door_panel.plob
 259ee951aecda2fc  models/door_plank.plob
 f08e4f48f5006456  models/door_porthole.plob
-3d3c79301586b4de  models/house.plob
+62b148a54b5956d9  models/house.plob
 5046bc6e56a2a093  models/mech.plob
 f7abc6a83b090ba2  models/palm.plob
 d570bbd81d0b5f80  models/stool.plob

@@ -1586,6 +1586,7 @@ typedef struct facepic { /* a face's picture: its corners, their attributes and 
     int *tri, nt;
 } facepic;
 PLOB_INTERNAL void facepic_take(const mesh *m, pl_arena *A, int f, facepic *q);
+PLOB_INTERNAL void facepic_mix(cattrs *s, int k, const facepic *q, v3 p); /* corner k of s: the picture at p */
 PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n, const facepic *q);
 PLOB_INTERNAL void mesh_remap_verts(mesh *m, pl_arena *A, const int *target);
 PLOB_INTERNAL void mesh_clean_wires(mesh *m, pl_arena *A);
@@ -8785,10 +8786,33 @@ void facepic_take(const mesh *m, pl_arena *A, int f, facepic *q) {
     q->nt = triangulate_face(m, f, q->tri, A);
 }
 
+/* UVs and colors at p: of the picture's triangle nearest it, whose plane goes on past its sides */
+void facepic_mix(cattrs *s, int k, const facepic *q, v3 p) {
+    v3 u, v, w, nn;
+    const int *best = NULL;
+    double bd = 0, l2;
+    int t;
+    for (t = 0; t < q->nt; t++) {
+        const int *c = q->tri + 3 * t;
+        double d = point_tri_dist2(p, q->co[c[0]], q->co[c[1]], q->co[c[2]]);
+        if (best && d >= bd) continue;
+        best = c;
+        bd = d;
+    }
+    if (!best) return;
+    u = q->co[best[0]];
+    v = q->co[best[1]];
+    w = q->co[best[2]];
+    nn = v3_cross(v3_sub(v, u), v3_sub(w, u));
+    l2 = v3_len2(nn);
+    cattrs_mix(s, k, &q->at, best[0], best[1], best[2], v3_dot(v3_cross(v3_sub(u, w), v3_sub(p, w)), nn) / l2,
+               v3_dot(v3_cross(v3_sub(v, u), v3_sub(p, u)), nn) / l2);
+}
+
 /* The same by way of the vertices mid, n of them inside the face from ka to kb: both faces get them,
  * with the UVs and colors the picture q has there. The lower of ka and kb is where f starts. */
 int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n, const facepic *q) {
-    int fn = m->fn[f], i, t, k, n1, n2, nf, back = n && ka > kb;
+    int fn = m->fn[f], i, k, n1, n2, nf, back = n && ka > kb;
     pl_mark mk = pl_arena_mark(A);
     int *p1 = PL_NEW(A, int, fn + n + 1), *p2 = PL_NEW(A, int, fn + n + 1), *s1 = PL_NEW(A, int, fn + n + 1), *s2 = PL_NEW(A, int, fn + n + 1);
     cattrs s = mesh_save_cattrs(m, A, f);
@@ -8798,26 +8822,7 @@ int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *m
         kb = i;
     }
     if (n) s = cattrs_grow(A, &s, fn + n);
-    for (i = 0; i < n; i++) {
-        v3 p = m->co[mid[i]], u, v, w, nn;
-        const int *best = NULL;
-        double bd = 0, l2;
-        for (t = 0; t < q->nt; t++) {
-            const int *c = q->tri + 3 * t;
-            double d = point_tri_dist2(p, q->co[c[0]], q->co[c[1]], q->co[c[2]]);
-            if (best && d >= bd) continue;
-            best = c;
-            bd = d;
-        }
-        if (!best) continue;
-        u = q->co[best[0]];
-        v = q->co[best[1]];
-        w = q->co[best[2]];
-        nn = v3_cross(v3_sub(v, u), v3_sub(w, u));
-        l2 = v3_len2(nn);
-        cattrs_mix(&s, fn + i, &q->at, best[0], best[1], best[2], v3_dot(v3_cross(v3_sub(u, w), v3_sub(p, w)), nn) / l2,
-                   v3_dot(v3_cross(v3_sub(v, u), v3_sub(p, u)), nn) / l2);
-    }
+    for (i = 0; i < n; i++) facepic_mix(&s, fn + i, q, m->co[mid[i]]);
     n1 = 0;
     for (i = ka;; i = (i + 1) % fn) {
         s1[n1] = i;
@@ -9199,6 +9204,8 @@ void op_extrude(pl_ctx *c, const value *a, const uint8_t *g) {
 static void inset_region(pl_ctx *c, const int *faces, int n, double t, ivec *ring) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
+    cattrs *rim; /* the rim faces' UVs and colors, where a selected face has any, and which corner a is */
+    int *at;
     uint8_t *in = PL_NEW(A, uint8_t, m->nf + 1);
     bedge *bd;
     int nb, i, k;
@@ -9235,22 +9242,46 @@ static void inset_region(pl_ctx *c, const int *faces, int n, double t, ivec *rin
         if (cs < 0.2) cs = 0.2;
         map[v] = mesh_add_vert(m, v3_add(m->co[v], v3_scale(dir, t / cs)));
     }
+    rim = PL_NEW(A, cattrs, nb + 1);
+    at = PL_NEW(A, int, nb + 1);
     for (i = 0; i < n; i++) {
         int f = faces[i], fn = m->fn[f];
         int *nv = PL_NEW(A, int, fn);
+        cattrs s = mesh_save_cattrs(m, A, f);
+        facepic pic;
+        int painted = s.has || s.layers;
+        if (painted) facepic_take(m, A, f, &pic); /* it stays where it is while the corners move in it */
         for (k = 0; k < fn; k++) {
-            int v = mesh_fv(m, f, k);
+            int v = mesh_fv(m, f, k), o = outi[v];
             nv[k] = map[v] >= 0 ? map[v] : v;
+            if (!painted) continue;
+            if (map[v] >= 0) facepic_mix(&s, k, &pic, m->co[map[v]]);
+            if (o >= 0 && bd[o].f == f && bd[o].b == mesh_fv(m, f, (k + 1) % fn)) { /* the rim along this edge */
+                cattrs r = cattrs_grow(A, &pic.at, fn + 2);
+                facepic_mix(&r, fn, &pic, m->co[map[bd[o].b]]);
+                facepic_mix(&r, fn + 1, &pic, m->co[map[v]]);
+                rim[o] = r;
+                at[o] = k;
+            }
         }
         mesh_set_face_verts(m, f, nv, fn);
+        if (painted) mesh_put_cattrs(m, f, &s, NULL);
     }
     for (i = 0; i < nb; i++) {
-        int q[4];
+        int q[4], src[4], g;
         q[0] = bd[i].a;
         q[1] = bd[i].b;
         q[2] = map[bd[i].b];
         q[3] = map[bd[i].a];
-        iv_push(A, ring, mesh_add_face(m, q, 4, bd[i].f));
+        g = mesh_add_face(m, q, 4, bd[i].f);
+        if (rim[i].n) { /* its corners a and b, then the inner two */
+            src[0] = at[i];
+            src[1] = (at[i] + 1) % (rim[i].n - 2);
+            src[2] = rim[i].n - 2;
+            src[3] = rim[i].n - 1;
+            mesh_put_cattrs(m, g, &rim[i], src);
+        }
+        iv_push(A, ring, g);
     }
 }
 
