@@ -97,7 +97,7 @@ static const opdef OPS[] = {
     {"delete", op_delete, 0, "delete the selection", {{"only", T_ENUM, POS, "faces|edges|verts"}}},
     {"dissolve", op_dissolve, 0, "remove the selected elements, merging the faces around them", {{0, 0, 0, 0}}},
     {"merge", op_merge, 0, "merge the selected vertices into one", {{"at", T_ENUM, POS, "center|first|last|cursor"}}},
-    {"collapse", op_collapse, 0, "merge each connected selected group into its center", {{0, 0, 0, 0}}},
+    {"collapse", op_collapse, 0, "merge each connected group of selected edges, faces or vertices into its center", {{0, 0, 0, 0}}},
     {"weld", op_weld, 0, "merge selected vertices closer than a distance", {{"distance", T_NUM, POS, 0}}},
     {"bisect", op_bisect, 0, "cut the selected faces along planes", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0}, {"z", T_NUMS, 0, 0},
         {"at", T_VEC3, 0, 0}, {"normal", T_DIR, 0, 0}, {"clear", T_ENUM, 0, "none|outer|inner"}}},

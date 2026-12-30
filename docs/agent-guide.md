@@ -92,6 +92,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `mirror 'x'` | everything, or `selected: true` for the selected parts. Vertices on the plane are shared. |
 | `array count:, offset:, rotate: { axis:, degrees:, pivot: }` | copies of the selected faces |
 | `bridge` | two selected face regions (removed and tunnelled) or two edge loops |
+| `collapse` | each connected group of the selection into its center: the two short edges of an extruded top become the ends of a hipped roof's ridge |
 | `delete`, `dissolve`, `merge`, `weld`, `fill`, `gridFill`, `duplicate`, `flip` | |
 | `knife [p0, p1, ...]` | cut the faces along a line from point to point, the way to draw a break, a doorway's outline or a road on a wall or the ground: a point is a corner, or lies on an edge (which gets a corner there), or between those inside a face, where the line bends. A list of lines cuts them all: `knife [[[0, -1, 0], [0, 1, 0]], [[0, 0, 0], [1, 0, 0]]]`. `selected: true` cuts only the selected faces. The picture stays where it was |
 | `connect` | split each face between its two selected corners (select the two vertices): the way to pick which diagonal a quad is split along, keeping its UVs |

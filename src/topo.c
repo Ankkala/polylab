@@ -1216,8 +1216,13 @@ void op_collapse(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec vs = need_verts(c, "collapse");
     uint8_t *sel = PL_NEW(A, uint8_t, m->nv + 1);
     int *grp = PL_NEW(A, int, m->nv + 1), *target = PL_NEW(A, int, m->nv + 1), *stack = PL_NEW(A, int, m->nv + 1);
-    int i, ng = 0, k;
+    int i, ng = 0, k, *along = NULL; /* by edge: selected */
     mesh_adj(m);
+    if (m->selkind != K_VERT) {
+        ivec es = sel_edge_list(m, A);
+        along = PL_NEW(A, int, m->ne + 1);
+        for (i = 0; i < es.n; i++) along[es.a[i]] = 1;
+    }
     for (i = 0; i < m->nv; i++) {
         grp[i] = -1;
         target[i] = i;
@@ -1235,7 +1240,7 @@ void op_collapse(pl_ctx *c, const value *a, const uint8_t *g) {
             iv_push(A, &members, u);
             for (k = m->ve_off[u]; k < m->ve_off[u + 1]; k++) {
                 int e = m->ve[k], o = m->ev[2 * e] == u ? m->ev[2 * e + 1] : m->ev[2 * e];
-                if (sel[o] && grp[o] < 0) {
+                if (sel[o] && grp[o] < 0 && (!along || along[e])) {
                     grp[o] = ng;
                     stack[sp++] = o;
                 }

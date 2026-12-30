@@ -1695,8 +1695,9 @@ the plane, or with its twin in V) only V is merged. The selection is vertex k al
 
 `collapse` — no parameters.
 
-V = need verts. Groups of V are its components through edges whose both ends are in V, found from
-the vertices of V in order. For each group, with its vertices ascending, the lowest gets the
+V = need verts. Groups of V are its components, found from the vertices of V in order, through the
+edges of SelEdges, or when the selection kind is *vert* through edges whose both ends are in V: two
+edges selected across a face become two points, though other edges join them. For each group, with its vertices ascending, the lowest gets the
 median of the group's positions (2.15) and is the target of all of them. The selection becomes
 these lowest vertices (vert kind). Then Merge (2.9), which renumbers them, and CleanLoose. No
 groups.

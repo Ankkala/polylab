@@ -1643,6 +1643,10 @@ int main(void) {
     expect_error("expect count", "plob3d 0.1\nadd.cube\nselect.faces '+z', expect: 2\n", "expect", 3);
     expect_error("empty selection", "plob3d 0.1\nadd.cube\nselect.faces where: f => f.z > 5\n", "empty-selection", 3);
     expect_error("unknown tag", "plob3d 0.1\nadd.cube\nselect.tagged 'nope'\n", "unknown-tag", 3);
+    /* collapse: along the selected edges, not the ones between them */
+    expect_ok("collapse two edges of a face", "plob3d 0.1\nadd.cube size: 2\nselect.edges axis: 'x', where: e => e.z > 0, expect: 2\ncollapse\nselect.verts near: [[0, -1, 1], [0, 1, 1]], expect: 2\n", 6, 5);
+    expect_ok("collapse the vertices of a face", "plob3d 0.1\nadd.cube size: 2\nselect.verts where: v => v.z > 0, expect: 4\ncollapse\n", 5, 5);
+    expect_ok("collapse a face", "plob3d 0.1\nadd.cube size: 2\nselect.faces '+z', expect: 1\ncollapse\n", 5, 5);
     /* knife: lines from point to point */
     expect_ok("knife across a quad", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [1, 0.5, 0]]\nexpect maxTris: 4\n", 6, 2);
     expect_ok("knife along the diagonal", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, -1, 0], [1, 1, 0]]\n", 4, 2);
