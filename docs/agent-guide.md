@@ -18,6 +18,10 @@ and `plob ops NAME` prints any operation's options.
    a failed `expect:`) with the error underneath. `plob render model.plob --at 12 --focus`
    shows the state after step 12, zoomed onto its selection.
 5. `plob check model.plob` lists diagnostics with line numbers. It exits non-zero on errors.
+6. When it's done, `plob unused model.plob` lists the steps it would be the same without: painted
+   or mapped again later, a tag its faces have already, a selection nothing uses. Take them out,
+   but for steps that do nothing only with today's constants (`align z: H + 1` on what stands
+   there already).
 
 ## Conventions
 

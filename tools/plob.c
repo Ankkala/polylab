@@ -3,6 +3,7 @@
  *   plob check FILE...          run, print diagnostics and a summary (exit 1 on errors)
  *   plob render FILE [opts]     PNG contact sheet with the selection highlighted
  *   plob steps FILE             one line per step: what it changed
+ *   plob unused FILE...         the steps the model would be the same without (tools/unused.c)
  *   plob hash FILE...           canonical result hash (conformance)
  *   plob deps FILE...           the files a model uses, their hashes, and the build hash
  *   plob dump FILE              canonical text dump of the result
@@ -397,6 +398,8 @@ static int usage(void) {
             "                             DIR: out/bake/ at the top of the model's repository, then the\n"
             "                             model's own path, e.g. out/bake/models/car.carTex.png)\n"
             "  steps FILE                 one line per step: counts and selection after it\n"
+            "  unused FILE...             the steps the model would be the same without: painted over later,\n"
+            "                             already so, selections nothing uses\n"
             "  hash FILE...               canonical result hash\n"
             "  deps FILE...               the files a model uses (resolved, with content hashes) and the build\n"
             "                             hash: the cache key for anything built from the model\n"
@@ -428,6 +431,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "deps")) return cmd_deps(argc - 2, argv + 2);
     if (!strcmp(argv[1], "dump")) return cmd_dump(argc - 2, argv + 2);
     if (!strcmp(argv[1], "steps")) return cmd_steps(argc - 2, argv + 2);
+    if (!strcmp(argv[1], "unused")) return cmd_unused(argc - 2, argv + 2);
     if (!strcmp(argv[1], "ops")) return cmd_ops(argc - 2, argv + 2);
     if (!strcmp(argv[1], "render")) return cmd_render(argc - 2, argv + 2);
     if (!strcmp(argv[1], "watch")) return cmd_watch(argc - 2, argv + 2);

@@ -678,6 +678,10 @@ typedef struct pl_ctx {
     int nvkeys, capvkeys;
     struct wdiag *wdiags;
     int nwdiags, capwdiags;
+    /* the mesh as it was last checked after a step, in one block, or NULL: most steps select, tag,
+     * paint or map, and leave the checks nothing new to find (validate.c) */
+    unsigned char *checked;
+    size_t nchecked, capchecked;
 } pl_ctx;
 
 PLOB_INTERNAL void pl_fail(pl_ctx *c, const char *code, const char *fmt, ...) PL_NORETURN PL_PRINTF(3, 4);

@@ -71,16 +71,6 @@ add.torus axis: 'y', radius: 0.085, minorRadius: 0.02, segments: 4, minorSegment
 mirror 'x', selected: true
 material 'iron'
 
-# Material UVs (grain along each board) for the low mesh
-select.all
-uv.box along: 'long'
-select.faces material: 'wood', where: f => abs(f.normal.y) > 0.9 or abs(f.normal.x) > 0.9
-uv.box along: 'z'                                # vertical boards front and back
-select.faces material: 'wood', tag: 'body', where: f => abs(f.normal.x) > 0.9
-uv.box along: 'y'                                # horizontal boards on the ends
-select.faces tag: 'lid', material: 'wood', where: f => f.z > axisZ + 1e-4 and abs(f.normal.x) < 0.9
-uv.box  # v1: uv.follow along: 'x'                             # lengthwise boards over the arch
-
 # ================================================================ high: the painted-in detail
 # (v1 only) object 'high', from: 'main'
 let panelY = D / 2 - RECESS, panelX = W / 2 - RECESS
@@ -97,7 +87,8 @@ loopCut z: [BZ1 - G, BZ1 + G, BZ2 - G, BZ2 + G], near: [panelX, 0.25, FOOT + H /
 select.faces where: f => abs(abs(f.x) - panelX) < 1e-4 and (abs(f.z - BZ1) < G or abs(f.z - BZ2) < G)
 extrude -0.01
 
-# Re-map the split faces: iron along each member, boards vertical on front/back, horizontal on the ends
+# Material UVs, the grain along each board: iron along each member, boards vertical on front/back,
+# horizontal on the ends
 select.all
 uv.box along: 'long'
 select.faces material: 'wood', where: f => abs(f.normal.y) > 0.5

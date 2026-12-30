@@ -1,0 +1,17 @@
+plob3d 0.1
+# For `plob unused` (CMakeLists.txt): steps the model would be the same without, and steps that only look it.
+add.cube size: 1, tag: 'box'
+select.faces normal: '+z', expect: 1
+paint 0.5                                          # unused: painted again below
+tag 'box'                                          # unused: it has the tag already; then the selection is too
+select.tagged 'box'                                # used, though the next step would find the same selected
+material 'wood'
+select.faces normal: '+z', expect: 1
+paint [
+    0.2, 0.4, 0.6]
+select.faces normal: '-z', expect: 1               # unused: nothing is done with it
+select.faces normal: '+x', expect: 1
+extrude 0.5
+snap 0.5                                           # unused: it is on the grid
+expect closed: true                                # a check: never unused
+select.faces normal: '-x', expect: 1               # what a render shows: never unused

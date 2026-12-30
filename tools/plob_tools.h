@@ -17,6 +17,7 @@ uint32_t material_color(int index);
 uint32_t face_base_color(const plob_result *r, int material);  /* material.define color (as shown: sRGB), or material_color */
 
 int cmd_ops(int argc, char **argv);
+int cmd_unused(int argc, char **argv);
 int cmd_render(int argc, char **argv);
 int cmd_watch(int argc, char **argv);
 int cmd_export(int argc, char **argv);

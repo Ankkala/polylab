@@ -549,6 +549,8 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
         r->complete = 1;
         final_checks(c);
     }
+    pl_free(c->checked);
+    c->checked = NULL;
     finish_result(r);
     return r;
 }

@@ -68,6 +68,7 @@ plob render models/tank.plob --at 12 --focus   # the state after step 12, framed
 plob uv models/car.plob               # out/car.uv.png: UV layout over the textures, pixel rulers
 plob bake models/car.plob             # run the bakes: out/bake/models/car.carTex.png
 plob steps models/tank.plob           # one line per step: counts and selection after it
+plob unused models/tank.plob          # steps the model would be the same without (painted over later, ...)
 plob watch models/tank.plob           # re-render on every save (of the model or its textures)
 plob export models/tank.plob -o tank.glb   # or .obj; Y-up, textures embedded, markers as glTF nodes
 plob ops [name]                       # the vocabulary: every operation and its options

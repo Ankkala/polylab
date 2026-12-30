@@ -98,3 +98,10 @@ foreach(t ${PLOB_TESTS})
     add_test(NAME ${name} COMMAND ${name} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
   endif()
 endforeach()
+
+# The command-line tool: `plob unused` finds these steps of its fixture and no others.
+if(TARGET plob)
+  add_test(NAME plob_unused COMMAND plob unused tests/unit/fixtures/unused.plob WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  set_tests_properties(plob_unused PROPERTIES PASS_REGULAR_EXPRESSION
+    "^[^\n]*:4: select[^\n]*\n[^\n]*:5: paint[^\n]*\n[^\n]*:6: tag[^\n]*\n[^\n]*:12: select[^\n]*\n[^\n]*:15: snap[^\n]*\n[^\n]*: 5 of 14 steps unused")
+endif()

@@ -65,7 +65,7 @@ compiled with warnings as errors, in Docker (colima works). CI's `sanitize` job 
   bake.c is the baker, image.c the PNG decoder, mat.c the material language (its nodes and the
   staged evaluator), refs.c imports and instances (models using models, the reference cache,
   flattening).
-- `tools/`: the `plob` CLI (plob.c, view.c, export.c, uvsheet.c for `plob uv`, bakecmd.c for
+- `tools/`: the `plob` CLI (plob.c, view.c, export.c, unused.c, uvsheet.c for `plob uv`, bakecmd.c for
   `plob bake`, matcmd.c and matview.c for `plob mat`, matpreview.c for drawing models' material
   files, textures.c to load texture files, paths.c for where they are and the host resolver),
   the software

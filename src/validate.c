@@ -187,16 +187,17 @@ static void check_edges(mesh *m, issues *is) {
     }
 }
 
-static double tri_fold(v3 a, v3 b, v3 c, v3 d) {
-    /* angle between the normals of triangles abc and acd, degrees (0 when either is degenerate) */
+static int folded_over_20(v3 a, v3 b, v3 c, v3 d) {
+    /* whether the angle between the normals of triangles abc and acd is over 20 degrees (not when
+     * either is degenerate) */
     v3 n0 = v3_norm(v3_cross(v3_sub(b, a), v3_sub(c, a)));
     v3 n1 = v3_norm(v3_cross(v3_sub(c, a), v3_sub(d, a)));
     double dd;
     if (v3_len2(n0) == 0 || v3_len2(n1) == 0) return 0;
     dd = v3_dot(n0, n1);
-    if (dd > 1) dd = 1;
+    if (dd > 0.95) return 0; /* 18.2 degrees: most faces are nearly flat, and acosd is slow */
     if (dd < -1) dd = -1;
-    return dm_acosd(dd);
+    return dm_acosd(dd) > 20;
 }
 
 static void check_planar(mesh *m, issues *is) {
@@ -207,8 +208,7 @@ static void check_planar(mesh *m, issues *is) {
         if (n == 4) {
             v3 p0 = m->co[mesh_fv(m, f, 0)], p1 = m->co[mesh_fv(m, f, 1)];
             v3 p2 = m->co[mesh_fv(m, f, 2)], p3 = m->co[mesh_fv(m, f, 3)];
-            double f02 = tri_fold(p0, p1, p2, p3), f13 = tri_fold(p1, p2, p3, p0);
-            if (f02 > 20 && f13 > 20) add(is, m, "non-planar", PLOB_WARNING, K_FACE, f, 0);
+            if (folded_over_20(p0, p1, p2, p3) && folded_over_20(p1, p2, p3, p0)) add(is, m, "non-planar", PLOB_WARNING, K_FACE, f, 0);
         } else if (n > 4) {
             v3 c = mesh_face_center(m, f), nrm = mesh_face_normal(m, f);
             double lim = 0.01 * dm_sqrt(mesh_face_area(m, f)), worst = 0;
@@ -236,11 +236,11 @@ static void check_fans(mesh *m, issues *is, pl_arena *A) {
         stack[sp++] = f0;
         while (sp) {
             int g = stack[--sp], gk = mesh_face_corner(m, g, v), gn = m->fn[g], s;
-            int nb[2];
-            nb[0] = mesh_fv(m, g, (gk + gn - 1) % gn);
-            nb[1] = mesh_fv(m, g, (gk + 1) % gn);
+            int at_v[2]; /* the face's two edges there: to v, and from v */
+            at_v[0] = m->cedge[m->fc[g] + (gk + gn - 1) % gn];
+            at_v[1] = m->cedge[m->fc[g] + gk];
             for (s = 0; s < 2; s++) {
-                int e = mesh_edge(m, v, nb[s]);
+                int e = at_v[s];
                 for (i = m->ef_off[e]; i < m->ef_off[e + 1]; i++) {
                     int o = m->ef[i];
                     if (seen[o] != v) {
@@ -401,10 +401,59 @@ static void report(pl_ctx *c, issues *is, int final) {
     c->nvkeys = is->n;
 }
 
+static int same_bytes(const void *a, const void *b, size_t n) { return !n || !memcmp(a, b, n); }
+
+/* Whether everything the checks after a step read is as it was the last time: the vertices, the
+ * faces' corners, which faces are fans, the loose edges. Then they would find the same issues, all
+ * reported already. (Issues that are errors end the run, so there was none.) Keeps a copy of it
+ * for the next time. Corners are compact here (canonicalize). */
+static int as_checked(pl_ctx *c) {
+    const mesh *m = &c->m;
+    size_t nco = (size_t)m->nv * sizeof(v3), nfn = (size_t)m->nf * sizeof(int), ncv = m->nf ? (size_t)m->nc * sizeof(int) : 0;
+    size_t nwi = 2 * (size_t)m->nw * sizeof(int), nfan = (size_t)m->nf;
+    int count[4], f, same;
+    size_t n = sizeof count + nco + nfn + ncv + nwi + nfan;
+    unsigned char *p;
+    count[0] = m->nv;
+    count[1] = m->nf;
+    count[2] = m->nf ? m->nc : 0;
+    count[3] = m->nw;
+    if (c->checked && c->nchecked == n && same_bytes(c->checked, count, sizeof count)) {
+        p = c->checked + sizeof count;
+        same = same_bytes(p, m->co, nco) && same_bytes(p + nco, m->fn, nfn) && same_bytes(p + nco + nfn, m->cv, ncv) &&
+               same_bytes(p + nco + nfn + ncv, m->wire, nwi);
+        p += nco + nfn + ncv + nwi;
+        for (f = 0; f < m->nf && same; f++) same = p[f] == ((m->fflags[f] & FF_FAN) != 0);
+        if (same) return 1;
+    }
+    if (n > c->capchecked) {
+        c->capchecked = n + n / 2;
+        c->checked = (unsigned char *)pl_realloc(c->checked, c->capchecked);
+    }
+    c->nchecked = n;
+    p = c->checked;
+    memcpy(p, count, sizeof count);
+    p += sizeof count;
+    if (nco) memcpy(p, m->co, nco);
+    p += nco;
+    if (nfn) memcpy(p, m->fn, nfn);
+    p += nfn;
+    if (ncv) memcpy(p, m->cv, ncv);
+    p += ncv;
+    if (nwi) memcpy(p, m->wire, nwi);
+    p += nwi;
+    for (f = 0; f < m->nf; f++) p[f] = (m->fflags[f] & FF_FAN) != 0;
+    return 0;
+}
+
 void validate_mesh(pl_ctx *c, int final) {
     mesh *m = &c->m;
     issues is;
     int i;
+    if (!final && as_checked(c)) {
+        mesh_adj(m);
+        return;
+    }
     memset(&is, 0, sizeof is);
     is.A = &c->scratch;
     mesh_adj(m);
