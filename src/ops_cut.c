@@ -473,6 +473,70 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ bisect */
 
+/* Cuts the faces in `in` by the plane through o with normal n: a vertex where each edge of theirs
+ * crosses it (exactly on it when its normal is that axis; -1: none) and each face that crosses it
+ * split there. Returns the set with the new faces, and in *dist every vertex's distance. */
+uint8_t *pl_cut_by_plane(pl_ctx *c, const uint8_t *in, v3 o, v3 n, int axis, const char *op, double **dist) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int nf0 = m->nf, i, k;
+    double *d = PL_NEW(A, double, m->nv + 1);
+    uint8_t *out;
+    mesh_adj(m);
+    for (i = 0; i < m->nv; i++) {
+        d[i] = v3_dot(v3_sub(m->co[i], o), n);
+        if (dm_abs(d[i]) < 1e-9) d[i] = 0;
+    }
+    {
+        /* cut crossing edges (edge order) */
+        int ne = m->ne, *ea = PL_NEW(A, int, 2 * ne + 2), *nvv = PL_NEW(A, int, ne + 1), cnt = 0, e;
+        double *ts = PL_NEW(A, double, ne + 1), *nd;
+        uint8_t *eon = PL_NEW(A, uint8_t, ne + 1);
+        for (i = 0; i < m->nf; i++)
+            if (in[i])
+                for (k = 0; k < m->fn[i]; k++) eon[m->cedge[m->fc[i] + k]] = 1;
+        for (e = 0; e < ne; e++) {
+            int a0 = m->ev[2 * e], b0 = m->ev[2 * e + 1];
+            double t;
+            v3 p;
+            if (!eon[e] || !((d[a0] < 0 && d[b0] > 0) || (d[a0] > 0 && d[b0] < 0))) continue;
+            t = d[a0] / (d[a0] - d[b0]);
+            p = v3_lerp(m->co[a0], m->co[b0], t);
+            if (axis >= 0) v3_setcomp(&p, axis, v3_comp(o, axis));
+            ea[2 * cnt] = a0;
+            ea[2 * cnt + 1] = b0;
+            ts[cnt] = t;
+            nvv[cnt] = mesh_add_vert(m, p);
+            cnt++;
+        }
+        nd = PL_NEW(A, double, m->nv + 1);
+        memcpy(nd, d, sizeof(double) * (size_t)(m->nv - cnt));
+        for (i = m->nv - cnt; i < m->nv; i++) nd[i] = 0;
+        d = nd;
+        for (i = 0; i < cnt; i++) mesh_insert_edge_verts(m, A, ea[2 * i], ea[2 * i + 1], &nvv[i], &ts[i], 1);
+    }
+    /* split the faces between their two on-plane, non-adjacent corners: each at most once */
+    out = PL_NEW(A, uint8_t, 2 * nf0 + 1);
+    memcpy(out, in, (size_t)nf0);
+    for (i = 0; i < nf0; i++) {
+        int fn, on[64], non = 0, pos = 0, neg = 0;
+        if (!in[i]) continue;
+        fn = m->fn[i];
+        for (k = 0; k < fn; k++) {
+            double dv = d[mesh_fv(m, i, k)];
+            if (dv == 0 && non < 64) on[non++] = k;
+            if (dv > 0) pos = 1;
+            if (dv < 0) neg = 1;
+        }
+        if (!(pos && neg)) continue;
+        if (non != 2) pl_fail(c, "topology", "%s: a face crosses the plane more than once (concave face); triangulate it first", op);
+        if (on[1] - on[0] == 1 || (on[0] == 0 && on[1] == fn - 1)) continue;
+        out[mesh_split_face(m, A, i, on[0], on[1])] = 1;
+    }
+    *dist = d;
+    return out;
+}
+
 void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
@@ -521,65 +585,8 @@ void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
         uint8_t *insel = PL_NEW(A, uint8_t, m->nf + 1);
         for (i = 0; i < fs.n; i++) insel[fs.a[i]] = 1;
         for (pi = 0; pi < np; pi++) {
-            double *d = PL_NEW(A, double, m->nv + 1);
-            int e, nf0 = m->nf;
-            uint8_t *eon;
-            mesh_adj(m);
-            for (i = 0; i < m->nv; i++) {
-                d[i] = v3_dot(v3_sub(m->co[i], pp[pi]), pn[pi]);
-                if (dm_abs(d[i]) < 1e-9) d[i] = 0;
-            }
-            eon = PL_NEW(A, uint8_t, m->ne + 1);
-            for (i = 0; i < m->nf; i++)
-                if (insel[i])
-                    for (k = 0; k < m->fn[i]; k++) eon[m->cedge[m->fc[i] + k]] = 1;
-            {
-                /* cut crossing edges (edge order); new vertices land exactly on axis planes */
-                int ne = m->ne, *ea = PL_NEW(A, int, 2 * ne + 2), *nvv = PL_NEW(A, int, ne + 1), cnt = 0;
-                double *ts = PL_NEW(A, double, ne + 1);
-                for (e = 0; e < ne; e++) {
-                    int a0 = m->ev[2 * e], b0 = m->ev[2 * e + 1];
-                    if (!eon[e] || !((d[a0] < 0 && d[b0] > 0) || (d[a0] > 0 && d[b0] < 0))) continue;
-                    {
-                        double t = d[a0] / (d[a0] - d[b0]);
-                        v3 p = v3_lerp(m->co[a0], m->co[b0], t);
-                        if (paxis[pi] >= 0) v3_setcomp(&p, paxis[pi], v3_comp(pp[pi], paxis[pi]));
-                        ea[2 * cnt] = a0;
-                        ea[2 * cnt + 1] = b0;
-                        ts[cnt] = t;
-                        nvv[cnt] = mesh_add_vert(m, p);
-                        cnt++;
-                    }
-                }
-                {
-                    double *nd = PL_NEW(A, double, m->nv + 1);
-                    memcpy(nd, d, sizeof(double) * (size_t)(m->nv - cnt));
-                    for (i = m->nv - cnt; i < m->nv; i++) nd[i] = 0;
-                    d = nd;
-                }
-                for (i = 0; i < cnt; i++) mesh_insert_edge_verts(m, A, ea[2 * i], ea[2 * i + 1], &nvv[i], &ts[i], 1);
-            }
-            /* split selected faces between their two on-plane, non-adjacent corners */
-            {
-                uint8_t *ins2 = PL_NEW(A, uint8_t, 2 * m->nf + 1); /* each face splits at most once */
-                memcpy(ins2, insel, (size_t)nf0);
-                for (i = 0; i < nf0; i++) {
-                    int n, on[64], non = 0, sideP = 0, sideN = 0;
-                    if (!insel[i]) continue;
-                    n = m->fn[i];
-                    for (k = 0; k < n; k++) {
-                        double dv = d[mesh_fv(m, i, k)];
-                        if (dv == 0 && non < 64) on[non++] = k;
-                        if (dv > 0) sideP = 1;
-                        if (dv < 0) sideN = 1;
-                    }
-                    if (!(sideP && sideN)) continue;
-                    if (non != 2) pl_fail(c, "topology", "bisect: a face crosses the plane more than once (concave face); triangulate it first");
-                    if ((on[1] - on[0]) == 1 || (on[0] == 0 && on[1] == n - 1)) continue;
-                    ins2[mesh_split_face(m, A, i, on[0], on[1])] = 1;
-                }
-                insel = ins2;
-            }
+            double *d;
+            insel = pl_cut_by_plane(c, insel, pp[pi], pn[pi], paxis[pi], "bisect", &d);
             if (strcmp(clear, "none") != 0) {
                 uint8_t *fdead = PL_NEW(A, uint8_t, m->nf + 1);
                 int any = 0;

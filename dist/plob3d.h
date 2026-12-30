@@ -1539,6 +1539,7 @@ PLOB_INTERNAL void op_poke(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_circularize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_spin(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_mirror(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_symmetrize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_array(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_solidify(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_subsurf(pl_ctx *c, const value *a, const uint8_t *g);
@@ -1601,6 +1602,7 @@ PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb
 PLOB_INTERNAL void mesh_remap_verts(mesh *m, pl_arena *A, const int *target);
 PLOB_INTERNAL void mesh_clean_wires(mesh *m, pl_arena *A);
 PLOB_INTERNAL void mesh_drop_unused_in(mesh *m, pl_arena *A, const uint8_t *cand);
+PLOB_INTERNAL uint8_t *pl_cut_by_plane(pl_ctx *c, const uint8_t *in, v3 o, v3 n, int axis, const char *op, double **dist); /* ops_cut.c */
 PLOB_INTERNAL v3 region_normal(const mesh *m, const int *faces, int n);
 PLOB_INTERNAL void even_normals(const mesh *m, pl_arena *A, const int *faces, int n, v3 *dirs);
 PLOB_INTERNAL int triangulate_face(const mesh *m, int f, int *out_tris, pl_arena *A);
@@ -6255,6 +6257,8 @@ static const opdef OPS[] = {
     /* ---------------------------------------------------------------- modifiers (applied at once) */
     {"mirror", op_mirror, 0, "mirror geometry across a plane", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}, {"merge", T_NUM, 0, 0},
         {"selected", T_BOOL, 0, 0}}},
+    {"symmetrize", op_symmetrize, 0, "make one half the mirror image of the other", {{"side", T_ENUM, POS, "-x|+x|-y|+y|-z|+z"},
+        {"at", T_NUM, 0, 0}, {"merge", T_NUM, 0, 0}, {"selected", T_BOOL, 0, 0}}},
     {"array", op_array, 0, "copies in a row or around an axis", {{"count", T_INT, REQ, 0}, {"offset", T_VEC3, 0, 0}, {"rotate", T_REC, 0, 0},
         {"scale", T_NUM_OR_VEC3, 0, 0}, {"merge", T_NUM, 0, 0}}},
     {"solidify", op_solidify, 0, "give surfaces thickness", {{"thickness", T_NUM, PR, 0}, {"offset", T_NUM, 0, 0}}},
@@ -13071,6 +13075,70 @@ void op_subdivide(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ bisect */
 
+/* Cuts the faces in `in` by the plane through o with normal n: a vertex where each edge of theirs
+ * crosses it (exactly on it when its normal is that axis; -1: none) and each face that crosses it
+ * split there. Returns the set with the new faces, and in *dist every vertex's distance. */
+uint8_t *pl_cut_by_plane(pl_ctx *c, const uint8_t *in, v3 o, v3 n, int axis, const char *op, double **dist) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    int nf0 = m->nf, i, k;
+    double *d = PL_NEW(A, double, m->nv + 1);
+    uint8_t *out;
+    mesh_adj(m);
+    for (i = 0; i < m->nv; i++) {
+        d[i] = v3_dot(v3_sub(m->co[i], o), n);
+        if (dm_abs(d[i]) < 1e-9) d[i] = 0;
+    }
+    {
+        /* cut crossing edges (edge order) */
+        int ne = m->ne, *ea = PL_NEW(A, int, 2 * ne + 2), *nvv = PL_NEW(A, int, ne + 1), cnt = 0, e;
+        double *ts = PL_NEW(A, double, ne + 1), *nd;
+        uint8_t *eon = PL_NEW(A, uint8_t, ne + 1);
+        for (i = 0; i < m->nf; i++)
+            if (in[i])
+                for (k = 0; k < m->fn[i]; k++) eon[m->cedge[m->fc[i] + k]] = 1;
+        for (e = 0; e < ne; e++) {
+            int a0 = m->ev[2 * e], b0 = m->ev[2 * e + 1];
+            double t;
+            v3 p;
+            if (!eon[e] || !((d[a0] < 0 && d[b0] > 0) || (d[a0] > 0 && d[b0] < 0))) continue;
+            t = d[a0] / (d[a0] - d[b0]);
+            p = v3_lerp(m->co[a0], m->co[b0], t);
+            if (axis >= 0) v3_setcomp(&p, axis, v3_comp(o, axis));
+            ea[2 * cnt] = a0;
+            ea[2 * cnt + 1] = b0;
+            ts[cnt] = t;
+            nvv[cnt] = mesh_add_vert(m, p);
+            cnt++;
+        }
+        nd = PL_NEW(A, double, m->nv + 1);
+        memcpy(nd, d, sizeof(double) * (size_t)(m->nv - cnt));
+        for (i = m->nv - cnt; i < m->nv; i++) nd[i] = 0;
+        d = nd;
+        for (i = 0; i < cnt; i++) mesh_insert_edge_verts(m, A, ea[2 * i], ea[2 * i + 1], &nvv[i], &ts[i], 1);
+    }
+    /* split the faces between their two on-plane, non-adjacent corners: each at most once */
+    out = PL_NEW(A, uint8_t, 2 * nf0 + 1);
+    memcpy(out, in, (size_t)nf0);
+    for (i = 0; i < nf0; i++) {
+        int fn, on[64], non = 0, pos = 0, neg = 0;
+        if (!in[i]) continue;
+        fn = m->fn[i];
+        for (k = 0; k < fn; k++) {
+            double dv = d[mesh_fv(m, i, k)];
+            if (dv == 0 && non < 64) on[non++] = k;
+            if (dv > 0) pos = 1;
+            if (dv < 0) neg = 1;
+        }
+        if (!(pos && neg)) continue;
+        if (non != 2) pl_fail(c, "topology", "%s: a face crosses the plane more than once (concave face); triangulate it first", op);
+        if (on[1] - on[0] == 1 || (on[0] == 0 && on[1] == fn - 1)) continue;
+        out[mesh_split_face(m, A, i, on[0], on[1])] = 1;
+    }
+    *dist = d;
+    return out;
+}
+
 void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
@@ -13119,65 +13187,8 @@ void op_bisect(pl_ctx *c, const value *a, const uint8_t *g) {
         uint8_t *insel = PL_NEW(A, uint8_t, m->nf + 1);
         for (i = 0; i < fs.n; i++) insel[fs.a[i]] = 1;
         for (pi = 0; pi < np; pi++) {
-            double *d = PL_NEW(A, double, m->nv + 1);
-            int e, nf0 = m->nf;
-            uint8_t *eon;
-            mesh_adj(m);
-            for (i = 0; i < m->nv; i++) {
-                d[i] = v3_dot(v3_sub(m->co[i], pp[pi]), pn[pi]);
-                if (dm_abs(d[i]) < 1e-9) d[i] = 0;
-            }
-            eon = PL_NEW(A, uint8_t, m->ne + 1);
-            for (i = 0; i < m->nf; i++)
-                if (insel[i])
-                    for (k = 0; k < m->fn[i]; k++) eon[m->cedge[m->fc[i] + k]] = 1;
-            {
-                /* cut crossing edges (edge order); new vertices land exactly on axis planes */
-                int ne = m->ne, *ea = PL_NEW(A, int, 2 * ne + 2), *nvv = PL_NEW(A, int, ne + 1), cnt = 0;
-                double *ts = PL_NEW(A, double, ne + 1);
-                for (e = 0; e < ne; e++) {
-                    int a0 = m->ev[2 * e], b0 = m->ev[2 * e + 1];
-                    if (!eon[e] || !((d[a0] < 0 && d[b0] > 0) || (d[a0] > 0 && d[b0] < 0))) continue;
-                    {
-                        double t = d[a0] / (d[a0] - d[b0]);
-                        v3 p = v3_lerp(m->co[a0], m->co[b0], t);
-                        if (paxis[pi] >= 0) v3_setcomp(&p, paxis[pi], v3_comp(pp[pi], paxis[pi]));
-                        ea[2 * cnt] = a0;
-                        ea[2 * cnt + 1] = b0;
-                        ts[cnt] = t;
-                        nvv[cnt] = mesh_add_vert(m, p);
-                        cnt++;
-                    }
-                }
-                {
-                    double *nd = PL_NEW(A, double, m->nv + 1);
-                    memcpy(nd, d, sizeof(double) * (size_t)(m->nv - cnt));
-                    for (i = m->nv - cnt; i < m->nv; i++) nd[i] = 0;
-                    d = nd;
-                }
-                for (i = 0; i < cnt; i++) mesh_insert_edge_verts(m, A, ea[2 * i], ea[2 * i + 1], &nvv[i], &ts[i], 1);
-            }
-            /* split selected faces between their two on-plane, non-adjacent corners */
-            {
-                uint8_t *ins2 = PL_NEW(A, uint8_t, 2 * m->nf + 1); /* each face splits at most once */
-                memcpy(ins2, insel, (size_t)nf0);
-                for (i = 0; i < nf0; i++) {
-                    int n, on[64], non = 0, sideP = 0, sideN = 0;
-                    if (!insel[i]) continue;
-                    n = m->fn[i];
-                    for (k = 0; k < n; k++) {
-                        double dv = d[mesh_fv(m, i, k)];
-                        if (dv == 0 && non < 64) on[non++] = k;
-                        if (dv > 0) sideP = 1;
-                        if (dv < 0) sideN = 1;
-                    }
-                    if (!(sideP && sideN)) continue;
-                    if (non != 2) pl_fail(c, "topology", "bisect: a face crosses the plane more than once (concave face); triangulate it first");
-                    if ((on[1] - on[0]) == 1 || (on[0] == 0 && on[1] == n - 1)) continue;
-                    ins2[mesh_split_face(m, A, i, on[0], on[1])] = 1;
-                }
-                insel = ins2;
-            }
+            double *d;
+            insel = pl_cut_by_plane(c, insel, pp[pi], pn[pi], paxis[pi], "bisect", &d);
             if (strcmp(clear, "none") != 0) {
                 uint8_t *fdead = PL_NEW(A, uint8_t, m->nf + 1);
                 int any = 0;
@@ -13819,7 +13830,7 @@ void op_knife(pl_ctx *c, const value *a, const uint8_t *g) {
 }
 
 /* ==== ops_mod.c ==== */
-/* Modifiers (applied at once) and the remaining edit operations: mirror, array, solidify,
+/* Modifiers (applied at once) and the remaining edit operations: mirror, symmetrize, array, solidify,
  * twist, taper, bend, spin, circularize, bridge, dissolve. */
 
 
@@ -13925,6 +13936,116 @@ void op_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
     sel_clear(m, K_FACE);
     for (i = 0; i < fs.n; i++) m->fsel[fs.a[i]] = 1;
     for (i = f0; i < m->nf; i++) m->fsel[i] = 1;
+}
+
+/* ------------------------------------------------------------------ symmetrize */
+
+static double sym_side(const mesh *m, int v, int axis, double at, int neg) { /* > 0 on the side that stays */
+    double x = v3_comp(m->co[v], axis) - at;
+    return neg ? -x : x;
+}
+
+static v3 mirrored(v3 p, int axis, double at) {
+    v3_setcomp(&p, axis, at + (at - v3_comp(p, axis)));
+    return p;
+}
+
+void op_symmetrize(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    const char *side = opt_str(c, "side", "-x");
+    int neg = side[0] == '-', axis = side[1] - 'x', nv0, nf0, i, k, any = 0;
+    double at = opt_num(c, "at", c->sym_axis == axis ? c->sym_at : 0), merge = opt_num(c, "merge", 0.001), *d;
+    ivec fs = part_faces(c, 1), keep;
+    int *twin, *vmap, *fmap;
+    uint8_t *used, *drop, *in, *cut, *whole, *dead;
+    v3 o = V3(0, 0, 0), n = V3(0, 0, 0);
+    if (merge < 0) pl_fail(c, "arguments", "merge can't be negative");
+    if (!opt_bool(c, "selected", 0)) {
+        fs.n = 0;
+        for (i = 0; i < m->nf; i++) iv_push(A, &fs, i);
+    }
+    nv0 = m->nv;
+    used = PL_NEW(A, uint8_t, nv0 + 1);
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < m->fn[fs.a[i]]; k++) used[mesh_fv(m, fs.a[i], k)] = 1;
+    for (i = 0; i < nv0; i++)
+        if (used[i] && dm_abs(v3_comp(m->co[i], axis) - at) <= dm_max(merge, 1e-9)) v3_setcomp(&m->co[i], axis, at);
+    /* the faces across the plane that are their own mirror images: they stay, exactly symmetric */
+    twin = PL_NEW(A, int, nv0 + 1);
+    vmap = PL_NEW(A, int, nv0 + 1);
+    for (i = 0; i < nv0; i++) vmap[i] = -1;
+    mesh_adj(m);
+    pl_mirror_twins(c, axis, at, twin);
+    in = PL_NEW(A, uint8_t, m->nf + 1);
+    whole = PL_NEW(A, uint8_t, 2 * m->nf + 1);
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], here = 0, there = 0;
+        for (k = 0; k < m->fn[f]; k++) {
+            double s = sym_side(m, mesh_fv(m, f, k), axis, at, neg);
+            if (s > 0) here = 1;
+            if (s < 0) there = 1;
+        }
+        whole[f] = here && there && pl_mirror_face(m, twin, f) == f;
+        in[f] = !whole[f];
+    }
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < m->fn[fs.a[i]] && whole[fs.a[i]]; k++) {
+            int v = mesh_fv(m, fs.a[i], k);
+            if (sym_side(m, v, axis, at, neg) <= 0) continue;
+            vmap[v] = twin[v];
+            m->co[twin[v]] = mirrored(m->co[v], axis, at);
+        }
+    /* the rest is cut at the plane, and its other side goes */
+    v3_setcomp(&o, axis, at);
+    v3_setcomp(&n, axis, 1);
+    cut = pl_cut_by_plane(c, in, o, n, axis, "symmetrize", &d);
+    nf0 = m->nf;
+    dead = PL_NEW(A, uint8_t, nf0 + 1);
+    for (i = 0; i < nf0; i++) {
+        if (cut[i])
+            for (k = 0; k < m->fn[i]; k++) dead[i] |= sym_side(m, mesh_fv(m, i, k), axis, at, neg) < 0;
+        any |= !dead[i] && (cut[i] || whole[i]);
+    }
+    if (!any) pl_fail(c, "topology", "symmetrize: there is nothing on the %s side to mirror", side);
+    fmap = PL_NEW(A, int, nf0 + 1);
+    mesh_delete(m, A, NULL, dead, NULL, NULL, fmap);
+    memset(&keep, 0, sizeof keep);
+    fs.n = 0;
+    for (i = 0; i < nf0; i++) {
+        int here = 0;
+        if (dead[i] || !(cut[i] || whole[i])) continue;
+        iv_push(A, &fs, fmap[i]);
+        for (k = 0; k < m->fn[fmap[i]]; k++) here |= sym_side(m, mesh_fv(m, fmap[i], k), axis, at, neg) > 0;
+        if (cut[i] && here) iv_push(A, &keep, fmap[i]);
+    }
+    /* and is made anew from this side */
+    {
+        int nv1 = m->nv, nea = m->nea, *vm = PL_NEW(A, int, nv1 + 1), f0;
+        uint8_t *kv = PL_NEW(A, uint8_t, nv1 + 1);
+        edge_attr *ea = PL_NEW(A, edge_attr, nea + 1);
+        for (i = 0; i < nv1; i++) vm[i] = i < nv0 ? vmap[i] : -1;
+        for (i = 0; i < keep.n; i++)
+            for (k = 0; k < m->fn[keep.a[i]]; k++) kv[mesh_fv(m, keep.a[i], k)] = 1;
+        for (i = 0; i < nv1; i++)
+            if (kv[i] && vm[i] < 0)
+                vm[i] = sym_side(m, i, axis, at, neg) == 0 ? i : mesh_add_vert(m, mirrored(m->co[i], axis, at));
+        if (nea > 0) memcpy(ea, m->ea, sizeof(edge_attr) * (size_t)nea);
+        for (i = 0; i < nea; i++) {
+            double sa, sb;
+            if (ea[i].a >= nv0 || ea[i].b >= nv0 || !used[ea[i].a] || !used[ea[i].b]) continue;
+            sa = sym_side(m, ea[i].a, axis, at, neg);
+            sb = sym_side(m, ea[i].b, axis, at, neg);
+            if (sa <= 0 && sb <= 0 && (sa < 0 || sb < 0)) mesh_set_edge_flags(m, ea[i].a, ea[i].b, 0, ea[i].flags);
+        }
+        f0 = copy_faces(m, A, keep.a, keep.n, vm, 1);
+        copy_edge_flags(m, A, vm, nv1);
+        for (i = f0; i < m->nf; i++) iv_push(A, &fs, i);
+        sel_faces(m, A, fs.a, fs.n);
+        drop = PL_NEW(A, uint8_t, m->nv + 1);
+        for (i = 0; i < m->nv; i++) drop[i] = i < nv0 ? used[i] : 1;
+        mesh_drop_unused_in(m, A, drop);
+    }
 }
 
 /* ------------------------------------------------------------------ array */

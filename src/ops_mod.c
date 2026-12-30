@@ -1,4 +1,4 @@
-/* Modifiers (applied at once) and the remaining edit operations: mirror, array, solidify,
+/* Modifiers (applied at once) and the remaining edit operations: mirror, symmetrize, array, solidify,
  * twist, taper, bend, spin, circularize, bridge, dissolve. */
 #include "ops.h"
 #include "topo.h"
@@ -105,6 +105,116 @@ void op_mirror(pl_ctx *c, const value *a, const uint8_t *g) {
     sel_clear(m, K_FACE);
     for (i = 0; i < fs.n; i++) m->fsel[fs.a[i]] = 1;
     for (i = f0; i < m->nf; i++) m->fsel[i] = 1;
+}
+
+/* ------------------------------------------------------------------ symmetrize */
+
+static double sym_side(const mesh *m, int v, int axis, double at, int neg) { /* > 0 on the side that stays */
+    double x = v3_comp(m->co[v], axis) - at;
+    return neg ? -x : x;
+}
+
+static v3 mirrored(v3 p, int axis, double at) {
+    v3_setcomp(&p, axis, at + (at - v3_comp(p, axis)));
+    return p;
+}
+
+void op_symmetrize(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    const char *side = opt_str(c, "side", "-x");
+    int neg = side[0] == '-', axis = side[1] - 'x', nv0, nf0, i, k, any = 0;
+    double at = opt_num(c, "at", c->sym_axis == axis ? c->sym_at : 0), merge = opt_num(c, "merge", 0.001), *d;
+    ivec fs = part_faces(c, 1), keep;
+    int *twin, *vmap, *fmap;
+    uint8_t *used, *drop, *in, *cut, *whole, *dead;
+    v3 o = V3(0, 0, 0), n = V3(0, 0, 0);
+    if (merge < 0) pl_fail(c, "arguments", "merge can't be negative");
+    if (!opt_bool(c, "selected", 0)) {
+        fs.n = 0;
+        for (i = 0; i < m->nf; i++) iv_push(A, &fs, i);
+    }
+    nv0 = m->nv;
+    used = PL_NEW(A, uint8_t, nv0 + 1);
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < m->fn[fs.a[i]]; k++) used[mesh_fv(m, fs.a[i], k)] = 1;
+    for (i = 0; i < nv0; i++)
+        if (used[i] && dm_abs(v3_comp(m->co[i], axis) - at) <= dm_max(merge, 1e-9)) v3_setcomp(&m->co[i], axis, at);
+    /* the faces across the plane that are their own mirror images: they stay, exactly symmetric */
+    twin = PL_NEW(A, int, nv0 + 1);
+    vmap = PL_NEW(A, int, nv0 + 1);
+    for (i = 0; i < nv0; i++) vmap[i] = -1;
+    mesh_adj(m);
+    pl_mirror_twins(c, axis, at, twin);
+    in = PL_NEW(A, uint8_t, m->nf + 1);
+    whole = PL_NEW(A, uint8_t, 2 * m->nf + 1);
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], here = 0, there = 0;
+        for (k = 0; k < m->fn[f]; k++) {
+            double s = sym_side(m, mesh_fv(m, f, k), axis, at, neg);
+            if (s > 0) here = 1;
+            if (s < 0) there = 1;
+        }
+        whole[f] = here && there && pl_mirror_face(m, twin, f) == f;
+        in[f] = !whole[f];
+    }
+    for (i = 0; i < fs.n; i++)
+        for (k = 0; k < m->fn[fs.a[i]] && whole[fs.a[i]]; k++) {
+            int v = mesh_fv(m, fs.a[i], k);
+            if (sym_side(m, v, axis, at, neg) <= 0) continue;
+            vmap[v] = twin[v];
+            m->co[twin[v]] = mirrored(m->co[v], axis, at);
+        }
+    /* the rest is cut at the plane, and its other side goes */
+    v3_setcomp(&o, axis, at);
+    v3_setcomp(&n, axis, 1);
+    cut = pl_cut_by_plane(c, in, o, n, axis, "symmetrize", &d);
+    nf0 = m->nf;
+    dead = PL_NEW(A, uint8_t, nf0 + 1);
+    for (i = 0; i < nf0; i++) {
+        if (cut[i])
+            for (k = 0; k < m->fn[i]; k++) dead[i] |= sym_side(m, mesh_fv(m, i, k), axis, at, neg) < 0;
+        any |= !dead[i] && (cut[i] || whole[i]);
+    }
+    if (!any) pl_fail(c, "topology", "symmetrize: there is nothing on the %s side to mirror", side);
+    fmap = PL_NEW(A, int, nf0 + 1);
+    mesh_delete(m, A, NULL, dead, NULL, NULL, fmap);
+    memset(&keep, 0, sizeof keep);
+    fs.n = 0;
+    for (i = 0; i < nf0; i++) {
+        int here = 0;
+        if (dead[i] || !(cut[i] || whole[i])) continue;
+        iv_push(A, &fs, fmap[i]);
+        for (k = 0; k < m->fn[fmap[i]]; k++) here |= sym_side(m, mesh_fv(m, fmap[i], k), axis, at, neg) > 0;
+        if (cut[i] && here) iv_push(A, &keep, fmap[i]);
+    }
+    /* and is made anew from this side */
+    {
+        int nv1 = m->nv, nea = m->nea, *vm = PL_NEW(A, int, nv1 + 1), f0;
+        uint8_t *kv = PL_NEW(A, uint8_t, nv1 + 1);
+        edge_attr *ea = PL_NEW(A, edge_attr, nea + 1);
+        for (i = 0; i < nv1; i++) vm[i] = i < nv0 ? vmap[i] : -1;
+        for (i = 0; i < keep.n; i++)
+            for (k = 0; k < m->fn[keep.a[i]]; k++) kv[mesh_fv(m, keep.a[i], k)] = 1;
+        for (i = 0; i < nv1; i++)
+            if (kv[i] && vm[i] < 0)
+                vm[i] = sym_side(m, i, axis, at, neg) == 0 ? i : mesh_add_vert(m, mirrored(m->co[i], axis, at));
+        if (nea > 0) memcpy(ea, m->ea, sizeof(edge_attr) * (size_t)nea);
+        for (i = 0; i < nea; i++) {
+            double sa, sb;
+            if (ea[i].a >= nv0 || ea[i].b >= nv0 || !used[ea[i].a] || !used[ea[i].b]) continue;
+            sa = sym_side(m, ea[i].a, axis, at, neg);
+            sb = sym_side(m, ea[i].b, axis, at, neg);
+            if (sa <= 0 && sb <= 0 && (sa < 0 || sb < 0)) mesh_set_edge_flags(m, ea[i].a, ea[i].b, 0, ea[i].flags);
+        }
+        f0 = copy_faces(m, A, keep.a, keep.n, vm, 1);
+        copy_edge_flags(m, A, vm, nv1);
+        for (i = f0; i < m->nf; i++) iv_push(A, &fs, i);
+        sel_faces(m, A, fs.a, fs.n);
+        drop = PL_NEW(A, uint8_t, m->nv + 1);
+        for (i = 0; i < m->nv; i++) drop[i] = i < nv0 ? used[i] : 1;
+        mesh_drop_unused_in(m, A, drop);
+    }
 }
 
 /* ------------------------------------------------------------------ array */

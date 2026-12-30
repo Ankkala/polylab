@@ -2054,6 +2054,45 @@ if there are no faces and no loose edges.
 
 The selection becomes the faces of L and all new faces. No groups.
 
+### symmetrize
+
+`symmetrize side, at:, merge:, selected:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| side | one of `'-x' \| '+x' \| '-y' \| '+y' \| '-z' \| '+z'` | `'-x'` | pos |
+| at | number | the plane's (as `mirror`) | |
+| merge | number | 0.001 | |
+| selected | boolean | false | |
+
+One half of the model becomes the mirror image of the other (Blender's Symmetrize), whatever it was:
+its shape, UVs, colors, materials, tags and edge marks. `side` is the half that stays, an axis and the
+direction from the plane `axis = at`. A face across the plane that is its own mirror image stays in one
+piece, with its picture; any other is cut there.
+
+The plane and L are `mirror`'s, but without `selected` L is only the faces: loose edges stay as they
+are. Fails with `arguments` if merge < 0. `s(v)` is `P(v)[axis] - at`, negated for a `-` side: positive
+on the side that stays.
+
+1. For each vertex v used by L, ascending: if `|P(v)[axis] - at| <= max'(merge, 1e-9)`, `P(v)[axis] = at`.
+2. With the mirror twins across the plane (2.22): a face of L with some `s(v) > 0` and some `s(v) < 0`
+   whose mirror face (2.23) is itself **stays whole**. For each of these, ascending, and each of its
+   corners v with `s(v) > 0`: M(v) is v's twin, and moves to P(v) with
+   `[axis] = at + (at - P(v)[axis])`.
+3. The other faces of L are cut as by steps 1 to 3 of `bisect`, by the plane through `unit(axis, at)`
+   with the normal +axis. The faces this makes join L.
+4. Every face of L that doesn't stay whole and has some `s(v) < 0` is deleted. Fails with `topology`
+   if L is then empty.
+5. K = the faces of L that don't stay whole and have some `s(v) > 0`. For each vertex v used by K,
+   ascending, that has no M(v): with `s(v) = 0`, `M(v) = v`; otherwise append a copy of P(v) with
+   `[axis] = at + (at - P(v)[axis])` as M(v).
+6. The flags of each edge attribute entry (a, b) are removed when both vertices were used by L before
+   the step, neither has `s > 0` and at least one has `s < 0`. Then CopyFaces(K, M, flip) (2.13) and
+   CopyAttrs(M, vertex count before step 5) (2.14).
+7. DropUnusedIn(the vertices used by L before the step, and those made by it) (2.11).
+
+The selection becomes the faces of L and the new faces. No groups.
+
 ### array
 
 `array count:, offset:, rotate:, scale:, merge:`

@@ -1290,6 +1290,96 @@ static void test_mirror_plane(void) {
     expect_error("uv.mirror with at: 0", src, "topology", 6);
 }
 
+/* symmetrize (spec/operations.md): how many faces have no mirror image across axis = at, corners reversed
+ * and the same UVs, colors and material on it (but a face that is its own keeps its picture) */
+static int faces_without_mirror_image(const plob_mesh *m, int axis, double at) {
+    int f, h, k, j, i, missing = 0;
+    for (f = 0; f < m->nfaces; f++) {
+        int n = m->face_size[f], fs = m->face_start[f], found = 0;
+        for (h = 0; h < m->nfaces && !found; h++)
+            for (j = 0; j < n && !found && m->face_size[h] == n && m->face_material[h] == m->face_material[f]; j++) {
+                int hs = m->face_start[h], same = 1;
+                for (k = 0; k < n && same; k++) {
+                    int cf = fs + k, ch = hs + (j + n - k) % n;
+                    for (i = 0; i < 3; i++) {
+                        double p = m->positions[3 * m->face_verts[cf] + i], q = m->positions[3 * m->face_verts[ch] + i];
+                        same &= q == (i == axis ? at + (at - p) : p);
+                    }
+                    for (i = 0; i < 2 && h != f; i++) same &= m->corner_uvs[2 * cf + i] == m->corner_uvs[2 * ch + i];
+                    for (i = 0; i < 4 && h != f; i++) same &= m->corner_colors[4 * cf + i] == m->corner_colors[4 * ch + i];
+                }
+                found = same;
+            }
+        missing += !found;
+    }
+    return missing;
+}
+
+static void test_symmetrize(void) {
+    static const struct {
+        const char *what, *src;
+        int nfaces, axis;
+        double at;
+        int missing;
+    } cases[] = {
+        /* the top and the front are bent on the left: cut in the middle; the bottom and the back stay whole */
+        {"symmetrize", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\ndrag [[1, -1, 1], [1.5, -1, 1.4]]\n"
+                       "symmetrize\nexpect closed: true\n", 8, 0, 0, 0},
+        {"symmetrize '+x'", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\ndrag [[1, -1, 1], [1.5, -1, 1.4]]\n"
+                            "symmetrize '+x'\nexpect closed: true\n", 8, 0, 0, 0},
+        /* the same shape on both sides, other pictures and shades: the faces across stay whole */
+        {"symmetrize a symmetric shape", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\nsymmetrize\nexpect closed: true\n", 6, 0, 0, 0},
+        {"symmetrize across another plane", "add.cube size: 2\nuv.box\nsubdivide cuts: 2\nrandomize 0.1, seed: 3\nsymmetrize '+y', at: 0.4\n"
+                                            "expect closed: true\n", -1, 1, 0.4, 0},
+        {"symmetrize across the mirror editing plane", "symmetry 'z', at: 0.5\nadd.cube size: 2\nsymmetrize '-z'\nexpect closed: true\n",
+         10, 2, 0.5, 0},
+        /* one part of two: the other isn't touched, and what lies in the plane stays as it is */
+        {"symmetrize the selected parts", "add.cube size: 1, at: [2, 0, 0]\nadd.plane size: 1, rotate: [0, 90, 0]\nadd.cube size: 1, at: [-2, 0, 3]\n"
+                                          "symmetrize selected: true\n", 6 + 1 + 12, 0, 0, 6 + 1},
+        {"symmetrize a card in the plane", "add.plane size: 1, rotate: [0, 90, 0]\nadd.cube size: 1, at: [-2, 0, 3]\nsymmetrize\n", 1 + 12, 0, 0, 1},
+        /* the vertices nearly on the plane are put on it, on either side of it */
+        {"symmetrize, merging at the plane", "add.grid size: 2, divisions: [2, 1]\ndrag [[[0, -1, 0], [0.0004, -1, 0]], [[0, 1, 0], [-0.0004, 1, 0]]]\nsymmetrize\n", 2, 0, 0, 0},
+    };
+    char src[700];
+    int i, f, sharp = 0;
+    plob_program *p;
+    plob_result *r;
+    plob_mesh m;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        int missing;
+        snprintf(src, sizeof src, "plob3d 0.1\n%s", cases[i].src);
+        r = run(src, &p);
+        plob_result_mesh(r, &m);
+        missing = faces_without_mirror_image(&m, cases[i].axis, cases[i].at);
+        if (!plob_result_ok(r) || (cases[i].nfaces >= 0 && m.nfaces != cases[i].nfaces) || missing != cases[i].missing) {
+            printf("FAIL %s: %s, %d faces (expected %d), %d without a mirror image (expected %d)\n", cases[i].what,
+                   plob_result_ok(r) ? "ok" : first_error_code(r), m.nfaces, cases[i].nfaces, missing, cases[i].missing);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    /* a face across the plane keeps its picture; the marks of the side that goes go with it */
+    r = run("plob3d 0.1\nadd.cube size: 2\nuv.box\nselect.edges where: e => e.a.x > 0 and e.b.x > 0, expect: 4\nmarkSharp\n"
+            "select.edges where: e => e.a.x < 0 and e.b.x < 0 and e.a.z > 0 and e.b.z > 0, expect: 1\nmarkSharp\nsymmetrize\n"
+            "select.edges where: e => e.sharp, expect: 2\nselect.faces normal: '+z', expect: 1\n", &p);
+    plob_result_mesh(r, &m);
+    for (f = 0; f < m.nfaces; f++)
+        if (m.face_selected && m.face_selected[f]) {
+            const double *uv = m.corner_uvs + 2 * m.face_start[f];
+            sharp = m.face_size[f] == 4 && uv[0] != uv[2]; /* its u still runs from side to side */
+        }
+    if (!plob_result_ok(r) || !sharp) {
+        printf("FAIL symmetrize: a face across the plane, and the marks: %s\n", plob_result_ok(r) ? "its picture changed" : first_error_code(r));
+        failures++;
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+    expect_error("symmetrize with nothing on that side", "plob3d 0.1\nadd.cube size: 1, at: [2, 0, 0]\nsymmetrize\n", "topology", 3);
+    expect_error("symmetrize merge", "plob3d 0.1\nadd.cube\nsymmetrize merge: -1\n", "arguments", 3);
+    expect_error("symmetrize side", "plob3d 0.1\nadd.cube\nsymmetrize 'x'\n", "type", 3);
+}
+
 /* Mirror twins (spec/operations.md 2.22): two mirrored parts meeting at a corner on the plane, each
  * its own vertex there, are each other's mirror side at that corner too */
 static void test_parts_meeting_on_plane(void) {
@@ -1670,6 +1760,7 @@ int main(void) {
     test_tangents();
     test_uv_set_ngon();
     test_mirror_plane();
+    test_symmetrize();
     test_parts_meeting_on_plane();
     test_subdivide_edges();
     test_delete_uv_layers();

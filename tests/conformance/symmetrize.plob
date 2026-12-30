@@ -1,0 +1,42 @@
+plob3d 0.1
+# Conformance: symmetrize. One half becomes the mirror image of the other: the faces across the plane
+# that are their own mirror images stay whole with their pictures, the others are cut there; the kept
+# side's UVs, paint, tags and edge marks go to the other side and that side's own go.
+texture 'page', size: [64, 64]
+material.define 'page', texture: 'page'
+material.define 'dark', color: [0.1, 0.1, 0.1]
+
+# a hull, bent and marked differently on its left
+add.cube size: [2, 4, 1], tag: 'hull', material: 'page'
+loopCut y: [-0.5, 0.75]
+select.all
+uv.box
+paint each: [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75]
+select.faces normal: '-x', where: f => f.y < -0.5, expect: 1
+extrude 0.5
+tag 'wing'
+material 'dark'
+select.faces normal: '+x', where: f => f.y > 0.75, expect: 1
+extrude 0.25                                       # goes: only on the left
+select.edges where: e => e.a.x > 0.9 and e.b.x > 0.9 and e.a.z > 0.4 and e.b.z > 0.4
+markSharp                                          # goes too
+select.edges where: e => e.a.x < -0.9 and e.b.x < -0.9 and e.a.z > 0.4 and e.b.z > 0.4
+markSeam                                           # comes to the left
+drag [[[1, 2, 0.5], [0.8, 2.3, 0.7]], [[-1, -2, 0.5], [-0.9, -2.25, 0.6]], [[-1, -0.5, -0.5], [-1, -0.5, -0.75]]]
+symmetrize
+
+# a card in the plane stays as it is; vertices nearly on the plane are put on it
+add.plane size: 0.5, rotate: [0, 90, 0], at: [0, 0, 1.5]
+add.grid size: [2, 1], divisions: [2, 1], at: [0, 4, 0]
+drag [[[0, 3.5, 0], [0.0005, 3.5, 0.2]], [[-1, 4.5, 0], [-1.5, 4.5, 0]]]
+symmetrize '+x', selected: true
+
+# one part alone, across another plane, the upper half kept
+add.cylinder segments: 6, radius: 0.5, depth: 1, at: [4, 0, 0.2]
+symmetrize '+z', at: -0.125, selected: true
+
+# the mirror editing plane, when it's across the same axis
+symmetry 'y', at: 1
+add.uvSphere segments: 8, rings: 4, radius: 0.5, at: [-4, 0.9, 0]
+symmetrize '-y', selected: true
+symmetry 'none'

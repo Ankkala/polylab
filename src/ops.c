@@ -120,6 +120,8 @@ static const opdef OPS[] = {
     /* ---------------------------------------------------------------- modifiers (applied at once) */
     {"mirror", op_mirror, 0, "mirror geometry across a plane", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}, {"merge", T_NUM, 0, 0},
         {"selected", T_BOOL, 0, 0}}},
+    {"symmetrize", op_symmetrize, 0, "make one half the mirror image of the other", {{"side", T_ENUM, POS, "-x|+x|-y|+y|-z|+z"},
+        {"at", T_NUM, 0, 0}, {"merge", T_NUM, 0, 0}, {"selected", T_BOOL, 0, 0}}},
     {"array", op_array, 0, "copies in a row or around an axis", {{"count", T_INT, REQ, 0}, {"offset", T_VEC3, 0, 0}, {"rotate", T_REC, 0, 0},
         {"scale", T_NUM_OR_VEC3, 0, 0}, {"merge", T_NUM, 0, 0}}},
     {"solidify", op_solidify, 0, "give surfaces thickness", {{"thickness", T_NUM, PR, 0}, {"offset", T_NUM, 0, 0}}},

@@ -108,6 +108,7 @@ PLOB_INTERNAL void op_poke(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_circularize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_spin(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_mirror(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_symmetrize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_array(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_solidify(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_subsurf(pl_ctx *c, const value *a, const uint8_t *g);
