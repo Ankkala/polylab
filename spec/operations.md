@@ -2275,18 +2275,23 @@ L = need faces. `tag` appends the tag to the tag table if new and gives it to th
 
 ### paint
 
-`paint color, alpha:, each:`
+`paint color, alpha:, each:, near:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | color | number or [r, g, b] (linear, 0..1) | – | pos |
 | alpha | number (0..1) | 1 | |
 | each | list of colors, each a number or [r, g, b] | – | |
+| near | points | – | |
 
 Colors corners (model.md, corner attributes) with `(r, g, b, alpha)`; a number g is the gray
 `(g, g, g)`. Exactly one of color and each is given (`arguments`). With `each`, every painted face (or
 vertex of V) has a color of its own, in ascending order: as many as there are of them (`arguments`),
-and a mirror image takes the color of what it mirrors. Fails with `arguments` if a component is
+and a mirror image takes the color of what it mirrors. With `near`, faces are painted, whatever kind is
+selected: those nearest each point (2.18, NearestAll of one point at a time) of the selected faces, or of
+all when no faces are selected, and `each` has a color for each point, in the points' order: how one points
+at a few faces and names their colors. Fails with `arguments` on another number of colors than points, or if
+a face is nearest to two of the points. Fails with `arguments` if a component is
 outside 0..1. **Faces**: when the selection kind is *face*, or nothing is selected
 (then every face), every corner of those faces. **Vertices**: when the selection kind is *vert* or
 *edge*, SelVerts (V): every corner, of any face, whose vertex is in V. With mirror editing on

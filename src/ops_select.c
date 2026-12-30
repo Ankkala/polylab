@@ -178,6 +178,40 @@ static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value
     pl_arena_reset(A, mk);
 }
 
+/* The faces of fs nearest each of the points, one point's after another's, and in `of` whose each is;
+ * a face can't be nearest to two of them. */
+ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, ivec *of) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    uint8_t *cand = PL_NEW(A, uint8_t, m->nf + 1);
+    int *taken = PL_NEW(A, int, m->nf + 1), i, k;
+    ivec out;
+    memset(&out, 0, sizeof out);
+    memset(of, 0, sizeof *of);
+    for (i = 0; i < fs->n; i++) cand[fs->a[i]] = 1;
+    for (k = 0; k < pts->u.l->n; k++) {
+        uint8_t *hit = PL_NEW(A, uint8_t, m->nf + 1);
+        value one = *pts;
+        vlist l = *pts->u.l;
+        l.items = pts->u.l->items + k;
+        l.n = 1;
+        one.u.l = &l;
+        nearest(c, K_FACE, cand, m->nf, &one, hit, 1);
+        for (i = 0; i < m->nf; i++) {
+            if (!hit[i]) continue;
+            if (taken[i]) {
+                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "%s near: points %d and %d are nearest to the same face", op, taken[i], k + 1);
+                pl_diag_elems(c, d, K_FACE, &i, 1);
+                longjmp(c->jb, 1);
+            }
+            taken[i] = k + 1;
+            iv_push(A, &out, i);
+            iv_push(A, of, k);
+        }
+    }
+    return out;
+}
+
 /* ------------------------------------------------------------------ query selections */
 
 static void run_where(pl_ctx *c, int kind, uint8_t *cand, int n) {

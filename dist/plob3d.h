@@ -1443,6 +1443,7 @@ PLOB_INTERNAL void pl_eval_failed(pl_ctx *c, pl_eval *E) PL_NORETURN;
 PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, error if none */
 /* The faces fs each start at their corner start[i] (NULL: as they do) and are fans from it (on), or
  * stop being fans; with mirror editing, their mirror faces do the same. */
+PLOB_INTERNAL ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, ivec *of);
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
 PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
@@ -6238,7 +6239,7 @@ static const opdef OPS[] = {
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
     {"paint", op_paint, 0, "color the selected faces, or the selected vertices on every face around them",
-        {{"color", T_NUM_OR_VEC3, POS, 0}, {"alpha", T_NUM, 0, 0}, {"each", T_COLORS, 0, 0}}},
+        {{"color", T_NUM_OR_VEC3, POS, 0}, {"alpha", T_NUM, 0, 0}, {"each", T_COLORS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
     {"fan", op_fan, 0, "triangulate the selected faces as fans from their first corner (which diagonal a quad is split along)",
         {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}, {"corner", T_INT, 0, 0}, {"along", T_LINES, 0, 0}}},
@@ -10499,16 +10500,18 @@ void op_untag(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) mesh_face_set_tag(&c->m, fs.a[i], t, 0);
 }
 
+static ivec all_faces(pl_ctx *c) {
+    ivec fs;
+    int i;
+    memset(&fs, 0, sizeof fs);
+    for (i = 0; i < c->m.nf; i++) iv_push(&c->scratch, &fs, i);
+    return fs;
+}
+
 /* Faces the shading operations act on: the selection read as faces (whole faces), or every face
  * when nothing is selected. */
 static ivec shading_faces(pl_ctx *c, const char *what) {
-    mesh *m = &c->m;
-    ivec fs;
-    int i;
-    if (sel_count(m) > 0) return need_faces(c, what);
-    memset(&fs, 0, sizeof fs);
-    for (i = 0; i < m->nf; i++) iv_push(&c->scratch, &fs, i);
-    return fs;
+    return sel_count(&c->m) > 0 ? need_faces(c, what) : all_faces(c);
 }
 
 /* paint color, alpha: (spec/operations.md): the corners of the selected faces, or of the faces at the
@@ -10537,7 +10540,7 @@ void check_each(pl_ctx *c, const char *op, const value *each, int n, const char 
 void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    const value *col = opt(c, "color"), *each = opt(c, "each");
+    const value *col = opt(c, "color"), *each = opt(c, "each"), *near = opt(c, "near");
     double rgba[4];
     int i, k, *twin;
     if (!col == !each) pl_fail(c, "arguments", "give one color, or each: a color for every selected face or vertex");
@@ -10550,7 +10553,7 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
         for (k = 0; k < 4; k++)
             if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
     }
-    if (sel_count(m) > 0 && m->selkind != K_FACE) { /* vertices: their corners, on every face */
+    if (sel_count(m) > 0 && m->selkind != K_FACE && !near) { /* vertices: their corners, on every face */
         ivec vs = need_verts(c, "paint");
         int *of = PL_NEW(A, int, m->nv + 1); /* the selected vertex whose color a vertex gets, from 1 */
         check_each(c, "paint each", each, vs.n, "colors", "vertices");
@@ -10566,14 +10569,22 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
                 paint_corner(m, i, k, rgba);
             }
     } else { /* faces: all their corners (every face when nothing is selected) */
-        ivec fs = shading_faces(c, "paint");
-        int *of = PL_NEW(A, int, m->nf + 1);
-        check_each(c, "paint each", each, fs.n, "colors", "faces");
+        ivec fs, item;
+        int *of = PL_NEW(A, int, m->nf + 1); /* the entry of each: a face gets, from 1 */
+        if (near && m->selkind != K_FACE) fs = all_faces(c);
+        else fs = shading_faces(c, "paint");
+        if (near) {
+            if (each && each->u.l->n != near->u.l->n)
+                pl_fail(c, "arguments", "paint each: %d colors for %d points", each->u.l->n, near->u.l->n);
+            fs = pl_faces_near(c, "paint", &fs, near, &item);
+        } else {
+            check_each(c, "paint each", each, fs.n, "colors", "faces");
+        }
         twin = mirror_twins(c);
-        for (i = 0; i < fs.n; i++) of[fs.a[i]] = i + 1;
+        for (i = 0; i < fs.n; i++) of[fs.a[i]] = (near ? item.a[i] : i) + 1;
         for (i = 0; i < fs.n && twin; i++) {
             int h = pl_mirror_face(m, twin, fs.a[i]);
-            if (h >= 0 && !of[h]) of[h] = i + 1;
+            if (h >= 0 && !of[h]) of[h] = of[fs.a[i]];
         }
         for (i = 0; i < m->nf; i++) {
             if (!of[i]) continue;
@@ -11370,6 +11381,40 @@ static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value
             if (cand[i] && d[i] <= best * (1 + 1e-9) + 1e-12) out[i] = 1;
     }
     pl_arena_reset(A, mk);
+}
+
+/* The faces of fs nearest each of the points, one point's after another's, and in `of` whose each is;
+ * a face can't be nearest to two of them. */
+ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, ivec *of) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    uint8_t *cand = PL_NEW(A, uint8_t, m->nf + 1);
+    int *taken = PL_NEW(A, int, m->nf + 1), i, k;
+    ivec out;
+    memset(&out, 0, sizeof out);
+    memset(of, 0, sizeof *of);
+    for (i = 0; i < fs->n; i++) cand[fs->a[i]] = 1;
+    for (k = 0; k < pts->u.l->n; k++) {
+        uint8_t *hit = PL_NEW(A, uint8_t, m->nf + 1);
+        value one = *pts;
+        vlist l = *pts->u.l;
+        l.items = pts->u.l->items + k;
+        l.n = 1;
+        one.u.l = &l;
+        nearest(c, K_FACE, cand, m->nf, &one, hit, 1);
+        for (i = 0; i < m->nf; i++) {
+            if (!hit[i]) continue;
+            if (taken[i]) {
+                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "%s near: points %d and %d are nearest to the same face", op, taken[i], k + 1);
+                pl_diag_elems(c, d, K_FACE, &i, 1);
+                longjmp(c->jb, 1);
+            }
+            taken[i] = k + 1;
+            iv_push(A, &out, i);
+            iv_push(A, of, k);
+        }
+    }
+    return out;
 }
 
 /* ------------------------------------------------------------------ query selections */

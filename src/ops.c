@@ -143,7 +143,7 @@ static const opdef OPS[] = {
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
     {"paint", op_paint, 0, "color the selected faces, or the selected vertices on every face around them",
-        {{"color", T_NUM_OR_VEC3, POS, 0}, {"alpha", T_NUM, 0, 0}, {"each", T_COLORS, 0, 0}}},
+        {{"color", T_NUM_OR_VEC3, POS, 0}, {"alpha", T_NUM, 0, 0}, {"each", T_COLORS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
     {"fan", op_fan, 0, "triangulate the selected faces as fans from their first corner (which diagonal a quad is split along)",
         {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}, {"corner", T_INT, 0, 0}, {"along", T_LINES, 0, 0}}},

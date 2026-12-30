@@ -766,6 +766,12 @@ static void test_each(void) {
         {"fan along a line through the corner", "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\n"
               "fan along: [[1, 2, 0], [-2, 0, 0], [2, 0, 0]]\n" END,
          "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\nfan from: [-2, 0, 0]\n" END},
+        {"paint near points", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [1, 0, 0]], each: [0.2, 0.7]\nselect.verts where: v => v.x < 0\n"
+              "paint 0.4, near: [-1, 0, 0]\n" END,
+         "plob3d 0.1\nadd.cube\nselect.faces '+z'\npaint 0.2\nselect.faces '+x'\npaint 0.7\nselect.faces '-x'\npaint 0.4\n" END},
+        {"paint near points, mirrored", "plob3d 0.1\nadd.cube at: [2, 0, 0]\nmirror 'x'\nsymmetry 'x'\nselect.faces where: f => f.x > 0\n"
+              "paint near: [[2, 0, 1], [3, 0, 0]], each: [0.2, 0.7]\nsymmetry 'none'\n" END,
+         "plob3d 0.1\nadd.cube at: [2, 0, 0]\nmirror 'x'\nselect.faces '+z'\npaint 0.2\nselect.faces near: [[2.5, 0, 0], [-2.5, 0, 0]]\npaint 0.7\n" END},
         {"move along an axis", "plob3d 0.1\nadd.cube\nmove z: -1.5\nselect.verts where: v => v.x > 0\nmove x: 1, y: 2, falloff: 2\n" END,
          "plob3d 0.1\nadd.cube\nmove [0, 0, -1.5]\nselect.verts where: v => v.x > 0\nmove [1, 2, 0], falloff: 2\n" END},
         {"scale along an axis", "plob3d 0.1\nadd.cube\nscale x: 0.5, z: 3, pivot: [1, 1, 1]\n" END,
@@ -841,6 +847,8 @@ static void test_each(void) {
     expect_error("uv.corners of too few", PAGE "add.plane size: 2, material: 'm'\nuv.corners at: [[1, -1, 0], [1, 1, 0]], pixels: [[20, 30]]\n", "arguments", 5);
     expect_error("uv.fit of too few", PAGE "add.cube material: 'm'\nuv.fit rect: [[0, 0, 1, 1], [0, 0, 1, 1]]\n", "arguments", 5);
     expect_error("uv.fit on nothing", PAGE "add.plane material: 'm'\nuv.fit rect: [0.5, 0, 0.5, 1]\n", "arguments", 5);
+    expect_error("paint near of too few", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [1, 0, 0]], each: [0.2]\n", "arguments", 3);
+    expect_error("paint near the same face twice", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [0.1, 0, 2]], each: [0.2, 0.3]\n", "arguments", 3);
     expect_error("move nowhere", "plob3d 0.1\nadd.plane\nmove falloff: 1\n", "arguments", 3);
     expect_error("move twice over", "plob3d 0.1\nadd.plane\nmove [1, 0, 0], x: 1\n", "arguments", 3);
     expect_error("scale by nothing", "plob3d 0.1\nadd.plane\nscale pivot: 'origin'\n", "arguments", 3);
