@@ -5,7 +5,9 @@
  *   texture.c the texture images models refer to: loaded off the main thread, uploaded, watched
  *   view.c    the 3D viewport: camera, shaders, GPU meshes, grid, gizmo, markers
  *   ui.c      fonts and the 2D interface: step list, info panel, status bar, overlays
- *   studio.c  main: arguments, window, input, the frame loop, screenshot mode
+ *   input.c   keys and clicks as events, so that none is missed or has a modifier that is up already;
+ *             input_mac.m listens to them on a Mac
+ *   studio.c  main: arguments, window, commands, the frame loop, screenshot mode
  *   material.c the material view: a .plobmat file's code, its nodes and contact sheet, params to try, lighting
  */
 #ifndef PLOB_STUDIO_H
@@ -286,6 +288,22 @@ int material_main(const char *path, const char *screenshot, int step, const char
                   double wait);
 
 /* ------------------------------------------------------------------ the application (studio.c) */
+
+/* ------------------------------------------------------------------ input.c */
+
+typedef struct key_event {  /* input_mac.m has it too */
+    int key;                /* raylib's KEY_* */
+    int repeat;             /* held down */
+    int shift, ctrl, super; /* down when it was pressed (super: Cmd) */
+} key_event;
+
+void input_init(void);          /* once the window is open */
+void input_frame(void);         /* at the start of each frame */
+int input_key(key_event *e);    /* the next key pressed since the last frame, until it returns 0 */
+int input_clicked(void);        /* the left button went down since the last frame, if only for a moment */
+int input_listen(void);         /* input_mac.m: have the window's events come to these two. 0: it can't */
+void input_push(key_event e);
+void input_press(void);
 
 typedef struct app {
     model *m;

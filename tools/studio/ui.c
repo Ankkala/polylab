@@ -371,7 +371,7 @@ int ui_steps(app *a) {
         thumb_h = L.height * L.height / content;
         if (thumb_h < 28) thumb_h = 28;
         if (a->drag == DRAG_SCROLL) a->scroll = a->drag_scroll0 + (mouse.y - a->drag_y0) * max_scroll / (L.height - thumb_h);
-        if (in_list && mouse.x >= track_x - 2 && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && a->drag == DRAG_NONE) {
+        if (in_list && mouse.x >= track_x - 2 && input_clicked() && a->drag == DRAG_NONE) {
             a->drag = DRAG_SCROLL;
             a->drag_y0 = mouse.y;
             if (a->scroll > max_scroll) a->scroll = max_scroll;
@@ -447,7 +447,7 @@ int ui_steps(app *a) {
     }
 
     /* click a row (and keep the button down to scrub) */
-    if (in_list && hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && a->drag == DRAG_NONE) {
+    if (in_list && hover && input_clicked() && a->drag == DRAG_NONE) {
         a->drag = DRAG_LIST;
         clicked = hover;
     } else if (a->drag == DRAG_LIST && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {

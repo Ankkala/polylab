@@ -417,7 +417,7 @@ static int track(mview *v, int id, Rectangle r, double *x, double lo, double hi,
     DrawRectangleRec((Rectangle){r.x, ty, r.width, 4}, TH.panel_alt);
     DrawRectangleRec((Rectangle){r.x, ty, r.width * t, 4}, fill);
     DrawCircleV((Vector2){r.x + r.width * t, ty + 2}, 6, v->drag == id ? TH.accent : TH.text);
-    if (!v->drag && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, hit)) v->drag = id;
+    if (!v->drag && input_clicked() && CheckCollisionPointRec(mp, hit)) v->drag = id;
     if (v->drag == id) {
         double nv = lo + (hi - lo) * fmin(1, fmax(0, (mp.x - r.x) / r.width)), sc = pow(10, decimals_for(lo, hi));
         nv = whole ? floor(nv + 0.5) : floor(nv * sc + 0.5) / sc;
@@ -443,7 +443,7 @@ static void draw_params(mview *v, float x, float *y, float w) {
         int on = CheckCollisionPointRec(mp, all);
         ui_text_fit(FONT_SMALL, note, x + ui_measure(FONT_SMALL, "PARAMS") + 12, *y, w - ui_measure(FONT_SMALL, "PARAMS reset all") - 30, TH.warning);
         ui_text(FONT_SMALL, "reset all", all.x, all.y, on ? TH.text : TH.accent);
-        if (on && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (on && input_clicked()) {
             v->ntry = 0;
             v->tries_changed = 1;
         }
@@ -459,7 +459,7 @@ static void draw_params(mview *v, float x, float *y, float w) {
         if (pp.is_switch) {
             Rectangle box = {tx, *y + (lh - 16) / 2, 16, 16};
             ui_panel(box, val[0] != 0 ? TH.accent : TH.panel_alt, TH.border);
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, box) && !v->drag) {
+            if (input_clicked() && CheckCollisionPointRec(mp, box) && !v->drag) {
                 val[0] = val[0] != 0 ? 0 : 1;
                 set_try(v, &pp, val);
             }
@@ -486,7 +486,7 @@ static void draw_params(mview *v, float x, float *y, float w) {
             Rectangle rb = {x + w - resw + 2, *y + (lh - 16) / 2, 16, 16};
             int on = CheckCollisionPointRec(mp, rb);
             ui_text(FONT_SMALL, "x", rb.x + 4, rb.y, on ? TH.text : TH.dim);
-            if (on && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !v->drag) end_try(v, pp.name);
+            if (on && input_clicked() && !v->drag) end_try(v, pp.name);
         }
         *y += lh;
     }
@@ -563,14 +563,14 @@ static int draw_pane(mview *v, Rectangle r) {
                     if (cx + cw > list.x + list.width - 8) break;
                     ui_panel(chip, on ? TH.accent : ch ? TH.hover : TH.panel_alt, on ? TH.accent : TH.border);
                     ui_text(FONT_SMALL, rw->fields[k], cx + 8, cy + (chip.height - ui_size(FONT_SMALL)) / 2, on ? TH.bg : TH.text);
-                    if (ch && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && k != v->field) {
+                    if (ch && input_clicked() && k != v->field) {
                         v->field = k;
                         changed = 1;
                     }
                     cx += cw + 6;
                 }
             }
-            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && i != v->sel) {
+            if (hover && input_clicked() && i != v->sel) {
                 v->sel = i;
                 v->field = 0;
                 changed = 1;
@@ -593,7 +593,7 @@ static int light_slider(mview *v, int id, Rectangle r, const char *label, const 
     DrawRectangleRec((Rectangle){r.x, ty, r.width, 4}, TH.panel_alt);
     DrawRectangleRec((Rectangle){r.x, ty, r.width * t, 4}, TH.accent);
     DrawCircleV((Vector2){r.x + r.width * t, ty + 2}, 7, v->drag == id ? TH.accent : TH.text);
-    if (!v->drag && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, hit)) v->drag = id;
+    if (!v->drag && input_clicked() && CheckCollisionPointRec(mp, hit)) v->drag = id;
     if (v->drag == id) {
         double nv = lo + (hi - lo) * fmin(1, fmax(0, (mp.x - r.x) / r.width));
         if (nv != *x) {
@@ -691,6 +691,7 @@ int material_main(const char *path, const char *screenshot, int step, const char
     }
     SetWindowMinSize(720, 420);
     SetExitKey(KEY_NULL);
+    input_init();
     SetTargetFPS(60);
     ui_init(GetWindowScaleDPI().x);
     t_start = GetTime();
@@ -701,6 +702,7 @@ int material_main(const char *path, const char *screenshot, int step, const char
         float pane_w = fminf(fmaxf(sw * 0.4f, 420), 760), strip_h = ui_size(FONT_SMALL) * 2 + 34;
         Rectangle pane = {0, 0, pane_w, (float)sh - 28}, strip = {pane_w, 0, sw - pane_w, strip_h},
                   view = {pane_w, strip_h, sw - pane_w, (float)sh - 28 - strip_h};
+        input_frame();
         if (file_poll(&v, now)) {
             if (first && step > 0) { /* --step N: the Nth node row */
                 int i, k = 0;
@@ -747,18 +749,24 @@ int material_main(const char *path, const char *screenshot, int step, const char
         }
         pthread_mutex_unlock(&v.w.mu);
 
-        if (!screenshot && v.nrows) { /* keys */
-            int old = v.sel, oldf = v.field;
-            if (IsKeyPressed(KEY_J) || IsKeyPressed(KEY_DOWN)) step_sel(&v, 1);
-            if (IsKeyPressed(KEY_K) || IsKeyPressed(KEY_UP)) step_sel(&v, -1);
-            if ((IsKeyPressed(KEY_L) || IsKeyPressed(KEY_RIGHT)) && v.sel >= 0 && v.field + 1 < v.rows[v.sel].nfields) v.field++;
-            if ((IsKeyPressed(KEY_H) || IsKeyPressed(KEY_LEFT)) && v.field > 0) v.field--;
-            if (IsKeyPressed(KEY_R)) {
-                reset_light(&v.light);
-                repost = 1;
+        {
+            int old = v.sel, oldf = v.field, quit = 0;
+            key_event e;
+            while (input_key(&e)) {
+                if (screenshot) continue;
+                if (e.key == KEY_Q && (e.super || e.ctrl)) quit = 1;
+                if (e.repeat || !v.nrows) continue;
+                if (e.key == KEY_J || e.key == KEY_DOWN) step_sel(&v, 1);
+                if (e.key == KEY_K || e.key == KEY_UP) step_sel(&v, -1);
+                if ((e.key == KEY_L || e.key == KEY_RIGHT) && v.sel >= 0 && v.field + 1 < v.rows[v.sel].nfields) v.field++;
+                if ((e.key == KEY_H || e.key == KEY_LEFT) && v.field > 0) v.field--;
+                if (e.key == KEY_R) {
+                    reset_light(&v.light);
+                    repost = 1;
+                }
             }
+            if (quit) break;
             if (v.sel != old || v.field != oldf) repost = 1;
-            if (IsKeyPressed(KEY_Q) && (IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_LEFT_CONTROL))) break;
         }
 
         BeginDrawing();

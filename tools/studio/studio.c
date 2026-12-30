@@ -152,10 +152,6 @@ static int is_ready(app *a) {
 
 /* ------------------------------------------------------------------ input */
 
-static int ctrl_down(void) {
-    return IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL) || IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
-}
-
 static int shift_down(void) { return IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT); }
 
 static void toggle_play(app *a) {
@@ -227,18 +223,12 @@ static void command(app *a, int key, int ctrl, int shift) {
 
 /* Returns 1 to quit (Cmd+Q / Cmd+W). */
 static int keyboard(app *a) {
-    static const int keys[] = {KEY_UP, KEY_DOWN, KEY_K, KEY_J, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_HOME, KEY_END, KEY_SPACE,
-                               KEY_W, KEY_E, KEY_X, KEY_T, KEY_O, KEY_H, KEY_SLASH, KEY_ESCAPE, KEY_F, KEY_PERIOD, KEY_KP_DECIMAL, KEY_ONE,
-                               KEY_KP_1, KEY_THREE, KEY_KP_3, KEY_SEVEN, KEY_KP_7, KEY_FIVE, KEY_KP_5};
-    int i, ctrl = ctrl_down(), shift = shift_down();
-    if ((IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER)) && (IsKeyPressed(KEY_Q) || IsKeyPressed(KEY_W))) return 1;
-    for (i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) {
-        int k = keys[i];
-        int repeat = k == KEY_UP || k == KEY_DOWN || k == KEY_K || k == KEY_J || k == KEY_PAGE_UP || k == KEY_PAGE_DOWN;
-        if (IsKeyPressed(k) || (repeat && IsKeyPressedRepeat(k))) {
-            command(a, k, ctrl, shift);
-            a->last_input = a->now;
-        }
+    key_event e;
+    while (input_key(&e)) {
+        int steps = e.key == KEY_UP || e.key == KEY_DOWN || e.key == KEY_K || e.key == KEY_J || e.key == KEY_PAGE_UP || e.key == KEY_PAGE_DOWN;
+        a->last_input = a->now;
+        if (e.super && (e.key == KEY_Q || e.key == KEY_W)) return 1;
+        if (!e.repeat || steps) command(a, e.key, e.ctrl || e.super, e.shift);
     }
     return 0;
 }
@@ -365,6 +355,7 @@ int main(int argc, char **argv) {
     }
     SetWindowMinSize(720, 420);
     SetExitKey(KEY_NULL);
+    input_init();
     SetTargetFPS(60);
     dpi = GetWindowScaleDPI().x;
     a.opt.dpi = dpi;
@@ -394,6 +385,7 @@ int main(int argc, char **argv) {
             if (opt.screenshot && phase == 0 && opt.step >= 0) go_to(&a, opt.step);
         }
 
+        input_frame();
         if (!opt.screenshot && keyboard(&a)) break;
         ui_layout(&a);
         update_shown(&a);
