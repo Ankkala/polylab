@@ -1817,35 +1817,38 @@ The selection becomes (edge kind) the new edges `(v(k1), v(k2))`.
 
 Cuts faces along lines drawn on them from point to point, as an editor's knife does (Blender's K). A
 point is a corner of a face, a point on an edge, which gets a corner there, or, between two of those, a
-point inside a face, where the line bends. Between corners or points on edges the line may run straight
-across several faces that lie in it.
+point inside a face, where the line bends. Every face the line lies on is cut, whichever part it is of: a
+line runs on from a wall to the roof laid on it, and cuts both sides of a card. Between corners or points
+on edges it may run straight across several faces.
 
-The *candidates* are all faces, or with `selected: true` need faces, and the faces cut from them. All
-distances are within 0.001. Every line is cut in the order given, its points in order:
+The *candidates* are all faces, or with `selected: true` need faces, and the faces cut from them. Point p
+is **on** face f at its first corner within 0.001 of p in every coordinate, or else on the edge of f with the
+smallest `segdist2(p, edge)` (the first of equals in corner order) if that is within 0.001². Every line is cut
+in the order given:
 
-1. **Place(p)** finds a point's vertex: the lowest-numbered vertex of a candidate that is at p in every
-   coordinate; else, with e = (a, b) the edge of a candidate with the smallest `segdist2(p, e)` (the first
-   of equals in edge order) if that is within 0.001², a new vertex v at p, by InsertVerts(a, b, [v]) with
-   `t = dot(p - P(a), P(b) - P(a)) / len2(P(b) - P(a))` (2.7), so that every face with the edge gets the
-   corner; else none: the point is inside a face.
-2. The line's first point and its last must have a vertex (`topology` otherwise). From vertex u of one point
-   with a vertex to w of the next, with the points M between them inside a face (`topology` if u = w):
-   **Cut(u, w, M)**. If M is empty and a candidate has u and w as neighbouring corners, the line runs along
-   that edge and nothing is cut. Otherwise every candidate f, ascending, with corners at both (the first at
-   each) and, for each point of M, `facedist2 <= 0.001²`, is split by SplitFaceBy(f, u's corner, w's, M, Q)
-   (2.8), Q the face it was cut from as that was before the step, the lower corner first when M is empty; the vertices of M are appended before the first split.
-3. If no candidate was split so: with points in M the step fails with `topology`. Without, the line **crosses**
-   an edge on the way: over the candidates f with a corner at u, ascending, and their edges (a, b) in corner
-   order, neither end u, with `d1 = P(w) - P(u)`, `d2 = P(b) - P(a)`, `r = P(a) - P(u)`, `n = cross(d1, d2)` (skipped
-   if `len2(n) <= 1e-12 * len2(d1) * len2(d2)`), `s = dot(cross(r, d2), n) / len2(n)` and
-   `t = dot(cross(r, d1), n) / len2(n)`: the one with the smallest s, the first of equals, of those with
-   `s * len(d1) > 0.001`, `s <= 1`, t within `0.001 / len(d2)` of 0 to 1, and
-   `dot(r, n)^2 <= 0.001^2 * len2(n)`. Fails with `topology` if there is none: the line leaves the faces.
-   With t clamped to 0..1, `x = Place(lerp(P(a), P(b), t))`; Cut(u, x), and on from x to w in the same way.
+1. Its first and its last point must be on a candidate (`topology` otherwise). Its stretches run from each
+   point p on a candidate to the next one, q, by way of the points M between them, which are on none
+   (`topology` if `len2(q - p) <= 0.001²`).
+2. **Cut(p, q, M)**: each candidate f that existed before the stretch, ascending, that p and q are on and
+   that has every point of M (`facedist2 <= 0.001²`, 2.18) has the line. If M is empty and p and q are on one
+   edge of f (its two ends, an end and a point of it, or two points of it), it is there already. Otherwise,
+   for p and then q, if it is on an edge of f, with ends a < b, a new vertex v at the point is put there by
+   InsertVerts(a, b, [v]) (2.7) with `t = dot(p - P(a), P(b) - P(a)) / len2(P(b) - P(a))`; so every face with that
+   edge gets the corner. Then a new vertex for each point of M is appended, and SplitFaceBy(f, p's corner,
+   q's, M, Q) (2.8), the lower corner first when M is empty; Q is the face f was cut from, as it was before
+   the step.
+3. If no candidate has the line: with points in M the step fails with `topology`. Without, it **crosses** an
+   edge on the way: over the candidates f that p is on, ascending, and their edges (a, b) in corner order, but
+   for those that p is on, with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`, `n = cross(d1, d2)` (skipped if
+   `len2(n) <= 1e-12 * len2(d1) * len2(d2)`), `s = dot(cross(r, d2), n) / len2(n)`,
+   `t = dot(cross(r, d1), n) / len2(n)` and `e = 0.001 / len(d2)`: the one with the smallest s, the first of
+   equals, of those with `s * len(d1) > 0.001`, `s <= 1`, `-e <= t <= 1 + e` and
+   `dot(r, n)^2 <= 0.001^2 * len2(n)`. Fails with `topology` if there is none: the line leaves the faces. It
+   crosses at `x = P(a)` if `t <= e`, `P(b)` if `t >= 1 - e`, else `lerp(P(a), P(b), t)`: Cut(p, x, []), and the rest from
+   x to q in the same way.
 
-Fails with `topology` if no line cut anything or ran along an edge. The faces cut keep their attributes and
-their picture, *fan* excepted. The selection becomes (edge kind) the edges of the lines, those they run
-along included.
+Fails with `topology` if no face was cut. The faces cut keep their attributes and their picture, *fan*
+excepted. The selection becomes (edge kind) the edges the cuts made.
 
 ### rotateEdge
 

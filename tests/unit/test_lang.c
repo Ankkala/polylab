@@ -1656,6 +1656,8 @@ int main(void) {
     expect_ok("knife straight across a grid", "plob3d 0.1\nadd.grid size: 3, divisions: 3\nknife [[-1.5, -1, 0], [1.5, 1, 0]]\n", 22, 14);
     expect_ok("knife across a grid through a corner", "plob3d 0.1\nadd.grid size: 2, divisions: 2\nknife [[-1, -1, 0], [1, 1, 0]]\n", 9, 6);
     expect_ok("knife round a cube's corner", "plob3d 0.1\nadd.cube size: 2\nknife [[0, -1, 1], [1, -1, 0], [1, 0, 1], [0, -1, 1]]\n", 11, 9);
+    expect_ok("knife: on from a wall to the roof laid on it", "plob3d 0.1\nadd.plane size: 2\nadd.plane size: 2, at: [0, 1, 1], rotate: [90, 0, 0]\nknife [[0, -1, 0], [0, 1, 0], [0, 1, 2]]\n", 12, 4);
+    expect_ok("knife: both of two faces in one place", "plob3d 0.1\nadd.plane size: 2\nadd.plane size: 2\nflip\nknife [[-1, 0, 0], [0, 0.5, 0], [1, 0, 0]]\n", 14, 4);
     expect_ok("knife: only the selected faces", "plob3d 0.1\nadd.plane size: 2\nadd.plane size: 2\nknife [[-1, 0, 0], [1, 0, 0]], selected: true\n", 10, 3);
     expect_error("knife: a line from inside a face", "plob3d 0.1\nadd.plane size: 2\nknife [[0, 0, 0], [1, 0, 0]]\n", "topology", 3);
     expect_error("knife: a line that ends inside", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [0, 0, 0]]\n", "topology", 3);
