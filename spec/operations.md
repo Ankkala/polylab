@@ -481,7 +481,7 @@ transform; it can be moved, rotated and scaled, but not edited.
 transform is `T·M` with T the operation's transform about its pivot. Every other operation fails
 with `instance`. The pivots: `'origin'`, `'cursor'`, a point, `'median'` (the default: the
 instance's own origin, the translation t) and `'bounds'` (the center of the box around the model's
-exported vertices under M); `'individual'`, `falloff` and `moveTo`'s `each` fail (`instance`).
+exported vertices under M); `'individual'`, `falloff` and `near` fail (`instance`).
 
 - move: `t = t + offset`, component by component.
 - moveTo: `t = t + (target − pivot)`.
@@ -1087,10 +1087,10 @@ mirrored (6.2).
 
 ### 6.1 Falloff
 
-`move`, `align` and `moveTo` take `near` (points), and `drag` the first points of its lines: they work on the vertices nearest each point (2.18,
-NearestAll of one point at a time) instead of the selected ones, of all vertices, or of the selected ones when
-the selection kind is *vert* and it isn't empty. V is then those vertices, and a list has a value for each
-point, in the points' order: how one drags a few points of a shape to where they go. Fails with `arguments` if
+`move`, `align`, `moveTo` and `connect` take `near` (points), and `drag` its first point: they work on the vertices nearest
+each point (2.18, NearestAll of one point at a time) instead of the selected ones, of all vertices, or of the selected ones when
+the selection kind is *vert* and it isn't empty. V is then those vertices: how one points at a few corners of a shape
+without selecting them. Fails with `arguments` if
 a vertex is nearest to two of the points. The selection is unchanged.
 
 A point meant for an element that isn't selected takes a selected one far from it. So `near` that chooses
@@ -1204,11 +1204,9 @@ For each moved vertex u in order, with pivot c: `r = P(u) - c`; `q = c + r ⊙ f
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| x, y, z | number or list of numbers | – | |
+| x, y, z | number | – | |
 
-Fails with `arguments` if none is given (after need verts). Each vertex of V gets the given
-coordinates. A list has a number for each vertex of V, in ascending order (the order they were made):
-the heights of a grid's points, say (`arguments` on a count mismatch; a list of one is for all).
+Each vertex of V gets the given coordinates. Fails with `arguments` if none is given (after need verts).
 
 ### snap
 
@@ -1230,32 +1228,28 @@ steps makes a meter, that is, `n = round(1 / grid)` is at least 1 and `|n * grid
 
 ### moveTo
 
-`moveTo target, pivot:, each:, near:`
+`moveTo target, pivot:, near:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| target | point or cursor | – | pos |
+| target | point or cursor | – | pos, req |
 | pivot | one of `'median' \| 'bounds' \| 'origin'` | `'median'` | |
-| each | list of points | – | |
 
-Exactly one of target and each (`arguments`). `t` is the target (the cursor for `'cursor'`), c the
-pivot point of V (2.15), `d = t - c`. Each vertex of V: `P(v) = P(v) + d`.
-
-With `each`, every vertex of V goes to a point of its own, in ascending order (the order they were
-made): the k-th vertex to the k-th point; with `near`, the vertices at its k-th point go there. A shape laid out and mapped flat, then pulled into place.
-Fails with `arguments` if there are more or fewer points than vertices in V, or with a pivot.
+`t` is the target (the cursor for `'cursor'`), c the pivot point of V (2.15), `d = t - c`. Each vertex of V:
+`P(v) = P(v) + d`.
 
 ### drag
 
-`drag lines`
+`drag from, to`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| lines | line or lines | – | pos, req |
+| from | point | – | pos, req |
+| to | point | – | pos, req |
 
-Pulls corners to other places, as with the mouse in an editor: each line `[p, q]` takes the vertices at p to q.
-`drag [[p1, q1], [p2, q2]]` is `moveTo near: [p1, p2], each: [q1, q2]`, with each corner beside the place it goes
-to. Fails with `arguments` if a line has other than two points.
+Pulls a corner to another place, as with the mouse in an editor: the vertices at `from` (6.1) go to `to`. It takes one
+corner, so that each step is one move. Several that go the same way, or to the same height, are a `move` or an
+`align` with `near`.
 
 ### push
 
@@ -1847,17 +1841,24 @@ No groups.
 
 ### connect
 
-`connect` — no parameters.
+`connect near:`
 
-Splits faces between selected vertices, as an editor's *connect* (Blender's J) does: the way to
-choose the diagonal a quad is split along, or to cut a polygon in two. L = need verts. For each
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| near | two points | – | |
+
+Splits faces between two of their corners, as an editor's *connect* (Blender's J) does: the way to
+choose the diagonal a quad is split along, or to cut a polygon in two. L = need verts, or with `near` the vertices at
+its two points (6.1; `arguments` if they aren't two). For each
 face f that existed before the step, ascending: let its selected corners be those whose vertex is
 in L. With fewer than two, f is skipped; with more than two, the step fails with `topology`. With
 two, k1 < k2: skipped if they are neighbours (`k2 - k1 = 1`, or `k1 = 0` and `k2` is the last
-corner); otherwise SplitFace(f, k1, k2) (2.8), both faces keeping f's mapping. Fails with `topology`
+corner), or if the line between them doesn't run inside f (`knife`, 6), as across the hollow of an L;
+otherwise SplitFace(f, k1, k2) (2.8), both faces keeping f's mapping. Fails with `topology`
 if no face was split.
 
-The selection becomes (edge kind) the new edges `(v(k1), v(k2))`.
+The selection becomes (edge kind) the new edges `(v(k1), v(k2))`. With `near` it is unchanged, and both parts of a
+selected face are selected.
 
 ### knife
 
@@ -1865,45 +1866,50 @@ The selection becomes (edge kind) the new edges `(v(k1), v(k2))`.
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| path | line or lines | | pos, req |
+| path | line | | pos, req |
 | selected | boolean | false | |
 
-Cuts faces along lines drawn on them from point to point, as an editor's knife does (Blender's K). A
-point is a corner of a face, a point on an edge, which gets a corner there, or a point inside a face, where
-the line bends. From one to the next it runs straight across as many faces as there are, and every face it
-lies on is cut, whichever part it is of: a line runs on from a wall to the roof laid on it, and cuts both
-sides of a card. The lines can be drawn in any order. They may cross, and a line may end inside a face where
-another goes on or passes, or come back to where it was: an outline drawn as one line, over a grid if need be,
-and others from it to the edges round it.
+Cuts faces along a line drawn on them from point to point, as an editor's knife does (Blender's K, from the first click
+to Enter). A point is a corner of a face, a point on an edge, which gets a corner there, or a point inside a face, where
+the line bends. The line starts and ends at a corner or on an edge. A closed one, its last point where its first is, can
+start inside a face too, if it comes to an edge somewhere. From one point to the next it runs straight across as many
+faces as there are, and every face it lies on is cut, whichever part it is of: a line runs on from a wall to the roof
+laid on it, and cuts both sides of a card. It takes one line, so that each step is one cut: the next one can start at
+its points and cross it. A straight cut from corner to corner is a `connect`, one through a whole ring of faces a
+`loopCut`, one across the selected faces a `bisect`.
 
 The *candidates* are all faces, or with `selected: true` need faces, and the faces cut from them. Point p
 is **on** face f at its first corner within 0.001 of p in every coordinate, or else on the edge of f with the
 smallest `segdist2(p, edge)` (the first of equals in corner order) if that is within 0.001²; two points are
-in the same **place** if `len2(q - p) <= 0.001²`. A point in the same place as the line's one before it is left
-out, unless the line would have only one point then. Every line is cut in the order given:
+in the same **place** if `len2(q - p) <= 0.001²`. A point in the same place as the one before it is left
+out, unless the line has two points.
 
-0. Where a line goes on inside another face, it gets points on the edges between them: for each two of its
-   points in a row, u and w, one of them or both on no candidate, and no candidate with both (a face **has** a
-   point with `facedist2 <= 0.001²`, 2.18), from u on: of the edges (a, b) that the line from u towards w meets
-   (2, below) with `(1 - s) * len(d1) > 0.001`, over the candidates that have u, ascending, and their edges in corner
-   order, but for those with `segdist2(u, edge) <= 0.001²`, the one with the smallest s, the first of equals, gives
-   the point x where the line crosses it (4, below). x goes into the line before w, and is u for the rest of the
-   way, until a candidate has both or no edge is met.
-1. Its stretches run from each point p on a candidate to the next one, q, by way of the points M between
-   them, which are on none, each cut before the next is looked for. Fails with `topology` if p and q are in the
-   same place and M is empty. With points in M the stretch **waits** if two of its points, p and q among them, are in
-   the same place, if it meets itself (one of its parts meets another, not the one before or after it, 2, with
-   `(1 - s) * len(d1) > 0.001`) or if no candidate has it (3); and so do the parts of the line before its first point on a candidate and after
-   its last: a *piece* for each two points in a row, in order.
-2. The line from p towards q **meets** an edge (a, b) with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`,
+1. The line fails with `topology` where it turns straight back: at b, for its points a, b, c in a row with
+   `d1 = b - a`, `d2 = c - b`, `dot(d1, d2) < 0` and `len2(cross(d1, d2)) <= 1e-12 * len2(d1) * len2(d2)`.
+2. If its first point is on no candidate, it has to be closed: at least 4 points, the last in the place of the first.
+   For each point w after the first, in order, with u the one before it: if the line **leaves** (3) from u towards w at
+   x, it starts at x instead and goes on with w; otherwise, if w is on a candidate, it starts at w and goes on with the
+   point after it. Either way it goes round and ends where it starts. Fails with `topology` if there is no such point.
+3. The line leaves from u towards w if no candidate has both (a face **has** a point with `facedist2 <= 0.001²`, 2.18)
+   and none of its edges met (5) by the line between them with `(1 - s) * len(d1) > 0.001`:
+   of the edges (a, b) that it meets with `(1 - s) * len(d1) > 0.001`, over the candidates that have u,
+   ascending, and their edges in corner order, but for those with `segdist2(u, edge) <= 0.001²`, at the one with the
+   smallest s, the first of equals. x is where it crosses it (7). It doesn't leave if there is none.
+4. It is cut a **stretch** at a time, each from a point p on a candidate to another, q, by way of the points M between
+   them, which are on none. At first p is its first point and M is empty. For each further point w: as long as M isn't
+   empty or w is on no candidate, and the line leaves from the last point of M, or from p, towards w at x, the stretch
+   from p to x is cut, and p is x and M empty. Then, if w is on a candidate, the stretch from p to w is cut, and p is w
+   and M empty; if not, w is appended to M. Fails with `topology` if M isn't empty at the end. A stretch fails with
+   `topology` if p and q are in the same place, or if a part of it meets (5) another part, not the one before or after it.
+5. The line from p towards q **meets** an edge (a, b) with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`,
    `n = cross(d1, d2)`, `s = dot(cross(r, d2), n) / len2(n)`, `t = dot(cross(r, d1), n) / len2(n)` and
    `e = 0.001 / len(d2)` if `len2(n) > 1e-12 * len2(d1) * len2(d2)`, `s * len(d1) > 0.001`, `s <= 1`,
    `-e <= t <= 1 + e` and `dot(r, n)^2 <= 0.001^2 * len2(n)`: at s, near neither its start nor off the edge. It
    **passes** a point c with `s = dot(c - p, d1) / len2(d1)` if `s * len(d1) > 0.001`, `s <= 1` and
    `len2(c - p - d1 * s) <= 0.001^2`. An edge along it (`len2(n)` not greater than that) it meets where it passes
    the first of its ends: at a's s with t = 0, or at b's with t = 1 if it passes only b, or b sooner.
-3. **Cut(p, q, M)**: a candidate f that p and q are on **has** the line in these cases. With points in M, if it
-   has all of them (`facedist2 <= 0.001²`, 2.18) and the line from none of p, M, q to the next meets an edge of f with
+6. **Cut(p, q, M)**: a candidate f that p and q are on **has** the line in these cases. With points in M, if it
+   has all of them (3) and the line from none of p, M, q to the next meets an edge of f with
    `(1 - s) * len(d1) > 0.001`. With none, if p and q are on one edge of f (its two ends, an end
    and a point of it, or two points of it), where the line is already; or if it runs inside f: it passes none of f's
    corners and meets none of its edges, but for those p or q is on, with `(1 - s) * len(d1) > 0.001`, and its middle `m = mid(p, q)` is in
@@ -1915,26 +1921,15 @@ out, unless the line would have only one point then. Every line is cut in the or
    `t = dot(p - P(a), P(b) - P(a)) / len2(P(b) - P(a))`, so that every face with that edge gets the corner; then a new
    vertex for each point of M is appended; then SplitFaceBy(f, p's corner, q's, M, Q) (2.8), the lower corner
    first when M is empty. Q is the face f was cut from, as it was before the step.
-4. If no candidate has the line: with points in M (a way's, 5) the step fails with `topology`. Without, it **crosses** an
+7. If no candidate has the stretch: with points in M the step fails with `topology`. Without, it **crosses** an
    edge on the way: of the edges (a, b) that it meets, over the candidates f that p is on, ascending, and their
    edges in corner order, but for those that p is on, the one with the smallest s, the first of equals. Fails
    with `topology` if there is none: the line leaves the faces. It crosses at `x = P(a)` if `t <= e`, `P(b)` if
    `t >= 1 - e`, else `lerp(P(a), P(b), t)`: Cut(p, x, []), and the rest from x to q in the same way.
-5. When all lines are through, the waiting pieces are cut, a **way** at a time, until none is left. Before each
-   way they are split where they meet edges and each other: for each piece (u, w) in order, of the edges of the
-   candidates, ascending, in corner order, and then the other pieces, in order, that the line from u towards w
-   meets (2) with `(1 - s) * len(d1) > 0.001`, the one with the smallest s, the first of equals, gives the point x
-   where it is crossed (4). The piece becomes (u, x), and (x, w) comes after it and is the next one. A way is a
-   stretch from an end p of a piece on a candidate, along it and other pieces, each from where the one before
-   ends to its other end, to the first end q on a candidate, in another place than p. It starts at the first
-   piece's end, its first before its second, in the pieces' order, that has a way, and is the one found first when
-   the ends reached are taken in the order they are reached, and from each the pieces that have an end there and
-   weren't reached before in their order, the first end before the second. Its pieces are done with. Fails with
-   `topology` if there is no way: a line ends inside a face, or an outline has fewer than two lines to the
-   edges round it.
 
 Fails with `topology` if no face was cut. The faces cut keep their attributes and their picture, *fan*
-excepted. The selection becomes (edge kind) the edges the cuts made.
+excepted. The selection becomes (edge kind) the edges the cuts made; with `selected: true` (face kind) the candidates,
+for the next line.
 
 ### rotateEdge
 

@@ -22,13 +22,16 @@ select.edges where: e => e.a.x > 0.9 and e.b.x > 0.9 and e.a.z > 0.4 and e.b.z >
 markSharp                                          # goes too
 select.edges where: e => e.a.x < -0.9 and e.b.x < -0.9 and e.a.z > 0.4 and e.b.z > 0.4
 markSeam                                           # comes to the left
-drag [[[1, 2, 0.5], [0.8, 2.3, 0.7]], [[-1, -2, 0.5], [-0.9, -2.25, 0.6]], [[-1, -0.5, -0.5], [-1, -0.5, -0.75]]]
+drag [1, 2, 0.5], [0.8, 2.3, 0.7]
+drag [-1, -2, 0.5], [-0.9, -2.25, 0.6]
+drag [-1, -0.5, -0.5], [-1, -0.5, -0.75]
 symmetrize
 
 # a card in the plane stays as it is; vertices nearly on the plane are put on it
 add.plane size: 0.5, rotate: [0, 90, 0], at: [0, 0, 1.5]
 add.grid size: [2, 1], divisions: [2, 1], at: [0, 4, 0]
-drag [[[0, 3.5, 0], [0.0005, 3.5, 0.2]], [[-1, 4.5, 0], [-1.5, 4.5, 0]]]
+drag [0, 3.5, 0], [0.0005, 3.5, 0.2]
+drag [-1, 4.5, 0], [-1.5, 4.5, 0]
 symmetrize '+x', selected: true
 
 # one part alone, across another plane, the upper half kept

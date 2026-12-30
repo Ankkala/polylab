@@ -356,8 +356,8 @@ static void test_models_using_models(void) {
         const char *what, *src, *code;
     } errs[] = {
         {"edit an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nextrude 0.1\n", "instance"},
-        {"moveTo each on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmoveTo each: [[0, 0, 0]]\n", "instance"},
-        {"moveTo nowhere on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmoveTo pivot: 'origin'\n", "arguments"},
+        {"drag on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\ndrag [0, 0, 0], [1, 0, 0]\n", "instance"},
+        {"moveTo nowhere on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmoveTo pivot: 'origin'\n", "missing-option"},
         {"move near on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmove x: 1, near: [0, 0, 0]\n", "instance"},
         {"falloff on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmove [1, 0, 0], falloff: 1\n", "instance"},
         {"individual pivot", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nscale 2, pivot: 'individual'\n", "instance"},
@@ -842,18 +842,17 @@ static void test_each(void) {
         {"fill the gap at a corner", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1], [1, 1, 1]], expect: 3\nfill\n"
               "select.verts near: [[-1, -1, 1], [1, 1, 1], [-1, 1, 1]], expect: 3\nfill\n" END,
          "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges boundary: true\nfill\nselect.verts near: [[-1, -1, 1], [1, 1, 1]]\nconnect\n" END},
-        {"moveTo near points", "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.faces '+z'\n"
-              "moveTo near: [[0.5, 0.5, 0.5], [-1, -1, 1]], each: [[1.5, 1.5, 2], [-2, -2, 3]]\n" END,
+        {"moveTo near points", "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.faces '+z'\nmoveTo [0, 0, 5], near: [[0.5, 0.5, 0.5], [-1, -1, 1]]\n" END,
+         "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.verts near: [[0.5, 0.5, 0.5], [-1, -1, 1]], expect: 3\nmoveTo [0, 0, 5]\nselect.all\n" END},
+        {"drag corners", "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.faces '+z'\ndrag [0.5, 0.5, 0.5], [1.5, 1.5, 2]\ndrag [-1, -1, 1], [-2, -2, 3]\n" END,
          "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.verts near: [0.5, 0.5, 0.5], expect: 2\nmoveTo [1.5, 1.5, 2]\n"
          "select.verts near: [-1, -1, 1]\nmoveTo [-2, -2, 3]\nselect.all\n" END},
-        {"drag corners", "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.faces '+z'\ndrag [[[0.5, 0.5, 0.5], [1.5, 1.5, 2]], [[-1, -1, 1], [-2, -2, 3]]]\n" END,
-         "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.faces '+z'\nmoveTo near: [[0.5, 0.5, 0.5], [-1, -1, 1]], each: [[1.5, 1.5, 2], [-2, -2, 3]]\n" END},
-        {"drag one corner, mirrored", "plob3d 0.1\nadd.cube\nsymmetry 'x'\ndrag [[1, 1, 1], [2, 2, 2]]\nsymmetry 'none'\n" END,
-         "plob3d 0.1\nadd.cube\ndrag [[[1, 1, 1], [2, 2, 2]], [[-1, 1, 1], [-2, 2, 2]]]\n" END},
-        {"align and move near points", "plob3d 0.1\nadd.cube\nalign z: [2, 3], near: [[1, 1, 1], [-1, -1, 1]]\nmove x: 1, near: [1, 1, 2]\nmoveTo [0, 0, 5], near: [-1, -1, 3]\n" END,
-         "plob3d 0.1\nadd.cube\nselect.verts near: [1, 1, 1]\nalign z: 2\nmove x: 1\nselect.verts near: [-1, -1, 1]\nmoveTo [0, 0, 5]\nselect.all\n" END},
-        {"moveTo near points, mirrored", "plob3d 0.1\nadd.cube\nsymmetry 'x'\nmoveTo near: [1, 1, 1], each: [2, 2, 2]\nsymmetry 'none'\n" END,
-         "plob3d 0.1\nadd.cube\nmoveTo near: [[1, 1, 1], [-1, 1, 1]], each: [[2, 2, 2], [-2, 2, 2]]\n" END},
+        {"drag a corner, mirrored", "plob3d 0.1\nadd.cube\nsymmetry 'x'\ndrag [1, 1, 1], [2, 2, 2]\nsymmetry 'none'\n" END,
+         "plob3d 0.1\nadd.cube\ndrag [1, 1, 1], [2, 2, 2]\ndrag [-1, 1, 1], [-2, 2, 2]\n" END},
+        {"align and move near points", "plob3d 0.1\nadd.cube\nalign z: 2, near: [[1, 1, 1], [-1, -1, 1]]\nmove x: 1, near: [1, 1, 2]\nmoveTo [0, 0, 5], near: [-1, -1, 3]\n" END,
+         "plob3d 0.1\nadd.cube\nselect.verts near: [[1, 1, 1], [-1, -1, 1]]\nalign z: 2\nselect.verts near: [1, 1, 2]\nmove x: 1\nselect.verts near: [-1, -1, 3]\nmoveTo [0, 0, 5]\nselect.all\n" END},
+        {"connect near corners", "plob3d 0.1\nadd.grid size: 2, divisions: 2\nconnect near: [[-1, -1, 0], [0, 0, 0]]\nselect.none\nconnect near: [[1, 0, 0], [0, 1, 0]]\n",
+         "plob3d 0.1\nadd.grid size: 2, divisions: 2\nselect.verts near: [[-1, -1, 0], [0, 0, 0]]\nconnect\nselect.verts near: [[1, 0, 0], [0, 1, 0]]\nconnect\n"},
         {"paint near points", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [1, 0, 0]], each: [0.2, 0.7]\nselect.verts where: v => v.x < 0\n"
               "paint 0.4, near: [-1, 0, 0]\n" END,
          "plob3d 0.1\nadd.cube\nselect.faces '+z'\npaint 0.2\nselect.faces '+x'\npaint 0.7\nselect.faces '-x'\npaint 0.4\n" END},
@@ -888,14 +887,6 @@ static void test_each(void) {
          "plob3d 0.1\nadd.cube\nrotate 'z', 30, pivot: [1, 1, 1]\nadd.cube rotate: [10, 20, 30]\n" END},
         {"faces facing any of several ways", "plob3d 0.1\nadd.cube\nselect.faces ['-z', [1, 0, 0]], expect: 2\ndelete\n" END,
          "plob3d 0.1\nadd.cube\nselect.faces '-z'\nselect.faces [1, 0, 0], add: true\ndelete\n" END},
-        {"moveTo each", PAGE "add.plane size: 2\nmoveTo each: [[0, 0, 1], [3, 0, 2], [3, 3, 3], [0, 3, 4]]\n" END,
-         PAGE "add.plane size: 2\nmove [1, 1, 0]\nselect.verts where: v => v.x > 1\nalign x: 3\nselect.verts where: v => v.y > 1\nalign y: 3\n"
-              "select.verts near: [0, 0, 0]\nalign z: 1\nselect.verts near: [3, 0, 0]\nalign z: 2\nselect.verts near: [3, 3, 0]\nalign z: 3\n"
-              "select.verts near: [0, 3, 0]\nalign z: 4\n" END},
-        {"align to a list", PAGE "add.grid size: 2, divisions: [2, 1]\nalign z: [1, 2, 3, 4, 5, 6], y: 0.5\n" END,
-         PAGE "add.grid size: 2, divisions: [2, 1]\nmoveTo each: [[-1, 0.5, 1], [0, 0.5, 2], [1, 0.5, 3], [-1, 0.5, 4], [0, 0.5, 5], [1, 0.5, 6]]\n" END},
-        {"moveTo each, mirrored", PAGE "symmetry 'x'\nadd.plane size: 2\nselect.verts where: v => v.x > 0\nmoveTo each: [[2, -1, 1], [3, 1, 0]]\n" END,
-         PAGE "add.plane size: 2\nmoveTo each: [[-2, -1, 1], [2, -1, 1], [3, 1, 0], [-3, 1, 0]]\nsymmetry 'x'\n" END},
         {"rgb and srgb", "plob3d 0.1\nadd.plane\npaint rgb('#80ff00')\n" END, "plob3d 0.1\nadd.plane\npaint srgb([128, 255, 0] / 255)\n" END},
         {"srgb", "plob3d 0.1\nadd.plane\npaint srgb(0.5)\n" END, "plob3d 0.1\nadd.plane\npaint pow((0.5 + 0.055) / 1.055, 2.4)\n" END},
     };
@@ -964,16 +955,12 @@ static void test_each(void) {
     expect_error("fill between two vertices", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1]]\nfill\n", "topology", 6);
     expect_error("fill what has its faces", "plob3d 0.1\nadd.cube\nselect.verts where: v => v.z > 0\nfill\n", "topology", 4);
     expect_error("fill by an edge that has two faces", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges near: [1, 1, 0]\nfill\n", "topology", 6);
-    expect_error("drag along three points", "plob3d 0.1\nadd.cube\ndrag [[1, 1, 1], [2, 2, 2], [3, 3, 3]]\n", "arguments", 3);
-    expect_error("moveTo near of too few", "plob3d 0.1\nadd.cube\nmoveTo near: [[1, 1, 1], [-1, 1, 1]], each: [[2, 2, 2]]\n", "arguments", 3);
-    expect_error("align near one vertex twice", "plob3d 0.1\nadd.cube\nalign z: [1, 2], near: [[1, 1, 1], [1, 1, 1.1]]\n", "arguments", 3);
-    expect_error("move nowhere", "plob3d 0.1\nadd.plane\nmove falloff: 1\n", "arguments", 3);
-    expect_error("move twice over", "plob3d 0.1\nadd.plane\nmove [1, 0, 0], x: 1\n", "arguments", 3);
-    expect_error("scale by nothing", "plob3d 0.1\nadd.plane\nscale pivot: 'origin'\n", "arguments", 3);
-    expect_error("moveTo nowhere", "plob3d 0.1\nadd.plane\nmoveTo pivot: 'origin'\n", "arguments", 3);
-    expect_error("moveTo each of too few", "plob3d 0.1\nadd.plane\nmoveTo each: [[0, 0, 0]]\n", "arguments", 3);
-    expect_error("moveTo each about a pivot", "plob3d 0.1\nadd.plane\nselect.verts near: [0.5, 0.5, 0]\nmoveTo each: [[0, 0, 0]], pivot: 'origin'\n", "arguments", 4);
-    expect_error("align to too many", "plob3d 0.1\nadd.plane\nalign z: [1, 2, 3]\n", "arguments", 3);
+    expect_error("drag along a line", "plob3d 0.1\nadd.cube\ndrag [[1, 1, 1], [2, 2, 2]]\n", "type", 3);
+    expect_error("drag to nowhere", "plob3d 0.1\nadd.cube\ndrag [1, 1, 1]\n", "missing-option", 3);
+    expect_error("align near one vertex twice", "plob3d 0.1\nadd.cube\nalign z: 1, near: [[1, 1, 1], [1, 1, 1.1]]\n", "arguments", 3);
+    expect_error("moveTo nowhere", "plob3d 0.1\nadd.plane\nmoveTo pivot: 'origin'\n", "missing-option", 3);
+    expect_error("moveTo a list", "plob3d 0.1\nadd.plane\nmoveTo [[0, 0, 0], [1, 1, 1]]\n", "type", 3);
+    expect_error("align to a list", "plob3d 0.1\nadd.plane\nalign z: [1, 2, 3, 4]\n", "type", 3);
     expect_error("rgb of too few digits", "plob3d 0.1\nlet c = rgb('#fff')\n", "type", 2);
     expect_error("srgb of a string", "plob3d 0.1\nlet c = srgb('white')\n", "type", 2);
 #undef PAGE
@@ -1338,9 +1325,9 @@ static void test_symmetrize(void) {
         int missing;
     } cases[] = {
         /* the top and the front are bent on the left: cut in the middle; the bottom and the back stay whole */
-        {"symmetrize", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\ndrag [[1, -1, 1], [1.5, -1, 1.4]]\n"
+        {"symmetrize", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\ndrag [1, -1, 1], [1.5, -1, 1.4]\n"
                        "symmetrize\nexpect closed: true\n", 8, 0, 0, 0},
-        {"symmetrize '+x'", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\ndrag [[1, -1, 1], [1.5, -1, 1.4]]\n"
+        {"symmetrize '+x'", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\ndrag [1, -1, 1], [1.5, -1, 1.4]\n"
                             "symmetrize '+x'\nexpect closed: true\n", 8, 0, 0, 0},
         /* the same shape on both sides, other pictures and shades: the faces across stay whole */
         {"symmetrize a symmetric shape", "add.cube size: 2\nuv.box\npaint each: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]\nsymmetrize\nexpect closed: true\n", 6, 0, 0, 0},
@@ -1353,7 +1340,7 @@ static void test_symmetrize(void) {
                                           "symmetrize selected: true\n", 6 + 1 + 12, 0, 0, 6 + 1},
         {"symmetrize a card in the plane", "add.plane size: 1, rotate: [0, 90, 0]\nadd.cube size: 1, at: [-2, 0, 3]\nsymmetrize\n", 1 + 12, 0, 0, 1},
         /* the vertices nearly on the plane are put on it, on either side of it */
-        {"symmetrize, merging at the plane", "add.grid size: 2, divisions: [2, 1]\ndrag [[[0, -1, 0], [0.0004, -1, 0]], [[0, 1, 0], [-0.0004, 1, 0]]]\nsymmetrize\n", 2, 0, 0, 0},
+        {"symmetrize, merging at the plane", "add.grid size: 2, divisions: [2, 1]\ndrag [0, -1, 0], [0.0004, -1, 0]\ndrag [0, 1, 0], [-0.0004, 1, 0]\nsymmetrize\n", 2, 0, 0, 0},
     };
     char src[700];
     int i, f, sharp = 0;
@@ -1799,6 +1786,13 @@ int main(void) {
     expect_ok("near: picks coincident vertices", "plob3d 0.1\nadd.plane\nduplicate\nflip\nselect.verts near: [[0.5, 0.5, 0]], expect: 2\n", 8, 2);
     expect_error("paint out of range", "plob3d 0.1\nadd.plane\npaint [1.5, 0, 0]\n", "arguments", 3);
     expect_error("paint alpha out of range", "plob3d 0.1\nadd.plane\npaint [1, 0, 0], alpha: -0.1\n", "arguments", 3);
+    expect_ok("connect near two corners", "plob3d 0.1\nadd.plane\nselect.none\nconnect near: [[-1, -1, 0], [1, 1, 0]]\n", 4, 2);
+    expect_ok("connect: not across the hollow of an L", "plob3d 0.1\nadd.plane size: 4\nknife [[0, 2, 0], [0, 0, 0], [2, 0, 0]]\nconnect near: [[0, 2, 0], [2, 0, 0]]\n", 7, 3);
+    expect_ok("connect near: the selected halves stay selected", "plob3d 0.1\nadd.plane\nadd.plane at: [5, 0, 0]\nconnect near: [[4, -1, 0], [6, 1, 0]]\ndelete\n", 4, 1);
+    expect_error("connect near three points", "plob3d 0.1\nadd.plane\nconnect near: [[-1, -1, 0], [1, 1, 0], [1, -1, 0]]\n", "arguments", 3);
+    expect_error("connect near one point", "plob3d 0.1\nadd.plane\nconnect near: [-1, -1, 0]\n", "arguments", 3);
+    expect_error("connect near, only outside", "plob3d 0.1\nadd.plane size: 4\nknife [[0, 2, 0], [0, 0, 0], [2, 0, 0]]\nselect.faces near: [1, 1, 0]\ndelete\n"
+                 "connect near: [[0, 2, 0], [2, 0, 0]]\n", "topology", 6);
     expect_error("connect, neighbours only", "plob3d 0.1\nadd.plane\nselect.verts where: v => v.y < 0, expect: 2\nconnect\n", "topology", 4);
     expect_error("connect, three corners", "plob3d 0.1\nadd.plane\nselect.verts where: v => v.y < 0 or v.x < 0, expect: 3\nconnect\n", "topology", 4);
     expect_ok("connect", "plob3d 0.1\nadd.circle segments: 6, fill: 'ngon'\nselect.verts where: v => abs(v.y) < 0.01, expect: 2\nconnect\n", 6, 2);
@@ -1908,7 +1902,7 @@ int main(void) {
     expect_ok("knife along the diagonal", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, -1, 0], [1, 1, 0]]\n", 4, 2);
     expect_ok("knife through a point inside", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [0, 0.5, 0], [1, 0, 0]]\n", 7, 2);
     expect_ok("knife: out of a corner and back into its neighbour", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, -1, 0], [0, 0, 0], [1, -1, 0]]\n", 5, 2);
-    expect_ok("knife: several lines, one from a point of another", "plob3d 0.1\nadd.plane size: 2\nknife [[[-1, 0, 0], [0, 0.5, 0], [1, 0, 0]], [[0, 0.5, 0], [0, 1, 0]]]\n", 8, 3);
+    expect_ok("knife: a line from a point of the one before", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [0, 0.5, 0], [1, 0, 0]]\nknife [[0, 0.5, 0], [0, 1, 0]]\n", 8, 3);
     expect_ok("knife straight across a grid", "plob3d 0.1\nadd.grid size: 3, divisions: 3\nknife [[-1.5, -1, 0], [1.5, 1, 0]]\n", 22, 14);
     expect_ok("knife across a grid through a corner", "plob3d 0.1\nadd.grid size: 2, divisions: 2\nknife [[-1, -1, 0], [1, 1, 0]]\n", 9, 6);
     expect_ok("knife round a cube's corner", "plob3d 0.1\nadd.cube size: 2\nknife [[0, -1, 1], [1, -1, 0], [1, 0, 1], [0, -1, 1]]\n", 11, 9);
@@ -1917,19 +1911,20 @@ int main(void) {
     expect_ok("knife: not across the hollow of an L", "plob3d 0.1\nadd.plane size: 4\nknife [[0, 2, 0], [0, 0, 0], [2, 0, 0]]\nknife [[0, 2, 0], [2, 0, 0]]\n", 7, 3);
     expect_ok("knife: through a corner on the way", "plob3d 0.1\nadd.plane size: 4\nknife [[0, 2, 0], [0, 0, 0], [2, 0, 0]]\nknife [[-2, -2, 0], [2, 2, 0]]\n", 7, 4);
     expect_ok("knife: only the selected faces", "plob3d 0.1\nadd.plane size: 2\nadd.plane size: 2\nknife [[-1, 0, 0], [1, 0, 0]], selected: true\n", 10, 3);
-    expect_ok("knife: an outline, then the lines to it", "plob3d 0.1\nadd.plane size: 4\nknife [[[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]],"
-              " [[-1, -1, 0], [-2, -2, 0]], [[2, 2, 0], [1, 1, 0]]]\n", 8, 3);
-    expect_ok("knife: an outline that starts at a corner", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, -2, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-2, -2, 0]], [[1, 1, 0], [2, 2, 0]]]\n", 7, 3);
-    expect_ok("knife: in from a corner and round", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]], [[1, 1, 0], [2, 2, 0]]]\n", 7, 3);
-    expect_ok("knife: two lines that meet inside a face", "plob3d 0.1\nadd.plane size: 4\nknife [[[-2, 0, 0], [0, 0, 0]], [[0, 0, 0], [0, 2, 0]]]\n", 7, 2);
-    expect_ok("knife: a line from inside, on across the edge", "plob3d 0.1\nadd.grid size: 4, divisions: 2\nknife [[[-1, -1, 0], [0, -1, 0], [2, 0, 0]], [[-2, -2, 0], [-1, -1, 0]]]\n", 11, 6);
-    expect_ok("knife: lines that cross", "plob3d 0.1\nadd.plane size: 6\nknife [[[-3, 0, 0], [0, 1, 0], [3, 0, 0]], [[-3, 1, 0], [0, 0, 0], [3, 1, 0]]]\n", 12, 5);
-    expect_ok("knife: an outline and a line through it", "plob3d 0.1\nadd.plane size: 6\nknife [[[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]], [[-3, 0, 0], [3, 0.5, 0]]]\n", 12, 4);
-    expect_ok("knife: a line that ends on another's middle", "plob3d 0.1\nadd.plane size: 6\nknife [[[-3, 0, 0], [-1, 1, 0], [1, 1, 0], [3, 0, 0]], [[0, 1, 0], [0.5, 2, 0], [0, 3, 0]]]\n", 11, 3);
-    expect_error("knife: a line that crosses itself once", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [1, 0, 0], [1, 2, 0], [-1, 2, 0], [-1, -3, 0]]\n", "topology", 3);
-    expect_ok("near a face with three corners in a row", "plob3d 0.1\nadd.face [[-1.38, 0.1104, 0], [1.21, -0.0968, 0], [1.6, 1.3, 0], [-0.3, 2.2, 0], [-1.4, 1.55, 0], [-1.7, 0.136, 0]]\n"
-              "add.plane at: [4.5, -0.36, 0]\nselect.faces near: [3, -0.24, 0]\ndelete\n", 6, 1);
-    expect_error("knife: an outline with one line to it", "plob3d 0.1\nadd.plane size: 4\nknife [[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
+    expect_ok("knife: the selected faces stay selected", "plob3d 0.1\nadd.plane size: 2\nadd.plane size: 2\nknife [[-1, 0, 0], [1, 0, 0]], selected: true\n"
+              "knife [[0, 0, 0], [0, 1, 0]], selected: true\ndelete\n", 4, 1);
+    expect_ok("knife: an outline inside a face, in two lines", "plob3d 0.1\nadd.plane size: 4\nknife [[-2, -2, 0], [-1, -1, 0], [1, -1, 0], [1, 1, 0], [2, 2, 0]]\n"
+              "knife [[1, 1, 0], [-1, 1, 0], [-1, -1, 0]]\n", 8, 3);
+    expect_ok("knife: lines that cross", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [0, 1, 0], [3, 0, 0]]\nknife [[-3, 1, 0], [0, 0, 0], [3, 1, 0]]\n", 12, 5);
+    expect_ok("knife: an outline over a line", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [3, 0.5, 0]]\nknife [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]]\n", 12, 4);
+    expect_ok("knife: an outline that starts on a line", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [3, 0, 0]]\nknife [[-1, -1, 0], [1, 0, 0], [-1, 1, 0], [-1, -1, 0]]\n", 10, 4);
+    expect_ok("knife: a line from another's middle", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [-1, 1, 0], [1, 1, 0], [3, 0, 0]]\nknife [[0, 1, 0], [0.5, 2, 0], [0, 3, 0]]\n", 11, 3);
+    expect_ok("knife: a line across itself, over a grid", "plob3d 0.1\nadd.grid size: 6, divisions: 2\nknife [[-3, -1, 0], [1, 1, 0], [1, -1, 0], [-3, 1, 0]]\n", 17, 10);
+    expect_ok("knife: out of a hollow face and in again", "plob3d 0.1\nadd.plane size: 6\nknife [[-1, -3, 0], [0, 1, 0], [1, -3, 0]]\nknife [[-3, 0, 0], [-2, -1, 0], [2, -1, 0], [3, 0, 0]]\n", 13, 5);
+    expect_error("knife: a list of lines", "plob3d 0.1\nadd.plane size: 2\nknife [[[-1, 0, 0], [1, 0, 0]], [[0, -1, 0], [0, 1, 0]]]\n", "type", 3);
+    expect_error("knife: a line that crosses itself inside a face", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [1, 0, 0], [1, 2, 0], [-1, 2, 0], [-1, -3, 0]]\n", "topology", 3);
+    expect_error("knife: a line that turns back", "plob3d 0.1\nadd.plane size: 6\nknife [[-3, 0, 0], [1, 0, 0], [0, 0, 0], [0, 3, 0]]\n", "topology", 3);
+    expect_error("knife: out of a corner and back to it", "plob3d 0.1\nadd.plane size: 4\nknife [[-2, -2, 0], [1, -1, 0], [1, 1, 0], [-2, -2, 0]]\n", "topology", 3);
     expect_error("knife: an outline by itself", "plob3d 0.1\nadd.plane size: 4\nknife [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, -1, 0]]\n", "topology", 3);
     expect_error("knife: a line from inside a face", "plob3d 0.1\nadd.plane size: 2\nknife [[0, 0, 0], [1, 0, 0]]\n", "topology", 3);
     expect_error("knife: a line that ends inside", "plob3d 0.1\nadd.plane size: 2\nknife [[-1, 0, 0], [0, 0, 0]]\n", "topology", 3);

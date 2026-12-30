@@ -816,10 +816,8 @@ typedef struct knife {
     pl_ctx *c;
     ivec cand;    /* by face: may be cut */
     ivec from;    /* by face: the one it was before the step */
-    ivec seg;     /* the lines' edges so far, vertex pairs */
-    facepic *pic; /* the faces' pictures before the step, when the lines can have points inside a face */
-    v3 *left;     /* the pieces of the lines that wait for others, pairs of points */
-    int nleft, capleft;
+    ivec seg;     /* the line's edges so far, vertex pairs */
+    facepic *pic; /* the faces' pictures before the step, when the line can have points inside a face */
 } knife;
 
 /* Where p is on the border of face f: at its corner *k (1) or on its edge from corner *k (2), the
@@ -899,6 +897,10 @@ static int knife_inside(const mesh *m, int f, v3 p, int a, int ka, v3 q, int b, 
     return in;
 }
 
+int pl_line_inside(const mesh *m, int f, int ka, int kb) {
+    return knife_inside(m, f, m->co[mesh_fv(m, f, ka)], 1, ka, m->co[mesh_fv(m, f, kb)], 1, kb);
+}
+
 /* The corner of face f at p: one put into its edge, and so into every face with that edge, when there
  * is none. */
 static int knife_corner(knife *k, int f, v3 p) {
@@ -918,7 +920,7 @@ static int knife_corner(knife *k, int f, v3 p) {
     t = v3_dot(v3_sub(p, m->co[a]), ab) / v3_len2(ab);
     v = mesh_add_vert(m, p);
     mesh_insert_edge_verts(m, &k->c->scratch, a, b, &v, &t, 1);
-    for (i = 0; i + 1 < k->seg.n; i += 2) /* an earlier line's edge, in two now */
+    for (i = 0; i + 1 < k->seg.n; i += 2) /* an edge of the line so far, in two now */
         if ((k->seg.a[i] == a && k->seg.a[i + 1] == b) || (k->seg.a[i] == b && k->seg.a[i + 1] == a)) {
             k->seg.a[i] = a;
             k->seg.a[i + 1] = v;
@@ -1020,42 +1022,59 @@ static int knife_anywhere(const knife *k, v3 p) {
 
 static int knife_same(v3 p, v3 q) { return v3_len2(v3_sub(q, p)) <= KNIFE_TOL * KNIFE_TOL; }
 
-/* Whether a candidate face has both points, on its border or inside it. */
+/* Whether a candidate face has both points, on its border or inside it, and no edge of it on the way between them, as
+ * there is where the face is hollow. */
 static int knife_both(const knife *k, v3 p, v3 q) {
-    double tol2 = KNIFE_TOL * KNIFE_TOL;
-    int f;
-    for (f = 0; f < k->c->m.nf; f++)
-        if (k->cand.a[f] && point_face_dist2(k->c, p, f) <= tol2 && point_face_dist2(k->c, q, f) <= tol2) return 1;
+    const mesh *m = &k->c->m;
+    double tol2 = KNIFE_TOL * KNIFE_TOL, s, t;
+    v3 d1 = v3_sub(q, p);
+    double len = v3_len(d1);
+    int f, i;
+    for (f = 0; f < m->nf; f++) {
+        int fn = m->fn[f];
+        if (!k->cand.a[f] || point_face_dist2(k->c, p, f) > tol2 || point_face_dist2(k->c, q, f) > tol2) continue;
+        for (i = 0; i < fn; i++)
+            if (knife_meets(p, d1, len, m->co[mesh_fv(m, f, i)], m->co[mesh_fv(m, f, (i + 1) % fn)], &s, &t) && (1 - s) * len > KNIFE_TOL) break;
+        if (i == fn) return 1;
+    }
     return 0;
 }
 
-/* Puts between two points of a line, one of them or both inside a face and no face with both, the points
- * where the line crosses edges on its way from the one to the other. */
-static void knife_between(knife *k, v3 u, v3 w, v3 **pt, int *n, int *cap) {
+/* Where a line inside a face at u crosses an edge first on its way to w, when no face has that part of it; 0 when one
+ * has, or there is no edge on the way. */
+static int knife_leaves(knife *k, v3 u, v3 w, v3 *x) {
     mesh *m = &k->c->m;
     double tol2 = KNIFE_TOL * KNIFE_TOL;
-    while (!knife_both(k, u, w)) {
-        v3 d1 = v3_sub(w, u), x = u;
-        double len = v3_len(d1), bs = 0;
-        int f, i, found = 0;
-        for (f = 0; f < m->nf; f++) {
-            int fn = m->fn[f];
-            if (!k->cand.a[f] || point_face_dist2(k->c, u, f) > tol2) continue;
-            for (i = 0; i < fn; i++) {
-                v3 pa = m->co[mesh_fv(m, f, i)], pb = m->co[mesh_fv(m, f, (i + 1) % fn)];
-                double s, t, tol = KNIFE_TOL / v3_dist(pa, pb);
-                if (point_seg_dist2(u, pa, pb) <= tol2 || !knife_meets(u, d1, len, pa, pb, &s, &t)) continue;
-                if ((1 - s) * len <= KNIFE_TOL || (found && s >= bs)) continue;
-                found = 1;
-                bs = s;
-                x = t <= tol ? pa : t >= 1 - tol ? pb : v3_lerp(pa, pb, t);
-            }
+    v3 d1 = v3_sub(w, u);
+    double len = v3_len(d1), bs = 0;
+    int f, i, found = 0;
+    if (knife_both(k, u, w)) return 0;
+    for (f = 0; f < m->nf; f++) {
+        int fn = m->fn[f];
+        if (!k->cand.a[f] || point_face_dist2(k->c, u, f) > tol2) continue;
+        for (i = 0; i < fn; i++) {
+            v3 pa = m->co[mesh_fv(m, f, i)], pb = m->co[mesh_fv(m, f, (i + 1) % fn)];
+            double s, t, tol = KNIFE_TOL / v3_dist(pa, pb);
+            if (point_seg_dist2(u, pa, pb) <= tol2 || !knife_meets(u, d1, len, pa, pb, &s, &t)) continue;
+            if ((1 - s) * len <= KNIFE_TOL || (found && s >= bs)) continue;
+            found = 1;
+            bs = s;
+            *x = t <= tol ? pa : t >= 1 - tol ? pb : v3_lerp(pa, pb, t);
         }
-        if (!found) return;
-        PL_ARENA_RESERVE(&k->c->scratch, v3, *pt, *cap, *n + 1);
-        (*pt)[(*n)++] = x;
-        u = x;
     }
+    return found;
+}
+
+/* Whether the line from p to q by way of the n points mid meets itself. */
+static int knife_knot(v3 p, v3 q, const v3 *mid, int n) {
+    int i, j;
+    for (i = 0; i <= n; i++) {
+        v3 u = i ? mid[i - 1] : p, d1 = v3_sub(i < n ? mid[i] : q, u);
+        double len = v3_len(d1), s, t;
+        for (j = 0; j <= n; j++)
+            if ((j < i - 1 || j > i + 1) && knife_meets(u, d1, len, j ? mid[j - 1] : p, j < n ? mid[j] : q, &s, &t)) return 1;
+    }
+    return 0;
 }
 
 /* Cuts the line from p to q, both on borders, by way of the n points mid inside a face, or, without
@@ -1063,7 +1082,8 @@ static void knife_between(knife *k, v3 u, v3 w, v3 **pt, int *n, int *cap) {
 static void knife_stretch(knife *k, v3 p, v3 q, const v3 *mid, int n) {
     pl_ctx *c = k->c;
     v3 at = p, x;
-    if (knife_same(p, q)) pl_fail(c, "topology", "the line comes back to [%g, %g, %g], where it was", q.x, q.y, q.z);
+    if (knife_same(p, q)) pl_fail(c, "topology", "the line comes back to [%g, %g, %g] without an edge on the way: it has to end at another place", q.x, q.y, q.z);
+    if (knife_knot(p, q, mid, n)) pl_fail(c, "topology", "the line crosses itself inside a face, between [%g, %g, %g] and [%g, %g, %g]: draw it as two", p.x, p.y, p.z, q.x, q.y, q.z);
     while (!knife_cut(k, at, q, mid, n)) {
         if (n) pl_fail(c, "topology", "no face has the line's points from [%g, %g, %g] to [%g, %g, %g]: where it crosses an edge it has to lie on both faces", p.x, p.y, p.z, q.x, q.y, q.z);
         if (!knife_cross(k, at, q, &x) || !knife_cut(k, at, x, NULL, 0)) pl_fail(c, "topology", "the line from [%g, %g, %g] to [%g, %g, %g] leaves the faces", p.x, p.y, p.z, q.x, q.y, q.z);
@@ -1071,116 +1091,31 @@ static void knife_stretch(knife *k, v3 p, v3 q, const v3 *mid, int n) {
     }
 }
 
-/* The pieces of a line from its point a to its point b wait until the others are cut. */
-static void knife_leave(knife *k, const v3 *pt, int a, int b) {
-    for (; a < b; a++) {
-        PL_ARENA_RESERVE(&k->c->scratch, v3, k->left, k->capleft, 2 * k->nleft + 2);
-        k->left[2 * k->nleft] = pt[a];
-        k->left[2 * k->nleft++ + 1] = pt[a + 1];
-    }
-}
-
-/* Whether the line from u to w meets the one from a to b, before its own end: nearer than at *s? Then
- * *s is where, and *x the point. */
-static int knife_nearer(v3 u, v3 w, v3 a, v3 b, double *s, v3 *x) {
-    v3 d1 = v3_sub(w, u);
-    double len = v3_len(d1), at, t, tol = KNIFE_TOL / v3_dist(a, b);
-    if (!knife_meets(u, d1, len, a, b, &at, &t) || (1 - at) * len <= KNIFE_TOL || at >= *s) return 0;
-    *s = at;
-    *x = t <= tol ? a : t >= 1 - tol ? b : v3_lerp(a, b, t);
-    return 1;
-}
-
-/* Splits the waiting pieces where they meet edges and each other. */
-static void knife_split(knife *k) {
-    mesh *m = &k->c->m;
-    int e, f, i, j;
-    for (e = 0; e < k->nleft; e++) {
-        v3 u = k->left[2 * e], w = k->left[2 * e + 1], x = u;
-        double s = 1;
-        for (f = 0; f < m->nf; f++)
-            for (i = 0; k->cand.a[f] && i < m->fn[f]; i++)
-                knife_nearer(u, w, m->co[mesh_fv(m, f, i)], m->co[mesh_fv(m, f, (i + 1) % m->fn[f])], &s, &x);
-        for (i = 0; i < k->nleft; i++)
-            if (i != e) knife_nearer(u, w, k->left[2 * i], k->left[2 * i + 1], &s, &x);
-        if (s >= 1) continue;
-        PL_ARENA_RESERVE(&k->c->scratch, v3, k->left, k->capleft, 2 * k->nleft + 2);
-        for (j = 2 * k->nleft - 1; j > 2 * e; j--) k->left[j + 2] = k->left[j];
-        k->left[2 * e + 1] = k->left[2 * e + 2] = x;
-        k->nleft++;
-    }
-}
-
-/* Whether the line through the n points pt meets itself on its way, or comes back to where it was. */
-static int knife_knot(const v3 *pt, int n) {
+/* A closed line of n points that starts inside a face, turned to start and end where it first is on a border:
+ * at one of its points, or where it crosses an edge between two. Its n + 1 points, or NULL if it isn't closed or
+ * is on none. */
+static v3 *knife_turned(knife *k, const v3 *pt, int n) {
     int i, j;
-    for (i = 0; i < n; i++)
-        for (j = i + 1; j < n; j++)
-            if (knife_same(pt[i], pt[j])) return 1;
-    for (i = 0; i + 1 < n; i++)
-        for (j = 0; j + 1 < n; j++) {
-            double s = 1;
-            v3 x;
-            if ((j < i - 1 || j > i + 1) && knife_nearer(pt[i], pt[i + 1], pt[j], pt[j + 1], &s, &x)) return 1;
-        }
-    return 0;
-}
-
-/* Cuts along the first way the waiting pieces make from a place on a border to another: from the first
- * end of one that is on a border, the shortest in pieces, those drawn first first. */
-static void knife_join(knife *k) {
-    pl_arena *A = &k->c->scratch;
-    int n = k->nleft, e, i, j, w, *from = PL_NEW(A, int, 2 * n + 1), *queue = PL_NEW(A, int, 2 * n + 1);
-    int *border = PL_NEW(A, int, 2 * n + 1), some = -1;
-    for (e = 0; e < 2 * n; e++) {
-        border[e] = knife_anywhere(k, k->left[e]);
-        if (border[e] && some < 0) some = e;
+    v3 x, *out;
+    if (n < 4 || !knife_same(pt[0], pt[n - 1])) return NULL;
+    for (i = 1; i < n; i++) {
+        if (knife_leaves(k, pt[i - 1], pt[i], &x)) i--;
+        else if (knife_anywhere(k, pt[i])) x = pt[i];
+        else continue;
+        out = PL_NEW(&k->c->scratch, v3, n + 1);
+        out[0] = out[n] = x;
+        for (j = 1; j < n; j++) out[j] = pt[1 + (i + j - 1) % (n - 1)];
+        return out;
     }
-    for (e = 0; e < 2 * n; e++) { /* e: an end of a piece; its other end is e ^ 1 */
-        int head = 0, tail = 0;
-        if (!border[e]) continue;
-        for (i = 0; i < 2 * n; i++) from[i] = -1; /* by end: the end the way goes on from there, reached at i ^ 1 */
-        queue[tail++] = e ^ 1;
-        from[e ^ 1] = -2;
-        while (head < tail) {
-            int at = queue[head++];
-            if (border[at]) {
-                v3 *way;
-                if (knife_same(k->left[at], k->left[e])) continue;
-                for (w = 0, i = at; i != -2; i = from[i]) w++;
-                way = PL_NEW(A, v3, w + 1);
-                way[0] = k->left[e];
-                for (j = w, i = at; i != -2; i = from[i]) way[j--] = k->left[i];
-                knife_stretch(k, way[0], way[w], way + 1, w - 1);
-                for (i = 0; i < n; i++) queue[i] = 1;
-                for (i = at; i != -2; i = from[i]) queue[i / 2] = 0;
-                for (i = j = 0; i < n; i++)
-                    if (queue[i]) {
-                        k->left[2 * j] = k->left[2 * i];
-                        k->left[2 * j++ + 1] = k->left[2 * i + 1];
-                    }
-                k->nleft = j;
-                return;
-            }
-            for (i = 0; i < 2 * n; i++) {
-                if (from[i ^ 1] != -1 || from[i] != -1 || !knife_same(k->left[i], k->left[at])) continue;
-                from[i ^ 1] = at;
-                queue[tail++] = i ^ 1;
-            }
-        }
-    }
-    {
-        v3 p = k->left[some < 0 ? 0 : some];
-        pl_fail(k->c, "topology", some < 0 ? "a line reaches a corner or an edge of a face, by itself or by another: the one from [%g, %g, %g] doesn't"
-                                           : "a line reaches a corner or an edge of a face at both ends: the one from [%g, %g, %g] ends inside a face, or comes back", p.x, p.y, p.z);
-    }
+    return NULL;
 }
 
 void op_knife(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    const value *lines = opt(c, "path");
-    int selected = opt_bool(c, "selected", 0), l, i = 0, f;
+    const vlist *line = opt(c, "path")->u.l;
+    int selected = opt_bool(c, "selected", 0), i, f, np = line->n, n = 0; /* n: the points of mid, on no border yet */
+    v3 *pt = PL_NEW(A, v3, np), *mid = PL_NEW(A, v3, np + 1), at, x;
     knife k;
     memset(&k, 0, sizeof k);
     k.c = c;
@@ -1192,37 +1127,50 @@ void op_knife(pl_ctx *c, const value *a, const uint8_t *g) {
         ivec fs = need_faces(c, "knife");
         for (f = 0; f < fs.n; f++) k.cand.a[fs.a[f]] = 1;
     }
-    for (l = 0; l < lines->u.l->n && !k.pic; l++) {
-        if (lines->u.l->items[l].u.l->n < 3 && lines->u.l->n == 1) continue;
+    if (line->n > 2) {
         k.pic = PL_NEW(A, facepic, m->nf + 1);
         for (f = 0; f < m->nf; f++)
             if (k.cand.a[f]) facepic_take(m, A, f, &k.pic[f]);
     }
-    for (l = 0; l < lines->u.l->n; l++) {
-        const vlist *line = lines->u.l->items[l].u.l;
-        v3 *pt = NULL;
-        int n = 0, cap = 0, last = -1; /* last: of its points so far, the one that was on a face's border */
-        for (i = 0; i < line->n; i++) {
-            v3 p = av_vec3(&line->items[i]);
-            if (n && (n > 1 || i + 1 < line->n) && knife_same(pt[n - 1], p)) continue; /* the same point again */
-            if (i && !(knife_anywhere(&k, p) && knife_anywhere(&k, pt[n - 1]))) knife_between(&k, pt[n - 1], p, &pt, &n, &cap);
-            PL_ARENA_RESERVE(A, v3, pt, cap, n + 1);
-            pt[n++] = p;
-        }
-        for (i = 0; i < n; i++) {
-            if (!knife_anywhere(&k, pt[i])) continue;
-            if (last < 0 || (i > last + 1 && knife_knot(pt + last, i - last + 1))) knife_leave(&k, pt, last < 0 ? 0 : last, i);
-            else if (i == last + 1) knife_stretch(&k, pt[last], pt[i], NULL, 0);
-            /* no face has it all: it crosses what was cut since */
-            else if (!knife_cut(&k, pt[last], pt[i], pt + last + 1, i - last - 1)) knife_leave(&k, pt, last, i);
-            last = i;
-        }
-        knife_leave(&k, pt, last < 0 ? 0 : last, n - 1);
+    for (i = 0; i < np; i++) pt[i] = av_vec3(&line->items[i]);
+    if (!knife_anywhere(&k, pt[0])) {
+        v3 *turned = knife_turned(&k, pt, np);
+        if (!turned && np > 3 && knife_same(pt[0], pt[np - 1]))
+            pl_fail(c, "topology", "the outline from [%g, %g, %g] is inside one face: draw a line from an edge along part of it to an edge, then the rest",
+                    pt[0].x, pt[0].y, pt[0].z);
+        if (!turned) pl_fail(c, "topology", "a line starts at a corner or on an edge of a face: [%g, %g, %g] is on none", pt[0].x, pt[0].y, pt[0].z);
+        pt = turned;
+        np++;
     }
-    while (k.nleft > 0) {
-        knife_split(&k);
-        knife_join(&k);
+    for (i = 1; i + 1 < np; i++) {
+        v3 d1 = v3_sub(pt[i], pt[i - 1]), d2 = v3_sub(pt[i + 1], pt[i]);
+        if (v3_dot(d1, d2) < 0 && v3_len2(v3_cross(d1, d2)) <= 1e-12 * v3_len2(d1) * v3_len2(d2))
+            pl_fail(c, "topology", "the line turns back on itself at [%g, %g, %g]", pt[i].x, pt[i].y, pt[i].z);
     }
-    if (!k.seg.n) pl_fail(c, "topology", "the lines run along edges: there is nothing to cut");
-    sel_edges(m, A, k.seg.a, k.seg.n / 2);
+    at = pt[0];
+    for (i = 1; i < np; i++) {
+        v3 w = pt[i];
+        if (knife_same(n ? mid[n - 1] : at, w) && np > 2) continue; /* the same point again */
+        while (!(n == 0 && knife_anywhere(&k, w)) && knife_leaves(&k, n ? mid[n - 1] : at, w, &x)) {
+            knife_stretch(&k, at, x, mid, n);
+            at = x;
+            n = 0;
+        }
+        if (!knife_anywhere(&k, w)) {
+            mid[n++] = w;
+            continue;
+        }
+        knife_stretch(&k, at, w, mid, n);
+        at = w;
+        n = 0;
+    }
+    if (n) pl_fail(c, "topology", "a line ends at a corner or on an edge of a face: [%g, %g, %g] is on none", mid[n - 1].x, mid[n - 1].y, mid[n - 1].z);
+    if (!k.seg.n) pl_fail(c, "topology", "the line runs along edges: there is nothing to cut");
+    if (selected) { /* the next line can follow */
+        ivec fs;
+        memset(&fs, 0, sizeof fs);
+        for (f = 0; f < m->nf; f++)
+            if (k.cand.a[f]) iv_push(A, &fs, f);
+        sel_faces(m, A, fs.a, fs.n);
+    } else sel_edges(m, A, k.seg.a, k.seg.n / 2);
 }

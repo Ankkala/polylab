@@ -957,9 +957,11 @@ void op_triangulate(pl_ctx *c, const value *a, const uint8_t *g) {
 void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    ivec vs = need_verts(c, "connect");
+    const value *near = opt(c, "near");
+    ivec of, vs = near ? pl_verts_near(c, "connect", near, &of) : need_verts(c, "connect");
     uint8_t *in = PL_NEW(A, uint8_t, m->nv + 1);
-    int nf0 = m->nf, f, k, *pairs = PL_NEW(A, int, 2 * nf0 + 2), np = 0;
+    int nf0 = m->nf, faces = near && m->selkind == K_FACE, f, k, *pairs = PL_NEW(A, int, 2 * nf0 + 2), np = 0;
+    if (near && near->u.l->n != 2) pl_fail(c, "arguments", "connect near: takes two points, the corners to connect");
     for (k = 0; k < vs.n; k++) in[vs.a[k]] = 1;
     for (f = 0; f < nf0; f++) {
         int n = m->fn[f], k1 = -1, k2 = -1, cnt = 0;
@@ -972,13 +974,17 @@ void op_connect(pl_ctx *c, const value *a, const uint8_t *g) {
         if (cnt < 2) continue;
         if (cnt > 2) pl_fail(c, "topology", "a face has %d selected corners: connect splits a face between exactly two", cnt);
         if (k2 - k1 == 1 || (k1 == 0 && k2 == n - 1)) continue; /* already an edge */
+        if (!pl_line_inside(m, f, k1, k2)) continue;            /* across the hollow of an L */
         pairs[2 * np] = mesh_fv(m, f, k1);
         pairs[2 * np + 1] = mesh_fv(m, f, k2);
         np++;
+        k = faces && m->fsel[f];
         mesh_split_face(m, A, f, k1, k2); /* f: corners k1 .. k2; the new face: k2 .. k1 */
+        if (faces) m->fsel[m->nf - 1] = (uint8_t)k; /* near: leaves the selection as it is */
     }
-    if (!np) pl_fail(c, "topology", "no face has two selected corners that aren't neighbours");
-    sel_edges(m, A, pairs, np);
+    if (!np) pl_fail(c, "topology", near ? "no face has both corners with the line between them inside it"
+                                             : "no face has two selected corners with the line between them inside it");
+    if (!near) sel_edges(m, A, pairs, np);
 }
 
 /* A corner's attributes, from a face's saved ones: UVs (every layer) and color. */

@@ -886,6 +886,7 @@ static const char *type_desc(const pdef *pd) {
     case T_INT_OR_VEC2: return "a positive whole number or a vector of two";
     case T_RECT: return "a rectangle [x0, y0, x1, y1]";
     case T_VEC2S: return "a 2D point [x, y] or a list of them";
+    case T_LINE: return "a line, a list of at least 2 points [[x, y, z], ...]";
     case T_LINES: return "a line, a list of at least 2 points [[x, y, z], ...], or a list of lines";
     case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
@@ -975,6 +976,11 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         if (v->k != V_LIST) return 0;
         for (i = 0; i < v->u.l->n; i++)
             if (v->u.l->items[i].k != V_STR) return 0;
+        return 1;
+    case T_LINE:
+        if (v->k != V_LIST || v->u.l->n < 2) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (!is_vecn(v->u.l->items[i], 3)) return 0;
         return 1;
     case T_LINES: {
         int j;

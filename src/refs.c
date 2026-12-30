@@ -308,8 +308,6 @@ int pl_instance_transform(pl_ctx *c, const char *op) {
     } else if (!strcmp(op, "moveTo")) {
         const value *tv = opt(c, "target");
         v3 target, pv;
-        if (opt(c, "each")) pl_fail(c, "instance", "moveTo each: moves vertices; an instance moves as a whole");
-        if (!tv) pl_fail(c, "arguments", "moveTo needs a target");
         target = tv->k == V_STR ? c->cursor : av_vec3(tv);
         pv = instance_pivot(c, o, opt(c, "pivot"), "median");
         x[3] = x[3] + (target.x - pv.x);

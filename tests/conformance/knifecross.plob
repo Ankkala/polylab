@@ -1,27 +1,31 @@
 plob3d 0.1
-# Knife lines that cross where neither has a point: an outline and a line through it, two bent lines, a star over a grid,
-# two outlines held at a corner each, a star held at two of its points, and a line ending on another's middle.
+# Knife lines across the ones before: an outline over a line, two bent lines, a star over a grid that crosses itself, an
+# outline over the corners of another, the rest of a star on a V, and a line from another's middle.
 texture 't', size: [64, 64]
 material.define 'm', texture: 't'
 add.plane size: 6, material: 'm'
-knife [[[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]], [[-3, 0, 0], [3, 0.5, 0]]]
+knife [[-3, 0, 0], [3, 0.5, 0]]
+knife [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0], [-1, -1, 0]]
 add.plane size: 6, at: [7, 0, 0], material: 'm'
 select.none
-knife [[[4, 0, 0], [7, 1, 0], [10, 0, 0]], [[4, 1, 0], [7, 0, 0], [10, 1, 0]]]
+knife [[4, 0, 0], [7, 1, 0], [10, 0, 0]]
+knife [[4, 1, 0], [7, 0, 0], [10, 1, 0]]
 add.grid size: 6, divisions: 2, at: [14, 0, 0], material: 'm'
 select.none
-knife [[[14, 2.5, 0], [15.4, -2, 0], [11.7, 0.8, 0], [16.3, 0.8, 0], [12.6, -2, 0], [14, 2.5, 0]]]
+knife [[14, 2.5, 0], [15.4, -2, 0], [11.7, 0.8, 0], [16.3, 0.8, 0], [12.6, -2, 0], [14, 2.5, 0]]
 add.plane size: 6, at: [0, -7, 0], material: 'm'
 select.none
-knife [[[-2, -9, 0], [1, -9, 0], [1, -6, 0], [-2, -6, 0], [-2, -9, 0]], [[-1, -8, 0], [2, -8, 0], [2, -5, 0], [-1, -5, 0], [-1, -8, 0]],
-    [[-3, -10, 0], [-2, -9, 0]], [[3, -4, 0], [2, -5, 0]]]
+knife [[-3, -10, 0], [-2, -9, 0], [1, -9, 0], [1, -6, 0], [-2, -6, 0], [-3, -4, 0]]
+connect near: [[-2, -9, 0], [-2, -6, 0]]
+knife [[-1, -8, 0], [2, -8, 0], [2, -5, 0], [-1, -5, 0], [-1, -8, 0]]
 add.plane size: 6, at: [7, -7, 0], material: 'm'
 select.none
-knife [[[7, -4.5, 0], [8.4, -9, 0], [4.7, -6.2, 0], [9.3, -6.2, 0], [5.6, -9, 0], [7, -4.5, 0]], [[7, -4.5, 0], [7, -4, 0]],
-    [[4, -10, 0], [5.6, -9, 0]]]
+knife [[4, -10, 0], [5.6, -9, 0], [7, -4.5, 0], [8.4, -9, 0], [10, -10, 0]]
+knife [[8.4, -9, 0], [4.7, -6.2, 0], [9.3, -6.2, 0], [5.6, -9, 0]]
 add.plane size: 6, at: [14, -7, 0], material: 'm'
 select.none
-knife [[[11, -7, 0], [13, -6, 0], [15, -6, 0], [17, -7, 0]], [[14, -6, 0], [14.5, -5, 0], [14, -4, 0]]]
+knife [[11, -7, 0], [13, -6, 0], [15, -6, 0], [17, -7, 0]]
+knife [[14, -6, 0], [14.5, -5, 0], [14, -4, 0]]
 select.all
 uv.fit pixels: [0, 0, 64, 64]
 select.none

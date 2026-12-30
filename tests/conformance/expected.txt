@@ -6,6 +6,7 @@ dc8681bd486d18e3  tests/conformance/bevel.plob
 b88b66850189e8ab  tests/conformance/bridge.plob
 65323b1fedb67b17  tests/conformance/bridgeplates.plob
 a78e21fab5f53c41  tests/conformance/connect.plob
+bc15e9563a2cc03d  tests/conformance/connectnear.plob
 2234958a6051fc13  tests/conformance/cutmaps.plob
 29a115657ea83f0a  tests/conformance/dissolve.plob
 8cf82c987b158828  tests/conformance/drag.plob
@@ -17,9 +18,9 @@ a78e21fab5f53c41  tests/conformance/connect.plob
 c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob
 7e11222f00538955  tests/conformance/insetuv.plob
-a1ef49321cd722d7  tests/conformance/knife.plob
-eef52aa635c97e2a  tests/conformance/knifecross.plob
-37f3c999dddee8c3  tests/conformance/knifeover.plob
+209f1ab3831d1881  tests/conformance/knife.plob
+139d82d8ce03c0c2  tests/conformance/knifecross.plob
+d56b75d91ccea7cf  tests/conformance/knifeover.plob
 dd86d65d906c2329  tests/conformance/language.plob
 d6c61f7ad228de94  tests/conformance/loft.plob
 e5f80cd137b016e1  tests/conformance/loftcaps.plob

@@ -1,0 +1,21 @@
+plob3d 0.1
+# Conformance: connect near two corners: whatever is selected, which stays so, and both parts of a selected face; of a
+# card both sides; not in a face where the line would run outside it.
+texture 't', size: [64, 64]
+material.define 'm', texture: 't'
+add.plane size: 2, material: 'm', tag: 'card'
+uv.set at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[0, 64], [64, 60], [60, 4], [2, 0]]
+duplicate
+flip
+connect near: [[-1, -1, 0], [1, 1, 0]]
+paint 0.5
+add.plane size: 4, at: [4, 0, 0], material: 'm', tag: 'corner'
+uv.fit pixels: [0, 0, 64, 64]
+knife [[4, -2, 0], [4, 0, 0], [6, 0, 0]]
+connect near: [[4, -2, 0], [6, 0, 0]]
+select.none
+connect near: [[4, 0, 0], [2, 2, 0]]
+select.verts near: [[2, -2, 0], [4, 0, 0], [6, 2, 0]], expect: 3
+connect near: [[2, -2, 0], [4, 0, 0]]
+connect near: [[4, 0, 0], [6, 2, 0]]
+move z: 0.25

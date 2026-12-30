@@ -78,12 +78,11 @@ static const opdef OPS[] = {
     {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, {"near", T_POINTS, 0, 0}, FALLOFF}},
     {"scale", op_scale, 0, "scale the selection, evenly or along single axes", {{"factor", T_NUM_OR_VEC3, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"rotate", op_rotate, 0, "rotate the selection around an axis", {{"axis", T_DIR, POS, 0}, {"degrees", T_NUM, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
-    {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
-        {"z", T_NUMS, 0, 0}, {"near", T_POINTS, 0, 0}}},
+    {"align", op_align, 0, "set a coordinate of every selected vertex", {{"x", T_NUM, 0, 0}, {"y", T_NUM, 0, 0}, {"z", T_NUM, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}, {"round", T_ENUM, 0, "nearest|zero"}}},
-    {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point, or each vertex to a point of its own",
-        {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}, {"near", T_POINTS, 0, 0}}},
-    {"drag", op_drag, 0, "pull corners to other places, each from where it is to where it goes", {{"lines", T_LINES, PR, 0}}},
+    {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point",
+        {{"target", T_POINT_OR_CURSOR, PR, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"near", T_POINTS, 0, 0}}},
+    {"drag", op_drag, 0, "pull a corner from where it is to where it goes", {{"from", T_VEC3, PR, 0}, {"to", T_VEC3, PR, 0}}},
     {"push", op_push, 0, "move selected vertices along their normals", {{"distance", T_NUM, PR, 0}}},
     {"randomize", op_randomize, 0, "jitter selected vertices (seeded)", {{"amount", T_NUM, PR, 0}, {"seed", T_INT, 0, 0}, {"normal", T_BOOL, 0, 0}}},
 
@@ -108,9 +107,9 @@ static const opdef OPS[] = {
     {"split", op_split, 0, "disconnect the selected faces from the rest, where they are", {{0, 0, 0, 0}}},
     {"flip", op_flip, 0, "reverse the winding of the selected faces", {{0, 0, 0, 0}}},
     {"triangulate", op_triangulate, 0, "split the selected faces into triangles", {{0, 0, 0, 0}}},
-    {"connect", op_connect, 0, "split each face between its two selected corners (an editor's connect)", {{0, 0, 0, 0}}},
-    {"knife", op_knife, 0, "cut the faces along lines drawn on them, from point to point (an editor's knife)",
-        {{"path", T_LINES, PR, 0}, {"selected", T_BOOL, 0, 0}}},
+    {"connect", op_connect, 0, "split each face between its two selected corners, or the two near points (an editor's connect)", {{"near", T_POINTS, 0, 0}}},
+    {"knife", op_knife, 0, "cut the faces along a line drawn on them, from point to point (an editor's knife)",
+        {{"path", T_LINE, PR, 0}, {"selected", T_BOOL, 0, 0}}},
     {"rotateEdge", op_rotate_edge, 0, "turn each selected edge between its two faces to the next corners (an editor's rotate edge)",
         {{"ccw", T_BOOL, 0, 0}}},
     {"poke", op_poke, 0, "fan each selected face around a new center vertex", {{"offset", T_NUM, POS, 0}}},
@@ -241,6 +240,7 @@ static const char *type_name(const pdef *p) {
     case T_RECTS: return "[x0, y0, x1, y1] | list of rectangles";
     case T_COLORS: return "list of numbers or [r, g, b]";
     case T_FACES: return "[[[x, y, z], ...], ...]";
+    case T_LINE: return "[[x, y, z], ...]";
     case T_LINES: return "[[x, y, z], ...] | list of lines";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";

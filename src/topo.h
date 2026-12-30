@@ -11,6 +11,8 @@ typedef struct bedge {
 PLOB_INTERNAL int region_boundary(mesh *m, pl_arena *A, const uint8_t *in, const int *faces, int n, bedge **out);
 PLOB_INTERNAL void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, const double *ts, int n);
 PLOB_INTERNAL int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb);
+/* Whether the line between corners ka and kb of face f runs inside it, past no other corner (ops_cut.c). */
+PLOB_INTERNAL int pl_line_inside(const mesh *m, int f, int ka, int kb);
 typedef struct facepic { /* a face's picture: its corners, their attributes and its triangles */
     v3 *co;
     cattrs at;

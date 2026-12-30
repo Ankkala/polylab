@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Random knife cuts over a flat, mapped grid: lines that bend, cross and close, tied to the edges or not.
+"""Random knife cuts over a flat, mapped grid, one after another: lines that bend, cross the ones before, start at
+their corners, and close.
 
     scripts/fuzz_knife.py build/plob [count] [seed]
 
 Each cut either fails with a `topology` error or keeps the sheet whole: the same area, no face turned over
 or without area, no two corners in one place, and every corner where it is on the picture. Prints the files
 that don't, and keeps them. Crossings within the knife's 1 mm of an edge or of each other can leave two
-corners 1 mm apart: a few in ten thousand."""
+corners 1 mm apart: one in a thousand."""
 import os
 import random
 import subprocess
@@ -22,18 +23,20 @@ def point(r, border):
 
 
 def program(r):
-    lines = []
-    for _ in range(r.randint(1, 4)):
+    steps, corners = [], []
+    for _ in range(r.randint(1, 5)):
         k, inside = r.random(), [point(r, False) for _ in range(r.randint(0, 4))]
-        if k < 0.45:
-            line = [point(r, True)] + inside + [point(r, True)]
+        ends = lambda: r.choice(corners) if corners and r.random() < 0.5 else point(r, True)
+        if k < 0.75:
+            line = [ends()] + inside + [ends()]
         else:
             line = inside + [point(r, False), point(r, False)]
-            line += [line[0]] if k < 0.7 else []
-        lines.append('[%s]' % ', '.join('[%g, %g, 0]' % tuple(p) for p in line))
+            line += [line[0]]
+        corners += line
+        steps.append('knife [%s]\n' % ', '.join('[%g, %g, 0]' % tuple(p) for p in line))
     return ("plob3d 0.1\ntexture 't', size: [64, 64]\nmaterial.define 'm', texture: 't'\n"
-            "add.grid size: 6, divisions: %d, material: 'm'\nuv.fit pixels: [0, 0, 64, 64]\nselect.none\nknife [%s]\n"
-            % (r.choice([1, 1, 2, 3]), ', '.join(lines)))
+            "add.grid size: 6, divisions: %d, material: 'm'\nuv.fit pixels: [0, 0, 64, 64]\nselect.none\n%s"
+            % (r.choice([1, 1, 2, 3]), ''.join(steps)))
 
 
 def area(points):
