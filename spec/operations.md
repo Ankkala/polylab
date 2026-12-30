@@ -1829,23 +1829,27 @@ in the order given:
 1. Its first and its last point must be on a candidate (`topology` otherwise). Its stretches run from each
    point p on a candidate to the next one, q, by way of the points M between them, which are on none
    (`topology` if `len2(q - p) <= 0.001²`).
-2. **Cut(p, q, M)**: each candidate f that existed before the stretch, ascending, that p and q are on and
-   that has every point of M (`facedist2 <= 0.001²`, 2.18) has the line. If M is empty and p and q are on one
-   edge of f (its two ends, an end and a point of it, or two points of it), it is there already. Otherwise,
-   for p and then q, if it is on an edge of f, with ends a < b, a new vertex v at the point is put there by
-   InsertVerts(a, b, [v]) (2.7) with `t = dot(p - P(a), P(b) - P(a)) / len2(P(b) - P(a))`; so every face with that
-   edge gets the corner. Then a new vertex for each point of M is appended, and SplitFaceBy(f, p's corner,
-   q's, M, Q) (2.8), the lower corner first when M is empty; Q is the face f was cut from, as it was before
-   the step.
-3. If no candidate has the line: with points in M the step fails with `topology`. Without, it **crosses** an
-   edge on the way: over the candidates f that p is on, ascending, and their edges (a, b) in corner order, but
-   for those that p is on, with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`, `n = cross(d1, d2)` (skipped if
-   `len2(n) <= 1e-12 * len2(d1) * len2(d2)`), `s = dot(cross(r, d2), n) / len2(n)`,
-   `t = dot(cross(r, d1), n) / len2(n)` and `e = 0.001 / len(d2)`: the one with the smallest s, the first of
-   equals, of those with `s * len(d1) > 0.001`, `s <= 1`, `-e <= t <= 1 + e` and
-   `dot(r, n)^2 <= 0.001^2 * len2(n)`. Fails with `topology` if there is none: the line leaves the faces. It
-   crosses at `x = P(a)` if `t <= e`, `P(b)` if `t >= 1 - e`, else `lerp(P(a), P(b), t)`: Cut(p, x, []), and the rest from
-   x to q in the same way.
+2. The line from p towards q **meets** an edge (a, b) with `d1 = q - p`, `d2 = P(b) - P(a)`, `r = P(a) - p`,
+   `n = cross(d1, d2)`, `s = dot(cross(r, d2), n) / len2(n)`, `t = dot(cross(r, d1), n) / len2(n)` and
+   `e = 0.001 / len(d2)` if `len2(n) > 1e-12 * len2(d1) * len2(d2)`, `s * len(d1) > 0.001`, `s <= 1`,
+   `-e <= t <= 1 + e` and `dot(r, n)^2 <= 0.001^2 * len2(n)`: at s, near neither its start nor off the edge.
+3. **Cut(p, q, M)**: a candidate f that p and q are on **has** the line in these cases. With points in M, if it
+   has all of them (`facedist2 <= 0.001²`, 2.18). With none, if p and q are on one edge of f (its two ends, an end
+   and a point of it, or two points of it), where the line is already; or if it runs inside f: it meets none of
+   f's edges, but for those p or q is on, with `(1 - s) * len(d1) > 0.001`, and its middle `m = mid(p, q)` is in
+   f. That is so when, with the normal's dominant axis (1.2) left out and the other two called u and v in axis order, an odd
+   number of f's edges (a, b) have `(a.v > m.v) != (b.v > m.v)` and
+   `m.u < (b.u - a.u) * (m.v - a.v) / (b.v - a.v) + a.u`. Each candidate that has the line and existed before the
+   stretch, ascending, is cut, unless the line is on its edge: for p and then q, if it is on an edge of f, with
+   ends a < b, a new vertex v at the point is put there by InsertVerts(a, b, [v]) (2.7) with
+   `t = dot(p - P(a), P(b) - P(a)) / len2(P(b) - P(a))`, so that every face with that edge gets the corner; then a new
+   vertex for each point of M is appended; then SplitFaceBy(f, p's corner, q's, M, Q) (2.8), the lower corner
+   first when M is empty. Q is the face f was cut from, as it was before the step.
+4. If no candidate has the line: with points in M the step fails with `topology`. Without, it **crosses** an
+   edge on the way: of the edges (a, b) that it meets, over the candidates f that p is on, ascending, and their
+   edges in corner order, but for those that p is on, the one with the smallest s, the first of equals. Fails
+   with `topology` if there is none: the line leaves the faces. It crosses at `x = P(a)` if `t <= e`, `P(b)` if
+   `t >= 1 - e`, else `lerp(P(a), P(b), t)`: Cut(p, x, []), and the rest from x to q in the same way.
 
 Fails with `topology` if no face was cut. The faces cut keep their attributes and their picture, *fan*
 excepted. The selection becomes (edge kind) the edges the cuts made.

@@ -813,6 +813,39 @@ static int knife_along(int a, int ka, int b, int kb, int n) {
     return kb == ka || kb == (ka + 1) % n;
 }
 
+/* Where the line from p along d1 (of length len) meets the edge from pa to pb: 1 when it does, past
+ * its start and before its end; *s is how far on it, *t how far along the edge, both 0 to 1. */
+static int knife_meets(v3 p, v3 d1, double len, v3 pa, v3 pb, double *s, double *t) {
+    v3 d2 = v3_sub(pb, pa), r = v3_sub(pa, p), n = v3_cross(d1, d2);
+    double n2 = v3_len2(n), l2 = v3_len2(d2), gap, tol;
+    if (n2 <= 1e-12 * v3_len2(d1) * l2) return 0;
+    *s = v3_dot(v3_cross(r, d2), n) / n2;
+    *t = v3_dot(v3_cross(r, d1), n) / n2;
+    tol = KNIFE_TOL / v3_len(d2);
+    gap = v3_dot(r, n);
+    return *s * len > KNIFE_TOL && *s <= 1 && *t >= -tol && *t <= 1 + tol && gap * gap <= KNIFE_TOL * KNIFE_TOL * n2;
+}
+
+/* Whether the line from p to q, both on the border of face f, runs inside it: past none of its other
+ * edges, and with its middle inside, seen along the face's normal. */
+static int knife_inside(const mesh *m, int f, v3 p, int a, int ka, v3 q, int b, int kb) {
+    v3 d = v3_sub(q, p), n = mesh_face_normal(m, f), mid = v3_mid(p, q);
+    double len = v3_len(d), s, t;
+    int i, fn = m->fn[f], in = 0, u, v;
+    if (dm_abs(n.z) >= dm_abs(n.x) && dm_abs(n.z) >= dm_abs(n.y)) u = 0, v = 1;
+    else if (dm_abs(n.y) >= dm_abs(n.x)) u = 0, v = 2;
+    else u = 1, v = 2;
+    for (i = 0; i < fn; i++) {
+        int j = (i + 1) % fn;
+        v3 pa = m->co[mesh_fv(m, f, i)], pb = m->co[mesh_fv(m, f, j)];
+        double au = v3_comp(pa, u), av = v3_comp(pa, v), bu = v3_comp(pb, u), bv = v3_comp(pb, v), mu = v3_comp(mid, u), mv = v3_comp(mid, v);
+        if ((av > mv) != (bv > mv) && mu < (bu - au) * (mv - av) / (bv - av) + au) in = !in;
+        if (i == ka || i == kb || (a == 1 && j == ka) || (b == 1 && j == kb)) continue;
+        if (knife_meets(p, d, len, pa, pb, &s, &t) && (1 - s) * len > KNIFE_TOL) return 0;
+    }
+    return in;
+}
+
 /* The corner of face f at p: one put into its edge, and so into every face with that edge, when there
  * is none. */
 static int knife_corner(knife *k, int f, v3 p) {
@@ -861,8 +894,14 @@ static int knife_cut(knife *k, v3 p, v3 q, const v3 *mid, int n) {
         for (i = 0; i < n; i++)
             if (point_face_dist2(c, mid[i], f) > KNIFE_TOL * KNIFE_TOL) break;
         if (i < n) continue;
+        if (!n) {
+            if (knife_along(a, ku, b, kw, m->fn[f])) {
+                hit = 1;
+                continue;
+            }
+            if (!knife_inside(m, f, p, a, ku, q, b, kw)) continue;
+        }
         hit = 1;
-        if (!n && knife_along(a, ku, b, kw, m->fn[f])) continue;
         knife_corner(k, f, p);
         kw = knife_corner(k, f, q);
         ku = knife_corner(k, f, p); /* q's may have come before it */
@@ -892,14 +931,9 @@ static int knife_cross(knife *k, v3 p, v3 q, v3 *out) {
         on = knife_on(m, f, p, &kp);
         if (!on) continue;
         for (i = 0; i < fn; i++) {
-            v3 pa = m->co[mesh_fv(m, f, i)], pb = m->co[mesh_fv(m, f, (i + 1) % fn)], d2 = v3_sub(pb, pa), r = v3_sub(pa, p), n = v3_cross(d1, d2);
-            double n2 = v3_len2(n), s, t, tol, l2 = v3_len2(d2), gap;
-            if (i == kp || (on == 1 && (i + 1) % fn == kp) || n2 <= 1e-12 * v3_len2(d1) * l2) continue;
-            s = v3_dot(v3_cross(r, d2), n) / n2;
-            t = v3_dot(v3_cross(r, d1), n) / n2;
-            tol = KNIFE_TOL / v3_len(d2);
-            gap = v3_dot(r, n);
-            if (s * len <= KNIFE_TOL || s > 1 || t < -tol || t > 1 + tol || gap * gap > KNIFE_TOL * KNIFE_TOL * n2) continue;
+            v3 pa = m->co[mesh_fv(m, f, i)], pb = m->co[mesh_fv(m, f, (i + 1) % fn)];
+            double s, t, tol = KNIFE_TOL / v3_dist(pa, pb);
+            if (i == kp || (on == 1 && (i + 1) % fn == kp) || !knife_meets(p, d1, len, pa, pb, &s, &t)) continue;
             if (found && s >= bs) continue;
             found = 1;
             bs = s;
