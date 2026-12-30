@@ -51,7 +51,7 @@ OPS = [
     "align {ax}: {v}", "push {f}", "randomize 0.05", "moveTo 'cursor'", "drag [{p}, {s3}]", "cursorToSelected", "smooth angle: 30",
     "flat", "markSharp", "crease", "material 'm{n}'", "tag 't{n}'", "uv.box", "uv.planar", "uv.cylinder",
     "bisect {ax}: {v}", "bisect {ax}: {v}, clear: 'inner'",
-    "symmetrize '-{ax}'", "symmetrize '+{ax}', at: {v}, selected: true",
+    "uv.rotate {deg}, individual: true", "uv.scale {f}, pivot: 'bounds'", "symmetrize '-{ax}'", "symmetrize '+{ax}', at: {v}, selected: true",
 ]
 
 

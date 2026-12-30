@@ -79,7 +79,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 
 | operation | |
 | --- | --- |
-| `add.cube size:, at:, divisions:, tag:, material:` | also `add.plane`, `add.grid`, `add.cylinder` (segments, radius, depth, cap, axis), `add.cone`, `add.uvSphere`, `add.quadSphere`, `add.torus`, `add.circle` (a loose ring to extrude or fill), `add.face [p0, p1, p2, ...]` (one face through given corners, as F makes in Blender: cards and plates), `add.faces map(range(8), k => side(k))` (many, computed), `add.loft [outline0, outline1, ...]` (the surface through outlines one after the other: a tower drawn in story by story, a tube, a hull; an outline of one point closes it to a tip, a pointed roof) |
+| `add.cube size:, at:, divisions:, tag:, material:` | also `add.plane`, `add.grid`, `add.cylinder` (segments, radius, depth, cap, axis), `add.cone`, `add.uvSphere`, `add.quadSphere`, `add.torus`, `add.circle` (a loose ring to extrude or fill), `add.face [p0, p1, p2, ...]` (one face through given corners, as F makes in Blender: cards and plates), `add.faces map(range(8), k => side(k))` (many, computed), `add.loft [outline0, outline1, ...]` (the surface through outlines one after the other: a tower drawn in story by story, a tube, a hull; an outline of one point closes it to a tip, a pointed roof; `cap: 'ngon'` closes its ends, `capStart:` or `capEnd:` one of them) |
 | `loopCut x: [..]` / `y:` / `z:` | cut every quad ring crossing those planes, exactly on them. `near:` picks one ring, `selected: true` cuts only the selected parts. `loopCut near: p, cuts: 3` spaces cuts evenly. |
 | `extrude d` | selected faces along their region normal. `mode: 'individual'` per face, `mode: 'normals'` keeps an even thickness. `extrude [x, y, z]` extrudes by a vector (also border or loose edges). |
 | `inset t, depth:` | inner faces stay selected, their picture and paint in place. `individual: true` insets each face separately. |
@@ -183,7 +183,7 @@ object 'low'                                             # switch back
 | `uv.box`, `uv.planar`, `uv.cylinder` | world-space projections, one repeat per `tile` meters: for tiling textures |
 | `uv.unwrap angle: 45, margin: 2` | cut the faces into flat charts and pack them without overlap: the layout for a bake |
 | `uv.mirror 'x'` | the selected faces take the UVs of their mirror images, so both halves share texels |
-| `uv.pack`, `uv.move`, `uv.scale`, `uv.rotate` | repack islands (mirrored and copied ones stay shared), or nudge UVs. `uv.move pixels: [-1, 0], where: p => p.x == 191` moves only the corners there on the texture |
+| `uv.pack`, `uv.move`, `uv.scale`, `uv.rotate` | repack islands (mirrored and copied ones stay shared), or nudge UVs. `uv.move pixels: [-1, 0], where: p => p.x == 191` moves only the corners there on the texture. `uv.rotate 90, individual: true` turns every face's picture in place (`pivot: 'bounds'` all of them as one); without either they turn about the page's corner |
 | `uv.snap` | UVs to whole pixels of the texture (`pixels: 8` to every eighth), after a cut or a poke put a corner between them |
 | `bake 'wallTile', from: 'high'` | render object `high` onto the selected faces' UVs. `map: 'lit'` (default: sun, sky, ground, a floor and one bounce), `'albedo'`, `'ao'`, `'normal'`, and from the source's materials `'roughness'`, `'metallic'`, `'emission'`, `'opacity'`, `'height'` (offset from the low surface plus the material's height, written over `range: [lo, hi]` m); `sun:`, `cage:` and `reach:` (how far from the low surface rays look for the high one) |
 

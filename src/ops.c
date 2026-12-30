@@ -39,7 +39,8 @@ static const opdef OPS[] = {
     {"add.face", op_add_face, 0, "one face through the given corners", {{"corners", T_POINTS, PR, 0}, PLACE}},
     {"add.faces", op_add_faces, 0, "a face for each list of corners", {{"faces", T_FACES, PR, 0}, PLACE}},
     {"add.loft", op_add_loft, 0, "a surface through outlines, one after the other; an outline of one point closes it to a tip",
-        {{"outlines", T_FACES, PR, 0}, {"closed", T_BOOL, 0, 0}, PLACE}},
+        {{"outlines", T_FACES, PR, 0}, {"closed", T_BOOL, 0, 0}, {"cap", T_ENUM, 0, CAPS}, {"capStart", T_ENUM, 0, CAPS},
+        {"capEnd", T_ENUM, 0, CAPS}, PLACE}},
     {"add.grid", op_add_grid, 0, "a grid of quads facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, {"divisions", T_INT_OR_VEC2, 0, 0}, PLACE}},
     {"add.cube", op_add_cube, 0, "a box", {{"size", T_NUM_OR_VEC3, 0, 0}, {"divisions", T_INT_OR_VEC3, 0, 0}, PLACE}},
     {"add.cylinder", op_add_cylinder, 0, "a cylinder", {{"segments", T_INT, 0, 0}, {"radius", T_NUM, 0, 0}, {"depth", T_NUM, 0, 0},
@@ -176,8 +177,10 @@ static const opdef OPS[] = {
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.snap", op_uv_snap, 0, "snap UVs to the texture's pixels", {{"pixels", T_NUM, 0, 0}, {"round", T_ENUM, 0, "nearest|down"}}},
     {"uv.move", op_uv_move, 0, "move UVs, all or those a rule picks by where they are", {{"offset", T_VEC2, POS, 0}, {"pixels", T_VEC2, 0, 0}, {"where", T_PRED, 0, 0}}},
-    {"uv.scale", op_uv_scale, 0, "scale UVs about the origin", {{"factor", T_NUM_OR_VEC2, PR, 0}}},
-    {"uv.rotate", op_uv_rotate, 0, "rotate UVs about the origin (clockwise in the image)", {{"degrees", T_NUM, PR, 0}}},
+    {"uv.scale", op_uv_scale, 0, "scale UVs, about the origin or their middle", {{"factor", T_NUM_OR_VEC2, PR, 0},
+        {"pivot", T_ENUM, 0, "origin|bounds"}, {"individual", T_BOOL, 0, 0}}},
+    {"uv.rotate", op_uv_rotate, 0, "rotate UVs (clockwise in the image), about the origin or their middle", {{"degrees", T_NUM, PR, 0},
+        {"pivot", T_ENUM, 0, "origin|bounds"}, {"individual", T_BOOL, 0, 0}}},
 
     /* ---------------------------------------------------------------- baking */
     {"bake", op_bake, 0, "render an object onto the selected faces' UVs, into a texture", {{"texture", T_STR, PR, 0}, {"from", T_STR, REQ, 0},

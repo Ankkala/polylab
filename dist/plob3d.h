@@ -6176,7 +6176,8 @@ static const opdef OPS[] = {
     {"add.face", op_add_face, 0, "one face through the given corners", {{"corners", T_POINTS, PR, 0}, PLACE}},
     {"add.faces", op_add_faces, 0, "a face for each list of corners", {{"faces", T_FACES, PR, 0}, PLACE}},
     {"add.loft", op_add_loft, 0, "a surface through outlines, one after the other; an outline of one point closes it to a tip",
-        {{"outlines", T_FACES, PR, 0}, {"closed", T_BOOL, 0, 0}, PLACE}},
+        {{"outlines", T_FACES, PR, 0}, {"closed", T_BOOL, 0, 0}, {"cap", T_ENUM, 0, CAPS}, {"capStart", T_ENUM, 0, CAPS},
+        {"capEnd", T_ENUM, 0, CAPS}, PLACE}},
     {"add.grid", op_add_grid, 0, "a grid of quads facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, {"divisions", T_INT_OR_VEC2, 0, 0}, PLACE}},
     {"add.cube", op_add_cube, 0, "a box", {{"size", T_NUM_OR_VEC3, 0, 0}, {"divisions", T_INT_OR_VEC3, 0, 0}, PLACE}},
     {"add.cylinder", op_add_cylinder, 0, "a cylinder", {{"segments", T_INT, 0, 0}, {"radius", T_NUM, 0, 0}, {"depth", T_NUM, 0, 0},
@@ -6313,8 +6314,10 @@ static const opdef OPS[] = {
     {"uv.mirror", op_uv_mirror, 0, "take UVs from the mirror-image faces (share texture space)", {{"axis", T_AXIS, POS, 0}, {"at", T_NUM, 0, 0}}},
     {"uv.snap", op_uv_snap, 0, "snap UVs to the texture's pixels", {{"pixels", T_NUM, 0, 0}, {"round", T_ENUM, 0, "nearest|down"}}},
     {"uv.move", op_uv_move, 0, "move UVs, all or those a rule picks by where they are", {{"offset", T_VEC2, POS, 0}, {"pixels", T_VEC2, 0, 0}, {"where", T_PRED, 0, 0}}},
-    {"uv.scale", op_uv_scale, 0, "scale UVs about the origin", {{"factor", T_NUM_OR_VEC2, PR, 0}}},
-    {"uv.rotate", op_uv_rotate, 0, "rotate UVs about the origin (clockwise in the image)", {{"degrees", T_NUM, PR, 0}}},
+    {"uv.scale", op_uv_scale, 0, "scale UVs, about the origin or their middle", {{"factor", T_NUM_OR_VEC2, PR, 0},
+        {"pivot", T_ENUM, 0, "origin|bounds"}, {"individual", T_BOOL, 0, 0}}},
+    {"uv.rotate", op_uv_rotate, 0, "rotate UVs (clockwise in the image), about the origin or their middle", {{"degrees", T_NUM, PR, 0},
+        {"pivot", T_ENUM, 0, "origin|bounds"}, {"individual", T_BOOL, 0, 0}}},
 
     /* ---------------------------------------------------------------- baking */
     {"bake", op_bake, 0, "render an object onto the selected faces' UVs, into a texture", {{"texture", T_STR, PR, 0}, {"from", T_STR, REQ, 0},
@@ -10942,11 +10945,26 @@ void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* The surface between outlines of as many points each, the quads between one and the next; an outline
  * of one point is a tip, triangles. */
+static void cap(pl_ctx *c, const char *kind, int r0, int n, int top, int center);
+
+/* the vertex a 'fan' cap goes round: the middle of the outline's n points from r0 on */
+static int outline_middle(mesh *m, int r0, int n) {
+    v3 p = V3(0, 0, 0);
+    int i;
+    for (i = 0; i < n; i++) p = v3_add(p, m->co[r0 + i]);
+    return mesh_add_vert(m, V3(p.x / n, p.y / n, p.z / n));
+}
+
 void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     const value *rings = opt(c, "outlines");
-    int v0 = m->nv, f0 = m->nf, closed = opt_bool(c, "closed", 1), nr = rings->u.l->n, n = 1, i, k, at;
+    int v0 = m->nv, f0 = m->nf, closed = opt_bool(c, "closed", 1), nr = rings->u.l->n, n = 1, i, k, at, mid[2];
+    const char *all = opt_str(c, "cap", "none"), *ends[2];
+    ends[0] = opt_str(c, "capStart", all);
+    ends[1] = opt_str(c, "capEnd", all);
     if (nr < 2) pl_fail(c, "arguments", "add.loft takes at least two outlines");
+    if (!closed && (strcmp(ends[0], "none") != 0 || strcmp(ends[1], "none") != 0))
+        pl_fail(c, "arguments", "add.loft: a strip (closed: false) has no ends to cap");
     for (i = 0; i < nr; i++) {
         int p = rings->u.l->items[i].u.l->n;
         if (p == 1) {
@@ -10959,6 +10977,10 @@ void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g) {
     if (n < (closed ? 3 : 2)) pl_fail(c, "arguments", "add.loft: an outline needs at least %d points", closed ? 3 : 2);
     for (i = 0; i < nr; i++)
         for (k = 0; k < rings->u.l->items[i].u.l->n; k++) mesh_add_vert(m, av_vec3(&rings->u.l->items[i].u.l->items[k]));
+    if (rings->u.l->items[0].u.l->n == 1) ends[0] = "none"; /* a tip is closed */
+    if (rings->u.l->items[nr - 1].u.l->n == 1) ends[1] = "none";
+    at = m->nv - n;
+    for (i = 0; i < 2; i++) mid[i] = strcmp(ends[i], "fan") != 0 ? -1 : outline_middle(m, i ? at : v0, n);
     for (i = 0, at = v0; i + 1 < nr; i++) {
         int p = rings->u.l->items[i].u.l->n, q = rings->u.l->items[i + 1].u.l->n, next = at + p;
         for (k = 0; k < (closed ? n : n - 1); k++) {
@@ -10978,6 +11000,8 @@ void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g) {
         }
         at = next;
     }
+    cap(c, ends[0], v0, n, 0, mid[0]);
+    cap(c, ends[1], at, n, 1, mid[1]);
     finish(c, v0, f0, m->nw);
 }
 
@@ -15732,31 +15756,46 @@ void op_uv_move(pl_ctx *c, const value *a, const uint8_t *g) {
     }
 }
 
+/* uv.scale and uv.rotate: every corner's (u, v) becomes (u, v) times the matrix, about the image's top-left
+ * corner, or with pivot 'bounds' about the middle of the faces' UV bounds, each face's own with individual */
+static void uv_turn(pl_ctx *c, ivec fs, double muu, double muv, double mvu, double mvv) {
+    mesh *m = &c->m;
+    int own = opt_bool(c, "individual", 0), about = !strcmp(opt_str(c, "pivot", own ? "bounds" : "origin"), "bounds"), i, k, j, i1;
+    if (own && !about) pl_fail(c, "arguments", "individual: turns each face about its own middle");
+    for (i = 0; i < fs.n; i = i1) {
+        double lo[2], hi[2], mid[2];
+        i1 = own ? i + 1 : fs.n;
+        for (j = i; j < i1 && about; j++)
+            for (k = 0; k < 2 * m->fn[fs.a[j]]; k++) {
+                double x = m->cuv[2 * m->fc[fs.a[j]] + k];
+                if ((j == i && k < 2) || x < lo[k % 2]) lo[k % 2] = x;
+                if ((j == i && k < 2) || x > hi[k % 2]) hi[k % 2] = x;
+            }
+        for (k = 0; k < 2 && about; k++) mid[k] = (lo[k] + hi[k]) * 0.5;
+        for (j = i; j < i1; j++)
+            for (k = 0; k < m->fn[fs.a[j]]; k++) {
+                double *uv = &m->cuv[2 * (m->fc[fs.a[j]] + k)], u = about ? uv[0] - mid[0] : uv[0], v = about ? uv[1] - mid[1] : uv[1];
+                uv[0] = muv == 0 ? u * muu : u * muu + v * muv; /* a scale stays one product: 0 keeps its sign */
+                uv[1] = mvu == 0 ? v * mvv : u * mvu + v * mvv;
+                if (about) {
+                    uv[0] += mid[0];
+                    uv[1] += mid[1];
+                }
+            }
+    }
+}
+
 void op_uv_scale(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = uv_faces(c, "uv.scale");
     v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1));
-    int i, k;
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            c->m.cuv[2 * ci] *= s.x;
-            c->m.cuv[2 * ci + 1] *= s.y;
-        }
+    uv_turn(c, fs, s.x, 0, 0, s.y);
 }
 
 void op_uv_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = uv_faces(c, "uv.rotate");
     double s, co;
-    int i, k;
     dm_sincosd(opt_num(c, "degrees", 0), &s, &co);
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            double u = c->m.cuv[2 * ci], v = c->m.cuv[2 * ci + 1];
-            /* clockwise as seen in the image (v points down) */
-            c->m.cuv[2 * ci] = u * co - v * s;
-            c->m.cuv[2 * ci + 1] = u * s + v * co;
-        }
+    uv_turn(c, fs, co, -s, s, co); /* clockwise as seen in the image (v points down) */
 }
 
 /* uv.snap (spec/operations.md): UVs to a grid of the texture's pixels. The 1e-9 makes what is half (or

@@ -283,31 +283,46 @@ void op_uv_move(pl_ctx *c, const value *a, const uint8_t *g) {
     }
 }
 
+/* uv.scale and uv.rotate: every corner's (u, v) becomes (u, v) times the matrix, about the image's top-left
+ * corner, or with pivot 'bounds' about the middle of the faces' UV bounds, each face's own with individual */
+static void uv_turn(pl_ctx *c, ivec fs, double muu, double muv, double mvu, double mvv) {
+    mesh *m = &c->m;
+    int own = opt_bool(c, "individual", 0), about = !strcmp(opt_str(c, "pivot", own ? "bounds" : "origin"), "bounds"), i, k, j, i1;
+    if (own && !about) pl_fail(c, "arguments", "individual: turns each face about its own middle");
+    for (i = 0; i < fs.n; i = i1) {
+        double lo[2], hi[2], mid[2];
+        i1 = own ? i + 1 : fs.n;
+        for (j = i; j < i1 && about; j++)
+            for (k = 0; k < 2 * m->fn[fs.a[j]]; k++) {
+                double x = m->cuv[2 * m->fc[fs.a[j]] + k];
+                if ((j == i && k < 2) || x < lo[k % 2]) lo[k % 2] = x;
+                if ((j == i && k < 2) || x > hi[k % 2]) hi[k % 2] = x;
+            }
+        for (k = 0; k < 2 && about; k++) mid[k] = (lo[k] + hi[k]) * 0.5;
+        for (j = i; j < i1; j++)
+            for (k = 0; k < m->fn[fs.a[j]]; k++) {
+                double *uv = &m->cuv[2 * (m->fc[fs.a[j]] + k)], u = about ? uv[0] - mid[0] : uv[0], v = about ? uv[1] - mid[1] : uv[1];
+                uv[0] = muv == 0 ? u * muu : u * muu + v * muv; /* a scale stays one product: 0 keeps its sign */
+                uv[1] = mvu == 0 ? v * mvv : u * mvu + v * mvv;
+                if (about) {
+                    uv[0] += mid[0];
+                    uv[1] += mid[1];
+                }
+            }
+    }
+}
+
 void op_uv_scale(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = uv_faces(c, "uv.scale");
     v3 s = opt_num_or_vec(c, "factor", V3(1, 1, 1));
-    int i, k;
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            c->m.cuv[2 * ci] *= s.x;
-            c->m.cuv[2 * ci + 1] *= s.y;
-        }
+    uv_turn(c, fs, s.x, 0, 0, s.y);
 }
 
 void op_uv_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
     ivec fs = uv_faces(c, "uv.rotate");
     double s, co;
-    int i, k;
     dm_sincosd(opt_num(c, "degrees", 0), &s, &co);
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < c->m.fn[fs.a[i]]; k++) {
-            int ci = c->m.fc[fs.a[i]] + k;
-            double u = c->m.cuv[2 * ci], v = c->m.cuv[2 * ci + 1];
-            /* clockwise as seen in the image (v points down) */
-            c->m.cuv[2 * ci] = u * co - v * s;
-            c->m.cuv[2 * ci + 1] = u * s + v * co;
-        }
+    uv_turn(c, fs, co, -s, s, co); /* clockwise as seen in the image (v points down) */
 }
 
 /* uv.snap (spec/operations.md): UVs to a grid of the texture's pixels. The 1e-9 makes what is half (or

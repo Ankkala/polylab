@@ -630,7 +630,8 @@ fails for any x that is not greater than 0.
 ### 4.2 Caps
 
 **Cap(kind, r0, n, top, c)** closes the ring of vertices `r0 … r0+n-1`, which runs
-counter-clockwise about the local +Z. A top cap faces +Z, a bottom cap -Z. Let
+counter-clockwise about the local +Z (of a loft, seen from the end it goes to). A top cap faces +Z, a bottom cap
+-Z. Let
 `order[i] = r0 + i` for a top cap and `r0 + (n - i) mod n` for a bottom cap (reversed, keeping
 the first vertex first). Faces have no template.
 
@@ -686,12 +687,14 @@ Fails with `arguments` if one has fewer than 3 or more than 1000 points.
 
 ### add.loft
 
-`add.loft outlines, closed:, at:, rotate:, tag:, material:`
+`add.loft outlines, closed:, cap:, capStart:, capEnd:, at:, rotate:, tag:, material:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | outlines | list of outlines (lists of points) | | pos, req |
 | closed | boolean | true | |
+| cap | cap kind | `'none'` | |
+| capStart, capEnd | cap kind | value of cap | |
 
 A surface through outlines, one after the other, as other modelers' *loft* makes: a tower's walls from the
 ground up, a tube, a hull through its cross-sections. Each outline has the same number n of points, the
@@ -703,8 +706,13 @@ Vertices: the points of every outline in order. Faces, for each outline and the 
 k = 0 … n-1 (n-2 with closed false), k' = (k + 1) mod n: with a the vertices of the outline, b those of
 the next, `[a_k, a_k', b_k', b_k]`; to a tip b `[a_k, a_k', b]`; from a tip a `[a, b_k', b_k]`. They face
 outward when the outlines run counter-clockwise seen from the end the surface goes to: an outline drawn
-counter-clockwise seen from above, then higher ones, are an extrusion's sides, in the same order. The
-ends are open.
+counter-clockwise seen from above, then higher ones, are an extrusion's sides, in the same order.
+
+The ends are open unless they are capped, the first outline's by capStart and the last one's by capEnd (4.2):
+an end that is a tip gets no cap. Fails with `arguments` for a cap other than `'none'` with closed false. For
+each end with a `fan` cap, start first, the center vertex `mean(…)` of its outline's points is appended after
+the outlines' vertices. After the faces above, Cap(capStart, the first outline's first vertex, n, bottom) and
+then Cap(capEnd, the last outline's first vertex, n, top) add theirs, both facing out.
 
 ### add.grid
 
@@ -2708,7 +2716,7 @@ it). With `fan: true` the faces of L get *fan* too, and with mirror editing on t
 
 ### uv.move, uv.scale, uv.rotate
 
-`uv.move offset, pixels:, where:`, `uv.scale factor`, `uv.rotate degrees`
+`uv.move offset, pixels:, where:`, `uv.scale factor, pivot:, individual:`, `uv.rotate degrees, pivot:, individual:`
 
 | op | parameter | type | flags |
 | --- | --- | --- | --- |
@@ -2717,6 +2725,8 @@ it). With `fan: true` the faces of L get *fan* too, and with mirror editing on t
 | uv.move | where | predicate (texels) | |
 | uv.scale | factor | number or [su, sv] | pos, req |
 | uv.rotate | degrees | number | pos, req |
+| uv.scale, uv.rotate | pivot | one of `'origin' \| 'bounds'` (default `'origin'`) | |
+| uv.scale, uv.rotate | individual | boolean (default false) | |
 
 Every corner (u, v) of the faces of L, which must have UVs, becomes:
 
@@ -2728,6 +2738,12 @@ Every corner (u, v) of the faces of L, which must have UVs, becomes:
 - **uv.scale**: `(u * su, v * sv)`, about the origin, the image's top-left corner (a number is both);
 - **uv.rotate**: with `(s, c) = sincosd(degrees)`, `(u * c - v * s, u * s + v * c)`: about the origin
   too, clockwise as the image is seen.
+
+With pivot `'bounds'` these two are about the middle of the UV bounds of the faces of L, `((lo_u + hi_u) * 0.5,
+(lo_v + hi_v) * 0.5)`: it is subtracted from (u, v) before and added after. With individual true (an
+`arguments` error with an explicit pivot `'origin'`) each face is about the middle of its own bounds: a box's
+faces that all show one picture each turn it in place, `uv.rotate 90, individual: true`. The turn is in UV
+units, so a quarter turn on a texture that isn't square also stretches the picture.
 
 ### uv.snap
 

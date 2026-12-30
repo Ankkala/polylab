@@ -671,8 +671,19 @@ static void test_loft(void) {
         {"a pointed roof", RINGS "add.loft [ring(0), [[0, 0, 2]]]\n", RINGS "add.faces map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], [0, 0, 2]])\n", 6, 5},
         {"a spindle", RINGS "add.loft [[[0, 0, -1]], ring(0), [[0, 0, 2]]]\n",
          RINGS "add.faces concat(map(range(5), k => [[0, 0, -1], ring(0)[(k + 1) % 5], ring(0)[k]]), map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], [0, 0, 2]]))\n", 7, 10},
+        {"capped ends", RINGS "add.loft [ring(0), ring(1), ring(3)], cap: 'ngon'\n",
+         RINGS "add.faces concat(map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], ring(1)[(k + 1) % 5], ring(1)[k]]), map(range(5), k => [ring(1)[k], "
+               "ring(1)[(k + 1) % 5], ring(3)[(k + 1) % 5], ring(3)[k]]), [map([0, 4, 3, 2, 1], k => ring(0)[k]), ring(3)])\n", 15, 12},
+        {"a capped foot under a tip", RINGS "add.loft [ring(0), [[0, 0, 2]]], cap: 'ngon'\n",
+         RINGS "add.faces concat(map(range(5), k => [ring(0)[k], ring(0)[(k + 1) % 5], [0, 0, 2]]), [map([0, 4, 3, 2, 1], k => ring(0)[k])])\n", 6, 6},
         {"an open strip", "plob3d 0.1\nadd.loft [[[0, 0, 0], [1, 0, 0], [2, 0, 1]], [[0, 1, 0], [1, 1, 0], [2, 1, 1]]], closed: false\n",
          "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], [[1, 0, 0], [2, 0, 1], [2, 1, 1], [1, 1, 0]]]\n", 6, 2},
+        {"uv.rotate about the middle", "plob3d 0.1\nadd.plane\nuv.reset uv: [0.25, 0.5, 0.75, 0.25]\nuv.rotate 180, pivot: 'bounds'\n",
+         "plob3d 0.1\nadd.plane\nuv.reset uv: [0.75, 0.25, 0.25, 0.5]\n", 4, 1},
+        {"uv.rotate of each face", "plob3d 0.1\nadd.cube\nuv.reset uv: [0, 0.5, 0.5, 0]\nuv.rotate 90, individual: true\n",
+         "plob3d 0.1\nadd.cube\nuv.reset uv: [[0, 0], [0, 0.5], [0.5, 0.5], [0.5, 0]]\n", 8, 6},
+        {"uv.scale about the middle", "plob3d 0.1\nadd.plane\nuv.reset uv: [0.25, 0.5, 0.75, 0]\nuv.scale [-1, 0.5], pivot: 'bounds'\n",
+         "plob3d 0.1\nadd.plane\nuv.reset uv: [0.75, 0.375, 0.25, 0.125]\n", 4, 1},
         {"rectangles", "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], [[1, 0, 0], [2, 0, 0], [2, 0, 1], [1, 0, 1]]]\nuv.reset uv: [[0, 1, 0.5, 0], [[1, 1], [0, 1], [0, 0], [1, 0]]], fan: true\n",
          "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], [[1, 0, 0], [2, 0, 0], [2, 0, 1], [1, 0, 1]]]\nuv.reset uv: [[[0, 1], [0.5, 1], [0.5, 0], [0, 0]], [1, 1, 0, 0]], fan: true\n", 8, 2},
         {"one rectangle for all", "plob3d 0.1\nadd.cube\nuv.reset uv: [0, 0, 1, 1]\n", "plob3d 0.1\nadd.cube\nuv.reset uv: [[0, 0], [1, 0], [1, 1], [0, 1]]\n", 8, 6},
@@ -707,6 +718,10 @@ static void test_loft(void) {
     expect_error("add.loft of outlines that don't match", RINGS "add.loft [ring(0), [[0, 0, 1], [1, 0, 1], [0, 1, 1]]]\n", "arguments", 3);
     expect_error("add.loft from tip to tip", "plob3d 0.1\nadd.loft [[[0, 0, 0]], [[0, 0, 1]]]\n", "arguments", 2);
     expect_error("add.loft of lines, closed", "plob3d 0.1\nadd.loft [[[0, 0, 0], [1, 0, 0]], [[0, 0, 1], [1, 0, 1]]]\n", "arguments", 2);
+    expect_error("uv.rotate about each middle and the origin", "plob3d 0.1\nadd.plane\nuv.reset uv: [0, 0, 1, 1]\nuv.rotate 90, pivot: 'origin', individual: true\n",
+                 "arguments", 4);
+    expect_error("add.loft of a strip with caps", "plob3d 0.1\nadd.loft [[[0, 0, 0], [1, 0, 0]], [[0, 0, 1], [1, 0, 1]]], closed: false, capEnd: 'ngon'\n", "arguments", 2);
+    expect_ok("add.loft with a fan at one end", RINGS "add.loft [ring(0), ring(1)], capEnd: 'fan'\nexpect closed: false\n", 11, 10);
     expect_error("add.loft of a line of points", "plob3d 0.1\nadd.loft [[0, 0, 0], [1, 0, 0], [1, 1, 0]]\n", "type", 2);
     expect_error("uv.reset of three numbers", "plob3d 0.1\nadd.plane\nuv.reset uv: [0, 0, 1]\n", "type", 3);
 #undef RINGS

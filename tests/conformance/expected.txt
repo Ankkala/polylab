@@ -22,6 +22,7 @@ eef52aa635c97e2a  tests/conformance/knifecross.plob
 37f3c999dddee8c3  tests/conformance/knifeover.plob
 dd86d65d906c2329  tests/conformance/language.plob
 d6c61f7ad228de94  tests/conformance/loft.plob
+e5f80cd137b016e1  tests/conformance/loftcaps.plob
 bbc13b096df97fa3  tests/conformance/loopcut.plob
 5734126cdf59b4e6  tests/conformance/markerprops.plob
 9d41690c97d46468  tests/conformance/matbake.plob
