@@ -1079,7 +1079,7 @@ mirrored (6.2).
 
 ### 6.1 Falloff
 
-`move`, `align` and `moveTo` take `near` (points): they work on the vertices nearest each point (2.18,
+`move`, `align` and `moveTo` take `near` (points), and `drag` the first points of its lines: they work on the vertices nearest each point (2.18,
 NearestAll of one point at a time) instead of the selected ones, of all vertices, or of the selected ones when
 the selection kind is *vert* and it isn't empty. V is then those vertices, and a list has a value for each
 point, in the points' order: how one drags a few points of a shape to where they go. Fails with `arguments` if
@@ -1108,7 +1108,7 @@ smallest `dist(P(u), P(v))` over v in V (in order, replaced only by a strictly s
 While mirror editing is on (`symmetry a, at: c`, section 3), an edit of one side of a mesh that
 is symmetric across the plane `a = c` is made on both sides, the way a modeler's mirror editing
 works. This covers the operations that only move vertices (`move`, `scale`, `rotate`, `align`,
-`snap`, `moveTo`, `push`, `randomize`, `circularize`, `twist`, `taper`, `bend`):
+`snap`, `moveTo`, `drag`, `push`, `randomize`, `circularize`, `twist`, `taper`, `bend`):
 
 1. Before the operation, every vertex v gets its **twin**: its mirror twin across `a = c` (2.22),
    or none.
@@ -1236,6 +1236,18 @@ pivot point of V (2.15), `d = t - c`. Each vertex of V: `P(v) = P(v) + d`.
 With `each`, every vertex of V goes to a point of its own, in ascending order (the order they were
 made): the k-th vertex to the k-th point; with `near`, the vertices at its k-th point go there. A shape laid out and mapped flat, then pulled into place.
 Fails with `arguments` if there are more or fewer points than vertices in V, or with a pivot.
+
+### drag
+
+`drag lines`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| lines | line or lines | – | pos, req |
+
+Pulls corners to other places, as with the mouse in an editor: each line `[p, q]` takes the vertices at p to q.
+`drag [[p1, q1], [p2, q2]]` is `moveTo near: [p1, p2], each: [q1, q2]`, with each corner beside the place it goes
+to. Fails with `arguments` if a line has other than two points.
 
 ### push
 

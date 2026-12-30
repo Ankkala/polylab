@@ -77,6 +77,7 @@ PLOB_INTERNAL void op_rotate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_align(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_snap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_move_to(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_drag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_push(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_randomize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_extrude(pl_ctx *c, const value *a, const uint8_t *g);

@@ -1508,6 +1508,7 @@ PLOB_INTERNAL void op_rotate(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_align(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_snap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_move_to(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_drag(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_push(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_randomize(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_extrude(pl_ctx *c, const value *a, const uint8_t *g);
@@ -6216,6 +6217,7 @@ static const opdef OPS[] = {
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}, {"round", T_ENUM, 0, "nearest|zero"}}},
     {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point, or each vertex to a point of its own",
         {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}, {"near", T_POINTS, 0, 0}}},
+    {"drag", op_drag, 0, "pull corners to other places, each from where it is to where it goes", {{"lines", T_LINES, PR, 0}}},
     {"push", op_push, 0, "move selected vertices along their normals", {{"distance", T_NUM, PR, 0}}},
     {"randomize", op_randomize, 0, "jitter selected vertices (seeded)", {{"amount", T_NUM, PR, 0}, {"seed", T_INT, 0, 0}, {"normal", T_BOOL, 0, 0}}},
 
@@ -6783,7 +6785,7 @@ static void canonicalize(pl_ctx *c) {
 
 /* The operations that only move vertices: mirror editing (`symmetry`) applies to them. */
 static int moves_vertices(const char *op) {
-    static const char *const names[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "push", "randomize",
+    static const char *const names[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "drag", "push", "randomize",
                                         "circularize", "twist", "taper", "bend"};
     size_t i;
     for (i = 0; i < sizeof names / sizeof names[0]; i++)
@@ -6805,7 +6807,7 @@ static void uvl_restore(pl_ctx *c) {
 /* Steps that neither make nor remove elements leave the groups of the one before that did
  * (spec/model.md, "Running a step"). */
 static int keeps_groups(const char *name) {
-    static const char *const keep[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "push", "randomize", "twist", "taper", "bend",
+    static const char *const keep[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "drag", "push", "randomize", "twist", "taper", "bend",
                                        "tag", "untag", "paint", "smooth", "flat", "fan", "markSharp", "markSeam", "crease", "symmetry",
                                        "marker", "cursorTo", "cursorToSelected", "texture", "expect", "allow", "seed"};
     size_t i;
@@ -12523,6 +12525,26 @@ void op_move_to(pl_ctx *c, const value *a, const uint8_t *g) {
     }
     d = v3_sub(t->k == V_STR ? c->cursor : av_vec3(t), sel_pivot_point(c, opt_str(c, "pivot", "median"), vs.a, vs.n));
     for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = v3_add(m->co[vs.a[i]], d);
+}
+
+/* drag [[p, q], ...]: the vertices at each p to its q, as moveTo near: the p's, each: the q's */
+void op_drag(pl_ctx *c, const value *a, const uint8_t *g) {
+    const vlist *lines = opt(c, "lines")->u.l;
+    value near;
+    ivec vs, of;
+    int i;
+    memset(&near, 0, sizeof near);
+    near.k = V_LIST;
+    near.u.l = PL_NEW(&c->scratch, vlist, 1);
+    near.u.l->n = lines->n;
+    near.u.l->items = PL_NEW(&c->scratch, value, lines->n);
+    for (i = 0; i < lines->n; i++) {
+        const vlist *line = lines->items[i].u.l;
+        if (line->n != 2) pl_fail(c, "arguments", "drag: each corner has two points, where it is and where it goes; line %d has %d", i + 1, line->n);
+        near.u.l->items[i] = line->items[0];
+    }
+    vs = pl_verts_near(c, "drag", &near, &of);
+    for (i = 0; i < vs.n; i++) c->m.co[vs.a[i]] = av_vec3(&lines->items[of.a[i]].u.l->items[1]);
 }
 
 /* Vertex normal: the normalized sum of the unit normals of its faces, in face order. */

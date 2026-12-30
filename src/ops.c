@@ -82,6 +82,7 @@ static const opdef OPS[] = {
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}, {"round", T_ENUM, 0, "nearest|zero"}}},
     {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point, or each vertex to a point of its own",
         {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}, {"near", T_POINTS, 0, 0}}},
+    {"drag", op_drag, 0, "pull corners to other places, each from where it is to where it goes", {{"lines", T_LINES, PR, 0}}},
     {"push", op_push, 0, "move selected vertices along their normals", {{"distance", T_NUM, PR, 0}}},
     {"randomize", op_randomize, 0, "jitter selected vertices (seeded)", {{"amount", T_NUM, PR, 0}, {"seed", T_INT, 0, 0}, {"normal", T_BOOL, 0, 0}}},
 

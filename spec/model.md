@@ -151,8 +151,8 @@ Loading parses the file, evaluates every `let` and argument, and checks the type
 statements are the **steps**, numbered from 1 in file order. Step *k* runs as follows:
 
 1. **Groups** are cleared, unless the operation neither makes nor removes elements: a selection
-   (`select.*`), a transform (`move`, `scale`, `rotate`, `align`, `snap`, `moveTo`, `push`, `randomize`,
-   `twist`, `taper`, `bend`), an attribute (`tag`, `untag`, `paint`, `smooth`, `flat`, `fan`, `markSharp`,
+   (`select.*`), a transform (`move`, `scale`, `rotate`, `align`, `snap`, `moveTo`, `drag`, `push`,
+   `randomize`, `twist`, `taper`, `bend`), an attribute (`tag`, `untag`, `paint`, `smooth`, `flat`, `fan`, `markSharp`,
    `markSeam`, `crease`, every `material` and `uv` operation) or a setting (`symmetry`, `marker`,
    `cursorTo`, `cursorToSelected`, `texture`, `expect`, `allow`, `seed`). So `select.last` can read what an
    extrusion made after its top was scaled and its sides were mapped.

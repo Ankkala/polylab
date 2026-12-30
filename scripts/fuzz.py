@@ -48,7 +48,7 @@ OPS = [
     "array count: {n}, offset: {p}", "array count: {n}, rotate: {{ axis: 'z', degrees: {deg} }}", "solidify {fs}",
     "subsurf", "twist {deg}", "taper {fs}", "bend {deg}, toward: '+x'", "move {p}", "move {p}, falloff: 0.5",
     "scale {f}", "scale {s3}, pivot: 'individual'", "rotate '{dir}', {deg}", "rotate {p}, {deg}, pivot: 'bounds'",
-    "align {ax}: {v}", "push {f}", "randomize 0.05", "moveTo 'cursor'", "cursorToSelected", "smooth angle: 30",
+    "align {ax}: {v}", "push {f}", "randomize 0.05", "moveTo 'cursor'", "drag [{p}, {s3}]", "cursorToSelected", "smooth angle: 30",
     "flat", "markSharp", "crease", "material 'm{n}'", "tag 't{n}'", "uv.box", "uv.planar", "uv.cylinder",
     "bisect {ax}: {v}", "bisect {ax}: {v}, clear: 'inner'",
 ]

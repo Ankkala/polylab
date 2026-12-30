@@ -385,7 +385,7 @@ static void canonicalize(pl_ctx *c) {
 
 /* The operations that only move vertices: mirror editing (`symmetry`) applies to them. */
 static int moves_vertices(const char *op) {
-    static const char *const names[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "push", "randomize",
+    static const char *const names[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "drag", "push", "randomize",
                                         "circularize", "twist", "taper", "bend"};
     size_t i;
     for (i = 0; i < sizeof names / sizeof names[0]; i++)
@@ -407,7 +407,7 @@ static void uvl_restore(pl_ctx *c) {
 /* Steps that neither make nor remove elements leave the groups of the one before that did
  * (spec/model.md, "Running a step"). */
 static int keeps_groups(const char *name) {
-    static const char *const keep[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "push", "randomize", "twist", "taper", "bend",
+    static const char *const keep[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "drag", "push", "randomize", "twist", "taper", "bend",
                                        "tag", "untag", "paint", "smooth", "flat", "fan", "markSharp", "markSeam", "crease", "symmetry",
                                        "marker", "cursorTo", "cursorToSelected", "texture", "expect", "allow", "seed"};
     size_t i;
