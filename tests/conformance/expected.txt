@@ -41,7 +41,7 @@ f59d368aef62c74c  tests/conformance/shading.plob
 a5d546b663dddb84  tests/conformance/symmetry.plob
 0481459fafd4e8d5  tests/conformance/texturing.plob
 ad930b7aa8ef1185  tests/conformance/transform.plob
-73737577fffa7a1c  tests/conformance/uv.plob
+c574bfa83c175a40  tests/conformance/uv.plob
 3267ede0643ea100  tests/conformance/uvlayers.plob
 62125aefb752ac6c  models/car.plob
 df61404dbbaa8e10  models/chair.plob

@@ -2532,6 +2532,25 @@ new topology: faces split differently than the reference still match it.
    the polygon had where it comes from. With mirror editing on, the mirror faces do the same (see
    `fan`).
 
+### uv.corners
+
+`uv.corners at:, pixels:, uv:, tol:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| at | points | | req |
+| pixels | list of [x, y] | – | |
+| uv | list of [u, v] | – | |
+| tol | number (m) | 0.001 | |
+
+UVs for places on the surface, as when its points are moved one by one over the image in a UV editor: a
+roof of many slopes, or a heap of rubble, in one picture. Exactly one of `pixels` (pixel-edge coordinates
+in the texture of each face's material, which must have a declared size: `arguments`) and `uv` (normalized)
+has one for each point of `at` (`arguments` otherwise). For each face of L in order and each of its corners in
+order: the first point within tol of it in every coordinate gives the corner its UV. A corner at none keeps the
+one it has; the step fails with `uv-missing` if the face had none before it. The face gets *has-UV*. Fails with
+`arguments` if no corner was at a point.
+
 ### uv.reset
 
 `uv.reset pixels:, uv:, fan:`

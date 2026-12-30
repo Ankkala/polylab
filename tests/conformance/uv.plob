@@ -13,3 +13,8 @@ uv.rotate 90
 add.cylinder at: [9, 0, 0], cap: 'none'
 uv.cylinder
 uv.cylinder axis: 'z', center: [9, 0, 0], radius: 0.5
+# A roof of four slopes in one picture, a texel for each of its corners, and one of them moved.
+add.plane size: 2, at: [12, 0, 0], tag: 'roof'
+poke 0.5
+uv.corners at: [[11, -1, 0], [13, -1, 0], [13, 1, 0], [11, 1, 0], [12, 0, 0.5]], uv: [[0, 1], [0.9, 1], [1, 0.1], [0, 0], [0.4, 0.6]]
+uv.corners at: [12, 0, 0.5], uv: [[0.5, 0.5]]

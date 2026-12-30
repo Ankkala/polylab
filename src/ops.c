@@ -158,6 +158,8 @@ static const opdef OPS[] = {
         {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}, {"individual", T_BOOL, 0, 0}}},
     {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
         {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}, {"fan", T_BOOL, 0, 0}}},
+    {"uv.corners", op_uv_corners, 0, "UVs for points: every corner of the selected faces at one of them gets its",
+        {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0}, {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}}},
     {"uv.reset", op_uv_reset, 0, "every face shows the same picture, or each one of its own, corner by corner from its first corner",
         {{"pixels", T_OUTLINE_OR_LIST, 0, 0}, {"uv", T_OUTLINE_OR_LIST, 0, 0}, {"fan", T_BOOL, 0, 0}}},
     {"uv.unwrap", op_uv_unwrap, 0, "cut charts by angle and seams, project and pack them", {{"angle", T_NUM, 0, 0}, {"margin", T_NUM, 0, 0},

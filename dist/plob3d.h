@@ -1551,6 +1551,7 @@ PLOB_INTERNAL void op_object(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_instance(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_texture(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_uv_corners(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_snap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g);
@@ -6245,6 +6246,8 @@ static const opdef OPS[] = {
         {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}, {"individual", T_BOOL, 0, 0}}},
     {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
         {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}, {"fan", T_BOOL, 0, 0}}},
+    {"uv.corners", op_uv_corners, 0, "UVs for points: every corner of the selected faces at one of them gets its",
+        {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0}, {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}}},
     {"uv.reset", op_uv_reset, 0, "every face shows the same picture, or each one of its own, corner by corner from its first corner",
         {{"pixels", T_OUTLINE_OR_LIST, 0, 0}, {"uv", T_OUTLINE_OR_LIST, 0, 0}, {"fan", T_BOOL, 0, 0}}},
     {"uv.unwrap", op_uv_unwrap, 0, "cut charts by angle and seams, project and pack them", {{"angle", T_NUM, 0, 0}, {"margin", T_NUM, 0, 0},
@@ -15696,6 +15699,44 @@ void op_uv_unwrap(pl_ctx *c, const value *a, const uint8_t *g) {
     /* fresh projections: charts that happen to project alike are still separate charts */
     pack_islands(c, isl, n, r, tw, th, opt_num(c, "margin", 2), 1, 0);
     pl_set_group(c, "charts", K_FACE, fs.a, fs.n);
+}
+
+/* uv.corners: UVs for points, wherever the selected faces have a corner at one */
+void op_uv_corners(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    ivec fs = need_faces(c, "uv.corners");
+    const value *at = opt(c, "at"), *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list = px ? px : uvv;
+    double tol = opt_num(c, "tol", 0.001);
+    int n = at->u.l->n, i, k, j, hits = 0;
+    if (!px == !uvv) pl_fail(c, "arguments", "give the UVs as pixels: or as uv: (one of them)");
+    if (list->u.l->n != n) pl_fail(c, "arguments", "uv.corners needs as many UVs (%d) as points (%d)", list->u.l->n, n);
+    if (!(tol >= 0)) pl_fail(c, "arguments", "tol can't be negative");
+    for (i = 0; i < fs.n; i++) {
+        int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        double tw = 1, th = 1;
+        if (px) {
+            if (tx < 0 || !c->textures[tx].w)
+                pl_fail(c, "arguments", "pixels: needs the faces' material to have a texture with a declared size");
+            tw = c->textures[tx].w;
+            th = c->textures[tx].h;
+        }
+        for (k = 0; k < m->fn[f]; k++) {
+            v3 p = m->co[mesh_fv(m, f, k)];
+            for (j = 0; j < n; j++) {
+                v3 d = v3_sub(p, av_vec3(&at->u.l->items[j]));
+                if (dm_abs(d.x) <= tol && dm_abs(d.y) <= tol && dm_abs(d.z) <= tol) break;
+            }
+            if (j == n) {
+                if (m->fflags[f] & FF_HAS_UV) continue;
+                pl_fail(c, "uv-missing", "uv.corners: a face without UVs has a corner at none of the points: [%g, %g, %g]", p.x, p.y, p.z);
+            }
+            hits++;
+            m->cuv[2 * (m->fc[f] + k)] = list->u.l->items[j].u.l->items[0].u.n / tw;
+            m->cuv[2 * (m->fc[f] + k) + 1] = list->u.l->items[j].u.l->items[1].u.n / th;
+        }
+        m->fflags[f] |= FF_HAS_UV;
+    }
+    if (!hits) pl_fail(c, "arguments", "uv.corners: no selected face has a corner at any of the points");
 }
 
 /* ------------------------------------------------------------------ sharing by symmetry */

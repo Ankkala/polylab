@@ -750,6 +750,10 @@ static void test_each(void) {
          PAGE "add.faces [[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[2, 0, 0], [3, 0, 0], [3, 1, 0], [2, 1, 0]]], material: 'm'\n"
               "select.faces sides: 3\nuv.reset pixels: [[0, 0], [50, 0], [0, 25]], fan: true\n"
               "select.faces sides: 4\nuv.reset uv: [[0.1, 0.2], [0.2, 0.2], [0.2, 0.4], [0.1, 0.4]], fan: true\n" END},
+        {"uv.corners", PAGE "add.plane size: 2, material: 'm'\nuv.corners at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[1, 30], [20, 31], [22, 3], [0, 2]]\n" END,
+         PAGE "add.plane size: 2, material: 'm'\nuv.set at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[1, 30], [20, 31], [22, 3], [0, 2]]\n" END},
+        {"uv.corners of some", PAGE "add.plane size: 2, material: 'm'\nuv.fit pixels: [0, 0, 32, 32]\nuv.corners at: [1, -1, 0], pixels: [[20, 30]]\n" END,
+         PAGE "add.plane size: 2, material: 'm'\nuv.set at: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], pixels: [[0, 32], [20, 30], [32, 0], [0, 0]]\n" END},
         {"uv.fit individual", PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: [20, 10, 60, 40], individual: true\n" END,
          PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: map(range(4), k => [20, 10, 60, 40])\n" END},
         {"uv.fit mirrored", PAGE "add.plane material: 'm'\nuv.fit pixels: [60, 10, 20, 40]\n" END,
@@ -821,6 +825,8 @@ static void test_each(void) {
     expect_error("paint each out of range", "plob3d 0.1\nadd.plane\npaint each: [2]\n", "arguments", 3);
     expect_error("paint each of a string", "plob3d 0.1\nadd.plane\npaint each: ['red']\n", "type", 3);
     expect_error("uv.reset of too many", PAGE "add.plane material: 'm'\nuv.reset uv: [[[0, 0], [1, 0], [1, 1], [0, 1]], [[0, 0], [1, 0], [1, 1], [0, 1]]]\n", "arguments", 5);
+    expect_error("uv.corners without a corner's", PAGE "add.plane size: 2, material: 'm'\nuv.corners at: [1, -1, 0], pixels: [[20, 30]]\n", "uv-missing", 5);
+    expect_error("uv.corners of too few", PAGE "add.plane size: 2, material: 'm'\nuv.corners at: [[1, -1, 0], [1, 1, 0]], pixels: [[20, 30]]\n", "arguments", 5);
     expect_error("uv.fit of too few", PAGE "add.cube material: 'm'\nuv.fit rect: [[0, 0, 1, 1], [0, 0, 1, 1]]\n", "arguments", 5);
     expect_error("uv.fit on nothing", PAGE "add.plane material: 'm'\nuv.fit rect: [0.5, 0, 0.5, 1]\n", "arguments", 5);
     expect_error("moveTo nowhere", "plob3d 0.1\nadd.plane\nmoveTo pivot: 'origin'\n", "arguments", 3);

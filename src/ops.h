@@ -129,6 +129,7 @@ PLOB_INTERNAL void op_object(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_instance(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_texture(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_uv_corners(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_snap(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g);
