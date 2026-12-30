@@ -259,8 +259,8 @@ These are the commands you check textured work with.
   looping animation per material (`KHR_texture_transform`, `KHR_animation_pointer`), with the
   whole animation in the material's `extras.plob_uv_animation` (texture switches and shears only
   there); OBJ gets frame 0.
-- In **Polylab Studio**, `T` toggles textures and `O` shows or hides the other objects (ghosted).
-  Animated materials play.
+- In **Polylab Studio**, `T` toggles textures and `O` shows the other objects as they are, as
+  ghosts or not at all. Animated materials play.
   Textures reload when their files change, so a re-bake shows up by itself.
 
 ## Materials

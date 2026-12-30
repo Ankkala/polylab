@@ -515,17 +515,16 @@ static void texture_anim(plob_result *r, const plob_material *mt, const char *pa
     e->period = at;
 }
 
-/* The textures the faces use, one entry per texture and alpha mode (a cutout material reads the
- * image's transparency, an opaque one ignores it), and one per animated material; mtex[material]
- * = entry or -1. */
-static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, const char *path, int *mtex) {
-    int *seen, ntex = plob_result_texture_count(r), i;
-    uint8_t *used = (uint8_t *)xcalloc((size_t)m->nmaterials + 1, 1);
+/* The textures r's used materials show, added to s's: one entry per texture and alpha mode (a cutout
+ * material reads the image's transparency, an opaque one ignores it), and one per animated material;
+ * mtex[material] = entry or -1. */
+static void snapshot_textures(snapshot *s, plob_result *r, const uint8_t *used, const char *path, int *mtex) {
+    int *seen, ntex = plob_result_texture_count(r), nmat = plob_result_material_count(r), i;
     seen = (int *)xcalloc((size_t)ntex * 3 + 1, sizeof(int)); /* by texture and alpha mode */
-    s->texs = (stex *)xcalloc((size_t)m->nmaterials + 1, sizeof(stex));
-    for (i = 0; i < m->nfaces; i++)
-        if (m->face_material[i] >= 0 && m->face_material[i] < m->nmaterials) used[m->face_material[i]] = 1;
-    for (i = 0; i < m->nmaterials; i++) {
+    s->texs = (stex *)realloc(s->texs, sizeof(stex) * (size_t)(s->ntex + nmat + 1));
+    if (!s->texs) abort();
+    memset(s->texs + s->ntex, 0, sizeof(stex) * (size_t)(nmat + 1));
+    for (i = 0; i < nmat; i++) {
         plob_material mt;
         int ti, am;
         mtex[i] = -1;
@@ -578,32 +577,187 @@ static void snapshot_textures(snapshot *s, plob_result *r, const plob_mesh *m, c
         mtex[i] = seen[3 * ti + am] - 1;
     }
     free(seen);
-    free(used);
-    s->texs = (stex *)realloc(s->texs, sizeof(stex) * (size_t)(s->ntex + 1)); /* shrink */
-    if (!s->texs) abort();
 }
 
-/* The other objects of the result, as one ghost: triangles and polygon edges. */
-static void snapshot_ghosts(snapshot *s, plob_result *r, int cur) {
+static void mark_used(const plob_mesh *m, uint8_t *used) {
+    int i;
+    for (i = 0; i < m->nfaces; i++)
+        if (m->face_material[i] >= 0 && m->face_material[i] < m->nmaterials) used[m->face_material[i]] = 1;
+}
+
+/* A mesh to draw beside the current object: where it is placed, and its result's materials. */
+typedef struct other {
+    plob_mesh m;
+    plob_tris t;
+    double M[12];    /* a placed model's transform (3x4); identity for the model's own objects */
+    const int *mtex;
+    const Color *mc;
+} other;
+
+typedef struct others {
+    other *v;
+    int n, cap;
+    void **own;      /* the tables of the placed models */
+    int nown;
+} others;
+
+static void placed(const double *A, const double *B, double *C) { /* C = A B, 3x4 */
+    int a, b;
+    for (a = 0; a < 3; a++) {
+        for (b = 0; b < 4; b++) C[4 * a + b] = A[4 * a] * B[b] + A[4 * a + 1] * B[4 + b] + A[4 * a + 2] * B[8 + b];
+        C[4 * a + 3] += A[4 * a + 3];
+    }
+}
+
+/* The normals' matrix under M: the inverse transpose, by its cofactors (3x3). Returns M's determinant. */
+static double normal_matrix(const double *M, double *IT) {
+    double d = M[0] * (M[5] * M[10] - M[6] * M[9]) - M[1] * (M[4] * M[10] - M[6] * M[8]) + M[2] * (M[4] * M[9] - M[5] * M[8]);
+    double sg = d < 0 ? -1 : 1;
+    IT[0] = (M[5] * M[10] - M[6] * M[9]) * sg, IT[1] = (M[6] * M[8] - M[4] * M[10]) * sg, IT[2] = (M[4] * M[9] - M[5] * M[8]) * sg;
+    IT[3] = (M[2] * M[9] - M[1] * M[10]) * sg, IT[4] = (M[0] * M[10] - M[2] * M[8]) * sg, IT[5] = (M[1] * M[8] - M[0] * M[9]) * sg;
+    IT[6] = (M[1] * M[6] - M[2] * M[5]) * sg, IT[7] = (M[2] * M[4] - M[0] * M[6]) * sg, IT[8] = (M[0] * M[5] - M[1] * M[4]) * sg;
+    return d;
+}
+
+/* r's exported meshes but skip, and those of the models it places, under M. mtex and mc are r's
+ * tables, or NULL for a placed model: they are made here, its textures found from its own file. */
+static void others_add(others *L, snapshot *s, plob_result *r, int skip, const double *M, const char *path, const int *mtex, const Color *mc) {
+    int o, i, nobj = plob_result_object_count(r), nmat = plob_result_material_count(r);
+    if (!mtex) {
+        uint8_t *used = (uint8_t *)xcalloc((size_t)nmat + 1, 1);
+        int *mt = (int *)xcalloc((size_t)nmat + 1, sizeof(int));
+        Color *c = (Color *)xcalloc((size_t)nmat + 1, sizeof(Color));
+        for (o = 0; o < nobj; o++) {
+            plob_object ob = plob_result_object(r, o);
+            plob_mesh m;
+            if (!ob.exported || ob.kind == PLOB_OBJECT_INSTANCE) continue;
+            plob_result_object_mesh(r, o, &m);
+            mark_used(&m, used);
+        }
+        for (i = 0; i < nmat; i++) c[i] = material_color(r, i);
+        snapshot_textures(s, r, used, path, mt);
+        free(used);
+        L->own = (void **)realloc(L->own, sizeof(void *) * (size_t)(L->nown + 2));
+        if (!L->own) abort();
+        L->own[L->nown++] = mt;
+        L->own[L->nown++] = c;
+        mtex = mt;
+        mc = c;
+    }
+    for (o = 0; o < nobj; o++) {
+        plob_object ob = plob_result_object(r, o);
+        other *x;
+        if (!ob.exported) continue;
+        if (ob.kind == PLOB_OBJECT_INSTANCE) {
+            double C[12];
+            placed(M, ob.transform, C);
+            others_add(L, s, plob_result_instance_result(r, o), -1, C, plob_result_instance(r, o).id, NULL, NULL);
+            continue;
+        }
+        if (o == skip) continue;
+        if (L->n == L->cap) {
+            L->cap = L->cap ? 2 * L->cap : 16;
+            L->v = (other *)realloc(L->v, sizeof(other) * (size_t)L->cap);
+            if (!L->v) abort();
+        }
+        x = &L->v[L->n++];
+        plob_result_object_mesh(r, o, &x->m);
+        plob_result_object_tris(r, o, &x->t);
+        memcpy(x->M, M, sizeof x->M);
+        x->mtex = mtex;
+        x->mc = mc;
+    }
+}
+
+/* the texture entry a triangle's face shows, + 1; 0: untextured */
+static int tri_entry(const plob_mesh *m, const plob_tris *t, const int *mtex, int i) {
+    int f = t->tri_face[i], mat = f >= 0 && f < m->nfaces ? m->face_material[f] : -1;
+    int e = mat >= 0 && mat < m->nmaterials ? mtex[mat] : -1;
+    return e >= 0 && (m->face_flags[f] & PLOB_FACE_HAS_UV) ? e + 1 : 0;
+}
+
+/* how many of a mesh's faces show each texture, and how many can't: they have no UVs */
+static void count_textured(snapshot *s, const plob_mesh *m, const int *mtex) {
+    int i;
+    for (i = 0; i < m->nfaces; i++) {
+        int mat = m->face_material[i], e = mat >= 0 && mat < m->nmaterials ? mtex[mat] : -1;
+        if (e < 0) continue;
+        if (m->face_flags[i] & PLOB_FACE_HAS_UV) s->texs[e].nfaces++;
+        else s->texs[e].nfaces_nouv++;
+    }
+}
+
+/* Triangle i as the soup's o-th to (o + 2)-th vertex. d: the determinant of the transform M (NULL:
+ * none), whose winding is reversed where it mirrors; IT: its normals' matrix. */
+static void put_tri(snapshot *s, const plob_mesh *m, const plob_tris *t, const Color *mc, int i, int o, const double *M, const double *IT, double d) {
+    int f = t->tri_face[i], mat = f >= 0 && f < m->nfaces ? m->face_material[f] : 0, k, a;
+    Color c = mat >= 0 && mat < m->nmaterials ? mc[mat] : mc[0];
+    for (k = 0; k < 3; k++, o++) {
+        int v = t->indices[3 * i + (M && d < 0 && k ? 3 - k : k)];
+        const double *p = t->positions + 3 * v, *n = t->normals + 3 * v;
+        double nn[3] = {n[0], n[1], n[2]}, l = 1;
+        if (M) {
+            for (a = 0; a < 3; a++) nn[a] = IT[3 * a] * n[0] + IT[3 * a + 1] * n[1] + IT[3 * a + 2] * n[2];
+            l = sqrt(nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2]);
+        }
+        for (a = 0; a < 3; a++) {
+            s->tpos[3 * o + a] = (float)(M ? M[4 * a] * p[0] + M[4 * a + 1] * p[1] + M[4 * a + 2] * p[2] + M[4 * a + 3] : p[a]);
+            s->tnrm[3 * o + a] = (float)(l > 0 ? nn[a] / l : 0);
+        }
+        if (t->uvs) {
+            s->tuv[2 * o] = (float)t->uvs[2 * v];
+            s->tuv[2 * o + 1] = (float)t->uvs[2 * v + 1];
+        }
+        for (a = 1; a < s->nuvl; a++) { /* other UV layers; the default UVs where a face has none */
+            int has = a < t->nuv_layers && f >= 0 && f < m->nfaces && (m->face_uv_layers[f] >> a & 1);
+            s->tuvl[a][2 * o] = has ? (float)t->layer_uvs[a][2 * v] : s->tuv[2 * o];
+            s->tuvl[a][2 * o + 1] = has ? (float)t->layer_uvs[a][2 * v + 1] : s->tuv[2 * o + 1];
+        }
+        s->tcol[4 * o + 0] = c.r;
+        s->tcol[4 * o + 1] = c.g;
+        s->tcol[4 * o + 2] = c.b;
+        if (f >= 0 && f < m->nfaces && (m->face_flags[f] & PLOB_FACE_HAS_COLOR)) /* corner colors multiply, as shown */
+            for (a = 0; a < 3; a++) s->tcol[4 * o + a] = (unsigned char)(s->tcol[4 * o + a] * srgb_from_linear(t->colors[4 * v + a]) + 0.5f);
+        s->tcol[4 * o + 3] = 255;
+    }
+}
+
+/* The groups of a run of the soup from vertex `first` on, with gstart[e] triangles before entry e's
+ * (e 0: untextured). Returns how many. */
+static int add_groups(snapshot *s, sgroup *G, const int *gstart, int first) {
+    int g, n = 0;
+    for (g = 0; g <= s->ntex; g++)
+        if (gstart[g + 1] > gstart[g]) {
+            G[n].tex = g - 1;
+            G[n].first = first + 3 * gstart[g];
+            G[n++].count = 3 * (gstart[g + 1] - gstart[g]);
+        }
+    return n;
+}
+
+/* The other objects of the result, as one ghost: triangles and polygon edges, first those of the
+ * objects that can be drawn as they are (none with solid 0). */
+static void snapshot_ghosts(snapshot *s, plob_result *r, int cur, int solid) {
     fbuf pos = {0}, nrm = {0};
-    int o, i, k;
+    int j, o, i, k;
     float *edges = NULL;
     int nedges = 0;
-    for (o = 0; o < s->nobjects; o++) {
+    for (j = 0; j < 2 * s->nobjects; j++) { /* twice over the objects: the solid ones, then the rest */
         plob_mesh m;
         plob_tris t;
         ekeys poly = {0};
         float *seg;
-        int nseg;
-        plob_object ob = plob_result_object(r, o);
+        int nseg, draws;
+        plob_object ob;
+        if (j == s->nobjects) s->nsolid_tv = pos.n / 3, s->nsolid_edge = nedges;
+        o = j % s->nobjects;
+        ob = plob_result_object(r, o);
+        draws = solid && ob.exported;
+        if (draws != (j < s->nobjects)) continue;
         if (ob.kind == PLOB_OBJECT_INSTANCE) { /* a placed model: its flattened triangles, transformed */
             plob_flat fl;
             const double *M = ob.transform;
-            double d = M[0] * (M[5] * M[10] - M[6] * M[9]) - M[1] * (M[4] * M[10] - M[6] * M[8]) + M[2] * (M[4] * M[9] - M[5] * M[8]);
-            double sg = d < 0 ? -1 : 1, IT[9];
-            IT[0] = (M[5] * M[10] - M[6] * M[9]) * sg, IT[1] = (M[6] * M[8] - M[4] * M[10]) * sg, IT[2] = (M[4] * M[9] - M[5] * M[8]) * sg;
-            IT[3] = (M[2] * M[9] - M[1] * M[10]) * sg, IT[4] = (M[0] * M[10] - M[2] * M[8]) * sg, IT[5] = (M[1] * M[8] - M[0] * M[9]) * sg;
-            IT[6] = (M[1] * M[6] - M[2] * M[5]) * sg, IT[7] = (M[2] * M[4] - M[0] * M[6]) * sg, IT[8] = (M[0] * M[5] - M[1] * M[4]) * sg;
+            double IT[9], d = normal_matrix(M, IT);
             plob_result_flatten(plob_result_instance_result(r, o), &fl);
             for (i = 0; i < fl.tris.ntris; i++)
                 for (k = 0; k < 3; k++) {
@@ -619,6 +773,7 @@ static void snapshot_ghosts(snapshot *s, plob_result *r, int cur) {
                     fb_push(&pos, q);
                     fb_push(&nrm, nn);
                     bounds_add(s->gmin, s->gmax, &s->has_ghost_bounds, q);
+                    if (draws) bounds_add(s->omin, s->omax, &s->has_solid_bounds, q);
                 }
             continue;
         }
@@ -631,7 +786,10 @@ static void snapshot_ghosts(snapshot *s, plob_result *r, int cur) {
                 fb_push(&pos, t.positions + 3 * v);
                 fb_push(&nrm, t.normals + 3 * v);
             }
-        for (i = 0; i < m.nverts; i++) bounds_add(s->gmin, s->gmax, &s->has_ghost_bounds, m.positions + 3 * i);
+        for (i = 0; i < m.nverts; i++) {
+            bounds_add(s->gmin, s->gmax, &s->has_ghost_bounds, m.positions + 3 * i);
+            if (draws) bounds_add(s->omin, s->omax, &s->has_solid_bounds, m.positions + 3 * i);
+        }
         for (i = 0; i < m.nfaces; i++)
             for (k = 0; k < m.face_size[i]; k++)
                 ek_push(&poly, m.face_verts[m.face_start[i] + k], m.face_verts[m.face_start[i] + (k + 1) % m.face_size[i]]);
@@ -663,7 +821,9 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
     uint8_t *fdiag;
     ekeys poly = {0}, tri = {0}, selfe = {0}, diage = {0};
     fbuf selv = {0}, diagv = {0};
-    int i, k, g, nsel_t = 0, ndiag_t = 0, *mtex, *tri_group, *gstart, *slot;
+    others L = {0};
+    int i, k, g, nsel_t = 0, ndiag_t = 0, nmat = plob_result_material_count(r), solid = 1, *mtex, *gstart, *slot;
+    uint8_t *used;
 
     plob_result_mesh(r, &m);
     plob_result_tris(r, &t);
@@ -684,12 +844,27 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
     if (s->cur_object >= 0) {
         plob_object ob = plob_result_object(r, s->cur_object);
         snprintf(s->object_name, sizeof s->object_name, "%s", ob.name ? ob.name : "");
+        solid = ob.exported; /* a bake source lies on what it's baked to: that one a ghost */
     }
 
-    mc = (Color *)xcalloc((size_t)m.nmaterials + 1, sizeof(Color));
-    for (i = 0; i < m.nmaterials; i++) mc[i] = material_color(r, i);
-    mtex = (int *)xcalloc((size_t)m.nmaterials + 1, sizeof(int));
-    snapshot_textures(s, r, &m, path, mtex);
+    mc = (Color *)xcalloc((size_t)nmat + 1, sizeof(Color));
+    for (i = 0; i < nmat; i++) mc[i] = material_color(r, i);
+    mtex = (int *)xcalloc((size_t)nmat + 1, sizeof(int));
+    used = (uint8_t *)xcalloc((size_t)nmat + 1, 1);
+    mark_used(&m, used);
+    for (i = 0; solid && i < s->nobjects; i++) {
+        plob_object ob = plob_result_object(r, i);
+        plob_mesh om;
+        if (i == s->cur_object || !ob.exported || ob.kind == PLOB_OBJECT_INSTANCE) continue;
+        plob_result_object_mesh(r, i, &om);
+        mark_used(&om, used);
+    }
+    snapshot_textures(s, r, used, path, mtex);
+    free(used);
+    if (solid) {
+        static const double id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        others_add(&L, s, r, s->cur_object, id, path, mtex, mc);
+    }
     fsel = m.selection_kind == PLOB_FACE ? m.face_selected : NULL;
 
     /* elements flagged by warnings and errors of this step */
@@ -705,76 +880,51 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
         }
     }
 
-    /* which texture each face shows: its material's, when it has UVs */
-    for (i = 0; i < m.nfaces; i++) {
-        int mat = m.face_material[i], e = mat >= 0 && mat < m.nmaterials ? mtex[mat] : -1;
-        if (e < 0) continue;
-        if (m.face_flags[i] & PLOB_FACE_HAS_UV) s->texs[e].nfaces++;
-        else s->texs[e].nfaces_nouv++;
-    }
+    count_textured(s, &m, mtex);
+    for (k = 0; k < L.n; k++) count_textured(s, &L.v[k].m, L.v[k].mtex);
 
-    /* triangle soup, grouped: untextured first, then by texture */
-    tri_group = (int *)xcalloc((size_t)t.ntris + 1, sizeof(int));
+    /* triangle soup, grouped: untextured first, then by texture; the other objects' after it, the same way */
+    s->ntv = 3 * t.ntris;
+    for (k = 0; k < L.n; k++) s->notv += 3 * L.v[k].t.ntris;
+    s->nuvl = t.nuv_layers;
+    for (k = 0; k < L.n; k++)
+        if (L.v[k].t.nuv_layers > s->nuvl) s->nuvl = L.v[k].t.nuv_layers;
+    {
+        size_t n = (size_t)s->ntv + (size_t)s->notv;
+        s->tpos = (float *)xcalloc(n * 3 + 1, sizeof(float));
+        s->tnrm = (float *)xcalloc(n * 3 + 1, sizeof(float));
+        s->tsel = (float *)xcalloc(n * 2 + 1, sizeof(float));
+        s->tuv = (float *)xcalloc(n * 2 + 1, sizeof(float));
+        if (s->nuvl > 1) {
+            s->tuvl = (float **)xcalloc((size_t)s->nuvl, sizeof(float *));
+            for (k = 1; k < s->nuvl; k++) s->tuvl[k] = (float *)xcalloc(n * 2 + 1, sizeof(float));
+        }
+        s->tcol = (unsigned char *)xcalloc(n * 4 + 1, 1);
+    }
+    s->groups = (sgroup *)xcalloc(2 * ((size_t)s->ntex + 1), sizeof(sgroup));
     gstart = (int *)xcalloc((size_t)s->ntex + 2, sizeof(int));
     slot = (int *)xcalloc((size_t)t.ntris + 1, sizeof(int));
-    for (i = 0; i < t.ntris; i++) {
-        int f = t.tri_face[i], mat = f >= 0 && f < m.nfaces ? m.face_material[f] : -1;
-        int e = mat >= 0 && mat < m.nmaterials ? mtex[mat] : -1;
-        tri_group[i] = e >= 0 && (m.face_flags[f] & PLOB_FACE_HAS_UV) ? e + 1 : 0;
-        gstart[tri_group[i] + 1]++;
-    }
+    for (i = 0; i < t.ntris; i++) gstart[tri_entry(&m, &t, mtex, i) + 1]++;
     for (g = 0; g <= s->ntex; g++) gstart[g + 1] += gstart[g];
-    s->groups = (sgroup *)xcalloc((size_t)s->ntex + 1, sizeof(sgroup));
-    for (g = 0; g <= s->ntex; g++)
-        if (gstart[g + 1] > gstart[g]) {
-            sgroup *G = &s->groups[s->ngroups++];
-            G->tex = g - 1;
-            G->first = 3 * gstart[g];
-            G->count = 3 * (gstart[g + 1] - gstart[g]);
-        }
-    for (i = 0; i < t.ntris; i++) slot[i] = gstart[tri_group[i]]++;
-
-    s->ntv = 3 * t.ntris;
-    s->tpos = (float *)xcalloc((size_t)s->ntv * 3 + 1, sizeof(float));
-    s->tnrm = (float *)xcalloc((size_t)s->ntv * 3 + 1, sizeof(float));
-    s->tsel = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
-    s->tuv = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
-    s->nuvl = t.nuv_layers;
-    if (s->nuvl > 1) {
-        s->tuvl = (float **)xcalloc((size_t)s->nuvl, sizeof(float *));
-        for (k = 1; k < s->nuvl; k++) s->tuvl[k] = (float *)xcalloc((size_t)s->ntv * 2 + 1, sizeof(float));
-    }
-    s->tcol = (unsigned char *)xcalloc((size_t)s->ntv * 4 + 1, 1);
+    s->ngroups = add_groups(s, s->groups, gstart, 0);
     for (i = 0; i < t.ntris; i++) {
-        int f = t.tri_face[i];
-        int sel = fsel && f >= 0 && f < m.nfaces && fsel[f];
-        int mat = f >= 0 && f < m.nfaces ? m.face_material[f] : 0;
-        Color c = mat >= 0 && mat < m.nmaterials ? mc[mat] : mc[0];
+        int f = t.tri_face[i], sel = fsel && f >= 0 && f < m.nfaces && fsel[f];
+        slot[i] = gstart[tri_entry(&m, &t, mtex, i)]++;
         if (sel) nsel_t++;
         if (f >= 0 && f < m.nfaces && fdiag[f]) ndiag_t++;
-        for (k = 0; k < 3; k++) {
-            int v = t.indices[3 * i + k], o = 3 * slot[i] + k, a;
-            for (a = 0; a < 3; a++) {
-                s->tpos[3 * o + a] = (float)t.positions[3 * v + a];
-                s->tnrm[3 * o + a] = (float)t.normals[3 * v + a];
-            }
-            if (t.uvs) {
-                s->tuv[2 * o] = (float)t.uvs[2 * v];
-                s->tuv[2 * o + 1] = (float)t.uvs[2 * v + 1];
-            }
-            for (a = 1; a < s->nuvl; a++) { /* other UV layers; the default UVs where a face has none */
-                int has = f >= 0 && f < m.nfaces && (m.face_uv_layers[f] >> a & 1);
-                s->tuvl[a][2 * o] = has ? (float)t.layer_uvs[a][2 * v] : s->tuv[2 * o];
-                s->tuvl[a][2 * o + 1] = has ? (float)t.layer_uvs[a][2 * v + 1] : s->tuv[2 * o + 1];
-            }
-            s->tsel[2 * o] = sel ? 1.0f : 0.0f;
-            s->tcol[4 * o + 0] = c.r;
-            s->tcol[4 * o + 1] = c.g;
-            s->tcol[4 * o + 2] = c.b;
-            if (f >= 0 && f < m.nfaces && (m.face_flags[f] & PLOB_FACE_HAS_COLOR)) /* corner colors multiply, as shown */
-                for (a = 0; a < 3; a++) s->tcol[4 * o + a] = (unsigned char)(s->tcol[4 * o + a] * srgb_from_linear(t.colors[4 * v + a]) + 0.5f);
-            s->tcol[4 * o + 3] = 255;
-        }
+        put_tri(s, &m, &t, mc, i, 3 * slot[i], NULL, NULL, 1);
+        for (k = 0; k < 3; k++) s->tsel[2 * (3 * slot[i] + k)] = sel ? 1.0f : 0.0f;
+    }
+    memset(gstart, 0, sizeof(int) * (size_t)(s->ntex + 2));
+    for (k = 0; k < L.n; k++)
+        for (i = 0; i < L.v[k].t.ntris; i++) gstart[tri_entry(&L.v[k].m, &L.v[k].t, L.v[k].mtex, i) + 1]++;
+    for (g = 0; g <= s->ntex; g++) gstart[g + 1] += gstart[g];
+    s->nogroups = add_groups(s, s->groups + s->ngroups, gstart, s->ntv);
+    for (k = 0; k < L.n; k++) {
+        const other *x = &L.v[k];
+        double IT[9], d = normal_matrix(x->M, IT);
+        for (i = 0; i < x->t.ntris; i++)
+            put_tri(s, &x->m, &x->t, x->mc, i, s->ntv + 3 * gstart[tri_entry(&x->m, &x->t, x->mtex, i)]++, x->M, IT, d);
     }
     s->nsel_tv = 3 * nsel_t;
     s->sel_tpos = (float *)xcalloc((size_t)s->nsel_tv * 3 + 1, sizeof(float));
@@ -870,15 +1020,17 @@ static snapshot *snapshot_build(plob_result *r, const char *path, int gen, int s
         if (!s->has_bounds) bounds_add(s->bmin, s->bmax, &s->has_bounds, mk.at);
     }
 
-    snapshot_ghosts(s, r, s->cur_object);
+    snapshot_ghosts(s, r, s->cur_object, solid);
 
-    s->bytes = sizeof *s + (size_t)s->ntv * 44 + (size_t)s->nsel_tv * 24 + (size_t)s->ndiag_face_tv * 12 +
+    s->bytes = sizeof *s + ((size_t)s->ntv + (size_t)s->notv) * (44 + 8 * (size_t)(s->nuvl > 1 ? s->nuvl - 1 : 0)) + (size_t)s->nsel_tv * 24 + (size_t)s->ndiag_face_tv * 12 +
                (size_t)s->nghost_tv * 24 + (size_t)s->nghost_edge * 24 + (size_t)s->ntex * sizeof(stex) +
                ((size_t)s->nedge + s->nwire + s->nloose + s->nsel_edge + s->nsel_fedge + s->ndiag_edge) * 24 +
                ((size_t)s->nsel_vert + s->ndiag_vert) * 12 + (size_t)s->nmarkers * sizeof(smarker);
     free(mc);
     free(mtex);
-    free(tri_group);
+    for (i = 0; i < L.nown; i++) free(L.own[i]);
+    free(L.own);
+    free(L.v);
     free(gstart);
     free(slot);
     free(fdiag);

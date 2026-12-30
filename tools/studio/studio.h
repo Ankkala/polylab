@@ -69,7 +69,7 @@ typedef struct smarker {
     float at[3], dir[3];
 } smarker;
 
-/* A texture the shown object's faces use. File textures load from the path written in the model
+/* A texture the drawn objects' faces use. File textures load from the path written in the model
  * (relative to it); a bake target from where `plob bake` writes it (out/bake/, tools/paths.c). */
 enum { STEX_OPAQUE, STEX_CUTOUT, STEX_BLEND, STEX_ADD };
 
@@ -117,21 +117,24 @@ typedef struct snapshot {
     int has_bounds, has_sel_bounds;
     float bmin[3], bmax[3], smin[3], smax[3];
     int ntv;                    /* triangle soup: 3 * ntris vertices, grouped by texture */
+    int notv;                   /* after them in the same arrays, the other objects' (see below) */
     float *tpos, *tnrm, *tsel;  /* tsel: 2 per vertex, x = 1 on selected faces */
     float *tuv;                 /* 2 per vertex: texture coordinates (u right, v down) */
     int nuvl; float **tuvl;     /* UV layers: tuvl[k] like tuv (k >= 1; a face without layer k has its default UVs) */
     unsigned char *tcol;        /* RGBA: the material color */
-    int ngroups; sgroup *groups;
+    int ngroups, nogroups; sgroup *groups; /* the current object's, then the others' */
     int ntex; stex *texs;
     int animated;               /* a texture entry is animated: keep drawing */
-    /* objects: the shown one is the current object (what the step worked on); the others are
-     * drawn ghosted */
+    /* objects: the current one is what the step worked on. The others are drawn as they are (the
+     * soup's last notv vertices) or as ghosts; those that aren't exported, bake sources and helpers,
+     * always as ghosts, and so is everything beside one of them. */
     int nobjects, cur_object;   /* cur_object -1: the current object is empty */
     char object_name[64];
     int nghost_tv; float *ghost_tpos, *ghost_tnrm;
     int nghost_edge; float *ghost_edge;
-    int has_ghost_bounds;
-    float gmin[3], gmax[3];
+    int nsolid_tv, nsolid_edge; /* of those, the first ones belong to objects that can be drawn as they are */
+    int has_ghost_bounds, has_solid_bounds;
+    float gmin[3], gmax[3], omin[3], omax[3];
     int sym_axis;               /* mirror editing (`symmetry`) on: the plane axis = sym_at; -1 off */
     float sym_at;
     int nsel_tv;                /* selected faces only, for the x-ray pass */
@@ -197,11 +200,13 @@ typedef struct vcam {
     const char *name;    /* "Front", "Top"... or NULL for a free view */
 } vcam;
 
+enum { OTHERS_HIDDEN, OTHERS_GHOSTED, OTHERS_SHOWN };
+
 typedef struct vopts {
     int edges, wire, xray;
     int textures;        /* T: draw textures (else the material colors) */
     double time;         /* seconds, for animated materials (0 in screenshots: what renders show) */
-    int others;          /* O: draw the other objects, ghosted */
+    int others;          /* O: the other objects: OTHERS_* */
     float dpi;
 } vopts;
 
@@ -211,9 +216,10 @@ typedef struct gpu_scene {
     Mesh sel_surf, diag_surf;
     Mesh edge, wire, loose, sel_edge, sel_fedge, diag_edge;
     Mesh sel_vert, diag_vert;
-    Mesh ghost, ghost_edge;
+    Mesh ghost, ghost_edge;   /* the others that can be drawn as they are, as ghosts */
+    Mesh helper, helper_edge; /* the ones that are only ghosts */
     int has[14];
-    int ngroups;
+    int ngroups, nown;   /* the first nown are the current object's, the rest the others' */
     Mesh *group;         /* the surface, one mesh per texture group */
     int *group_tex;      /* texture cache slot per group, -1 untextured */
     int *group_alpha;    /* STEX_* per group */
@@ -230,6 +236,7 @@ typedef struct vframe {        /* the camera as resolved for one frame */
     float znear, zfar;
 } vframe;
 
+int others_mode(const vopts *o, const snapshot *s); /* how the other objects are drawn now: OTHERS_* */
 void view_init(void);
 void view_shutdown(void);
 void cam_reset(vcam *c);

@@ -95,6 +95,14 @@ static void frame(app *a, int selection) {
             if (s->has_bounds) model_r += (s->bmax[k] - s->bmin[k]) * (s->bmax[k] - s->bmin[k]) / 4;
         }
         cam_frame(&a->cam, lo, hi, aspect, sqrtf(model_r) * 0.08f);
+    } else if (s->has_solid_bounds && a->opt.others == OTHERS_SHOWN) { /* the whole model */
+        float lo[3], hi[3];
+        int k;
+        for (k = 0; k < 3; k++) {
+            lo[k] = s->has_bounds && s->bmin[k] < s->omin[k] ? s->bmin[k] : s->omin[k];
+            hi[k] = s->has_bounds && s->bmax[k] > s->omax[k] ? s->bmax[k] : s->omax[k];
+        }
+        cam_frame(&a->cam, lo, hi, aspect, 0);
     } else if (s->has_bounds) {
         cam_frame(&a->cam, s->bmin, s->bmax, aspect, 0);
     } else if (s->has_ghost_bounds) { /* the current object is empty: the others */
@@ -193,7 +201,7 @@ static void command(app *a, int key, int ctrl, int shift) {
     case KEY_E: a->opt.edges = !a->opt.edges; break;
     case KEY_X: a->opt.xray = !a->opt.xray; break;
     case KEY_T: a->opt.textures = !a->opt.textures; break;
-    case KEY_O: a->opt.others = !a->opt.others; break;
+    case KEY_O: a->opt.others = (others_mode(&a->opt, a->shown) + 2) % 3; /* shown, ghosted, hidden */ break;
     case KEY_H: a->help = !a->help; break;
     case KEY_SLASH:
         if (shift) a->help = !a->help;
@@ -340,7 +348,7 @@ int main(int argc, char **argv) {
     a.toast_time = -100;
     a.opt.edges = 1;
     a.opt.textures = 1;
-    a.opt.others = 1;
+    a.opt.others = OTHERS_SHOWN;
     cam_reset(&a.cam);
 
     SetTraceLogLevel(LOG_WARNING);

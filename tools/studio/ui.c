@@ -693,7 +693,7 @@ void ui_status(app *a) {
     /* right side first, so the left side knows its room */
     snprintf(buf, sizeof buf, "%s%s%s%s%s%s  \xc2\xb7  H  help", a->cam.ortho ? "Ortho" : "Persp", a->opt.xray ? "  \xc2\xb7  X-ray" : "",
              a->opt.wire ? "  \xc2\xb7  Wire" : "", a->opt.edges ? "" : "  \xc2\xb7  No edges",
-             a->opt.textures ? "" : "  \xc2\xb7  No textures", a->opt.others ? "" : "  \xc2\xb7  Others hidden");
+             a->opt.textures ? "" : "  \xc2\xb7  No textures", a->opt.others == OTHERS_SHOWN ? "" : a->opt.others ? "  \xc2\xb7  Others ghosted" : "  \xc2\xb7  Others hidden");
     right = r.x + r.width - 12 - ui_measure(FONT_SMALL, buf);
     ui_text(FONT_SMALL, buf, right, y, TH.faint);
     right -= 16;
@@ -833,8 +833,8 @@ void ui_overlays(app *a, const vframe *f) {
                 hud_text(FONT_UI, "nothing selected", x, y, (Color){255, 255, 255, 120});
             }
             y += 20;
-            if (s->nobjects > 1 || (s->cur_object < 0 && s->nobjects > 0)) { /* which object the step works on; the others are ghosts */
-                int others = s->nobjects - (s->cur_object >= 0);
+            if (s->nobjects > 1 || (s->cur_object < 0 && s->nobjects > 0)) { /* which object the step works on */
+                int others = s->nobjects - (s->cur_object >= 0), mode = others_mode(&a->opt, s);
                 float ow;
                 if (s->cur_object >= 0) {
                     ow = hud_text(FONT_UI, "object ", x, y, (Color){255, 255, 255, 130});
@@ -842,7 +842,7 @@ void ui_overlays(app *a, const vframe *f) {
                 } else {
                     ow = hud_text(FONT_UI, "the current object is empty", x, y, (Color){255, 255, 255, 160});
                 }
-                snprintf(buf, sizeof buf, "   %d other%s %s", others, others == 1 ? "" : "s", a->opt.others ? "ghosted (O hides)" : "hidden (O shows)");
+                snprintf(buf, sizeof buf, "   %d other%s %s", others, others == 1 ? "" : "s", mode == OTHERS_HIDDEN ? "hidden (O shows)" : mode == OTHERS_SHOWN ? "shown (O ghosts)" : "ghosted (O hides)");
                 hud_text(FONT_SMALL, buf, x + ow, y + 2, (Color){255, 255, 255, 120});
                 y += 20;
             }
@@ -1031,7 +1031,7 @@ void ui_help(app *a) {
         {"E", "polygon edges on / off"},
         {"X", "x-ray: see the selection through the model"},
         {"T", "textures on / off (off: material colors)"},
-        {"O", "other objects (ghosted) on / off"},
+        {"O", "other objects: shown, ghosted, hidden"},
         {"H", "this help  (Esc closes it)"},
     };
     const int ns = (int)(sizeof steps / sizeof steps[0]), nc = (int)(sizeof camera / sizeof camera[0]),

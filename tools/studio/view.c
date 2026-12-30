@@ -1,6 +1,6 @@
 /* The 3D viewport: an orbit camera (Z up), three small shaders (lit, optionally textured surfaces
  * with a back-face tint, screen-space thick lines, round points), GPU meshes for one snapshot (the
- * surface split by texture, the other objects as a ghost), the ground grid, the axis gizmo and
+ * surface split by texture, the other objects as they are or as a ghost), the ground grid, the axis gizmo and
  * markers. Everything is drawn straight into the window's framebuffer with
  * the viewport restricted to the 3D area, so MSAA applies. */
 #include "studio.h"
@@ -531,11 +531,11 @@ static Mesh mesh_points(const float *pts, int npts) {
 }
 
 enum { G_SEL_SURF, G_DIAG_SURF, G_EDGE, G_WIRE, G_LOOSE, G_SEL_EDGE, G_SEL_FEDGE, G_DIAG_EDGE, G_SEL_VERT, G_DIAG_VERT, G_GHOST,
-       G_GHOST_EDGE };
+       G_GHOST_EDGE, G_HELPER, G_HELPER_EDGE };
 
 void gpu_scene_free(gpu_scene *g) {
     Mesh *all[] = {&g->sel_surf, &g->diag_surf, &g->edge, &g->wire, &g->loose, &g->sel_edge, &g->sel_fedge,
-                   &g->diag_edge, &g->sel_vert, &g->diag_vert, &g->ghost, &g->ghost_edge};
+                   &g->diag_edge, &g->sel_vert, &g->diag_vert, &g->ghost, &g->ghost_edge, &g->helper, &g->helper_edge};
     int i;
     for (i = 0; i < (int)(sizeof all / sizeof all[0]); i++)
         if (g->has[i]) UnloadMesh(*all[i]);
@@ -552,18 +552,18 @@ void gpu_scene_free(gpu_scene *g) {
 }
 
 void gpu_scene_upload(gpu_scene *g, const snapshot *s) {
-    int i;
+    int i, n = s->ngroups + s->nogroups;
     gpu_scene_free(g);
     g->valid = 1;
     g->gen = s->gen;
     g->step = s->step;
-    g->group = (Mesh *)calloc((size_t)s->ngroups + 1, sizeof(Mesh));
-    g->group_tex = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
-    g->group_alpha = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
-    g->group_ftex = (int **)calloc((size_t)s->ngroups + 1, sizeof(int *));
-    g->group_layer = (int *)calloc((size_t)s->ngroups + 1, sizeof(int));
+    g->group = (Mesh *)calloc((size_t)n + 1, sizeof(Mesh));
+    g->group_tex = (int *)calloc((size_t)n + 1, sizeof(int));
+    g->group_alpha = (int *)calloc((size_t)n + 1, sizeof(int));
+    g->group_ftex = (int **)calloc((size_t)n + 1, sizeof(int *));
+    g->group_layer = (int *)calloc((size_t)n + 1, sizeof(int));
     if (!g->group || !g->group_tex || !g->group_alpha || !g->group_ftex || !g->group_layer) abort();
-    for (i = 0; i < s->ngroups; i++) {
+    for (i = 0; i < n; i++) {
         const sgroup *G = &s->groups[i];
         const stex *tx = G->tex >= 0 && G->tex < s->ntex ? &s->texs[G->tex] : NULL;
         g->group[i] = mesh_tris(s->tpos + 3 * G->first, s->tnrm + 3 * G->first, s->tsel + 2 * G->first, s->tuv + 2 * G->first,
@@ -578,7 +578,8 @@ void gpu_scene_upload(gpu_scene *g, const snapshot *s) {
                 g->group_ftex[i][k] = tx->frames[k].path ? tex_acquire(tx->frames[k].path, tx->frames[k].baked, tx->alpha != STEX_OPAQUE, tx->frames[k].key) : -1;
         }
     }
-    g->ngroups = s->ngroups;
+    g->ngroups = n;
+    g->nown = s->ngroups;
     if ((g->has[G_SEL_SURF] = s->nsel_tv > 0)) g->sel_surf = mesh_tris(s->sel_tpos, s->sel_tnrm, NULL, NULL, NULL, s->nsel_tv, 1);
     if ((g->has[G_DIAG_SURF] = s->ndiag_face_tv > 0)) g->diag_surf = mesh_tris(s->diag_tpos, NULL, NULL, NULL, NULL, s->ndiag_face_tv, 0);
     if ((g->has[G_EDGE] = s->nedge > 0)) g->edge = mesh_lines(s->edge, s->nedge);
@@ -589,8 +590,12 @@ void gpu_scene_upload(gpu_scene *g, const snapshot *s) {
     if ((g->has[G_DIAG_EDGE] = s->ndiag_edge > 0)) g->diag_edge = mesh_lines(s->diag_edge, s->ndiag_edge);
     if ((g->has[G_SEL_VERT] = s->nsel_vert > 0)) g->sel_vert = mesh_points(s->sel_vert, s->nsel_vert);
     if ((g->has[G_DIAG_VERT] = s->ndiag_vert > 0)) g->diag_vert = mesh_points(s->diag_vert, s->ndiag_vert);
-    if ((g->has[G_GHOST] = s->nghost_tv > 0)) g->ghost = mesh_tris(s->ghost_tpos, s->ghost_tnrm, NULL, NULL, NULL, s->nghost_tv, 0);
-    if ((g->has[G_GHOST_EDGE] = s->nghost_edge > 0)) g->ghost_edge = mesh_lines(s->ghost_edge, s->nghost_edge);
+    if ((g->has[G_GHOST] = s->nsolid_tv > 0)) g->ghost = mesh_tris(s->ghost_tpos, s->ghost_tnrm, NULL, NULL, NULL, s->nsolid_tv, 0);
+    if ((g->has[G_GHOST_EDGE] = s->nsolid_edge > 0)) g->ghost_edge = mesh_lines(s->ghost_edge, s->nsolid_edge);
+    if ((g->has[G_HELPER] = s->nghost_tv > s->nsolid_tv))
+        g->helper = mesh_tris(s->ghost_tpos + 3 * s->nsolid_tv, s->ghost_tnrm + 3 * s->nsolid_tv, NULL, NULL, NULL, s->nghost_tv - s->nsolid_tv, 0);
+    if ((g->has[G_HELPER_EDGE] = s->nghost_edge > s->nsolid_edge))
+        g->helper_edge = mesh_lines(s->ghost_edge + 6 * s->nsolid_edge, s->nghost_edge - s->nsolid_edge);
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -629,7 +634,7 @@ static void set_uv(const double *m) {
 /* A group at time t (seconds): its texture slot, with its material's UV transform set (spec
  * material.animate: a scroll, or the frame whose span holds t mod the loop). */
 static int group_at(const gpu_scene *g, const snapshot *s, int i, double t) {
-    const stex *tx = s && s->gen == g->gen && i < s->ngroups && s->groups[i].tex >= 0 ? &s->texs[s->groups[i].tex] : NULL;
+    const stex *tx = s && s->gen == g->gen && i < s->ngroups + s->nogroups && s->groups[i].tex >= 0 ? &s->texs[s->groups[i].tex] : NULL;
     double m[6] = {1, 0, 0, 0, 1, 0};
     int slot = g->group_tex[i], k;
     if (tx && tx->anim == PLOB_ANIM_SCROLL) { /* the texture repeats: the offset mod 1 keeps floats exact */
@@ -651,6 +656,9 @@ static int group_at(const gpu_scene *g, const snapshot *s, int i, double t) {
     set_uv(m);
     return slot;
 }
+
+/* The other objects' groups a hair behind: where they coincide with the current object, it wins. */
+static void push_others(const gpu_scene *g, int i, float push) { set_float(V.surf.shader, V.s_dbias, i >= g->nown ? push : 0); }
 
 static void draw_lines(Mesh m, Color c, float width_px, float bias, int caps) {
     set_float(V.line.shader, V.l_width, width_px);
@@ -829,6 +837,12 @@ static void draw_symmetry(const vframe *f, const vcam *c, const snapshot *s, con
     (void)c;
 }
 
+/* Shown ones are ghosts in x-ray, where the selection is to be seen through them, and when there are
+ * only bake sources and helpers. */
+int others_mode(const vopts *o, const snapshot *s) {
+    return o->others == OTHERS_SHOWN && (o->xray || (s && !s->nsolid_tv)) ? OTHERS_GHOSTED : o->others;
+}
+
 void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapshot *s, const vopts *o) {
     float dpi = o->dpi;
     Vector2 vp = {f->rect.width * dpi, f->rect.height * dpi};
@@ -837,7 +851,8 @@ void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapsho
     Vector3 fill = Vector3Normalize(Vector3Add(Vector3Add(Vector3Scale(f->right, 0.65f), Vector3Scale(f->up, -0.2f)), Vector3Scale(toward, 0.5f)));
     Vector4 noflat = {0, 0, 0, 0};
     float b_edge = depth_bias(c, f, 0.0025f), b_sel = depth_bias(c, f, 0.006f), b_pt = depth_bias(c, f, 0.012f);
-    int sw = GetRenderWidth(), sh = GetRenderHeight(), side_grid = 0;
+    int sw = GetRenderWidth(), sh = GetRenderHeight(), side_grid = 0, others;
+    float push = depth_bias(c, f, 0.001f); /* the other objects, behind: where they coincide with the current one, it wins */
 
     if (!V.ok) return;
     /* BeginMode3D saves the 2D projection and EndMode3D restores it (with the HiDPI scale);
@@ -872,44 +887,57 @@ void view_draw(const vframe *f, const vcam *c, const gpu_scene *g, const snapsho
         draw_grid(f, c, s, side_grid == 2 ? 0 : 1, 2, 0);
         rlEnableDepthTest();
     }
+    others = g && g->valid ? others_mode(o, s) : OTHERS_HIDDEN;
     if (g && g->valid) { /* opaque and cut-out texels first, then the translucent texels of blend materials */
-        int i, any_blend = 0, any_add = 0;
+        int i, any_blend = 0, any_add = 0, n = others == OTHERS_SHOWN ? g->ngroups : g->nown;
         float sa = o->xray ? 0.28f : 1.0f;
         if (o->xray) rlDisableDepthMask();
-        for (i = 0; i < g->ngroups; i++) {
+        for (i = 0; i < n; i++) {
             int slot = o->textures ? group_at(g, s, i, o->time) : -1, am = g->group_alpha[i];
             if (slot >= 0 && am == STEX_BLEND) any_blend = 1;
             if (slot >= 0 && am == STEX_ADD) { /* glows: after everything else */
                 any_add = 1;
                 continue;
             }
+            push_others(g, i, push);
             draw_surface_ex(g->group[i], sa, noflat, slot, am == STEX_BLEND ? 2 : am == STEX_CUTOUT ? 1 : 0, 0);
         }
         if (any_blend) {
             rlDisableDepthMask();
-            for (i = 0; i < g->ngroups; i++)
-                if (g->group_alpha[i] == STEX_BLEND) draw_surface_ex(g->group[i], sa, noflat, group_at(g, s, i, o->time), 3, 0);
+            for (i = 0; i < n; i++)
+                if (g->group_alpha[i] == STEX_BLEND) {
+                    int slot = group_at(g, s, i, o->time);
+                    push_others(g, i, push);
+                    draw_surface_ex(g->group[i], sa, noflat, slot, 3, 0);
+                }
         }
         if (any_add) {
             rlDisableDepthMask();
             BeginBlendMode(BLEND_ADDITIVE);
-            for (i = 0; i < g->ngroups; i++)
-                if (g->group_alpha[i] == STEX_ADD) draw_surface_ex(g->group[i], sa, noflat, group_at(g, s, i, o->time), 4, 0);
+            for (i = 0; i < n; i++)
+                if (g->group_alpha[i] == STEX_ADD) {
+                    int slot = group_at(g, s, i, o->time);
+                    push_others(g, i, push);
+                    draw_surface_ex(g->group[i], sa, noflat, slot, 4, 0);
+                }
             EndBlendMode();
         }
+        set_float(V.surf.shader, V.s_dbias, 0);
         rlEnableDepthMask();
         set_uv(NULL);
     }
     if (!side_grid) draw_grid(f, c, s, 0, 1, !c->ortho);
-    if (g && g->valid && o->others && g->has[G_GHOST]) { /* the other objects: translucent, behind the shown one */
-        float push = depth_bias(c, f, 0.001f);  /* where they coincide with it, it wins */
+    if (others != OTHERS_HIDDEN && (g->has[G_HELPER] || (others == OTHERS_GHOSTED && g->has[G_GHOST]))) { /* ghosts: translucent */
+        int ghosts = others == OTHERS_GHOSTED;
         rlDisableDepthMask();
         rlEnableBackfaceCulling();
         set_float(V.surf.shader, V.s_dbias, push);
-        draw_surface_ex(g->ghost, o->xray ? 0.12f : 0.24f, noflat, -1, 0, 1);
+        if (ghosts && g->has[G_GHOST]) draw_surface_ex(g->ghost, o->xray ? 0.12f : 0.24f, noflat, -1, 0, 1);
+        if (g->has[G_HELPER]) draw_surface_ex(g->helper, o->xray ? 0.12f : 0.24f, noflat, -1, 0, 1);
         set_float(V.surf.shader, V.s_dbias, 0);
         rlDisableBackfaceCulling();
-        if (o->edges && g->has[G_GHOST_EDGE]) draw_lines(g->ghost_edge, (Color){210, 220, 235, 70}, 1.0f * dpi, -push, 0);
+        if (o->edges && ghosts && g->has[G_GHOST_EDGE]) draw_lines(g->ghost_edge, (Color){210, 220, 235, 70}, 1.0f * dpi, -push, 0);
+        if (o->edges && g->has[G_HELPER_EDGE]) draw_lines(g->helper_edge, (Color){210, 220, 235, 70}, 1.0f * dpi, -push, 0);
         rlEnableDepthMask();
     }
     if (g && g->valid) {
