@@ -1126,7 +1126,8 @@ works. This covers the operations that only move vertices (`move`, `scale`, `rot
 While mirror editing is on, `scale` fails with `arguments` if its factor mirrors (product below 0,
 as below).
 
-It also covers the UV operations (section 10) except `uv.mirror`. After one has run on L:
+It also covers the UV operations (section 10) except `uv.mirror`. After one has run on L (the selected
+faces, or with `near` those it found):
 
 1. Every vertex gets its mirror twin across `a = c` (2.22).
 2. For each face f of L, ascending, that has UVs, with mirror face g (2.23):
@@ -2499,7 +2500,7 @@ each corner (position p, `q = p - C`): `a = ang(q)`; if `a - ref > 180`, `a = a 
 
 ### uv.fit
 
-`uv.fit pixels:, rect:, project:, rotate:, flip:, individual:`
+`uv.fit pixels:, rect:, project:, rotate:, flip:, individual:, near:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -2509,6 +2510,7 @@ each corner (position p, `q = p - C`): `a = ang(q)`; if `a - ref > 180`, `a = a 
 | rotate | whole number | 0 | |
 | flip | one of `'none' \| 'u' \| 'v'` | `'none'` | |
 | individual | boolean | false | |
+| near | points | – | |
 
 Maps the faces onto a rectangle of the texture, the way atlas-textured models place each
 polygon group on a region of a texture page. A list of more than one has a rectangle for each face of
@@ -2516,6 +2518,12 @@ L, in ascending order (`arguments` on a count mismatch): each face is then mappe
 with L that face alone, such as the walls of a house, each upright on its own part of the page. With
 `individual: true` one rectangle is every face's: each is mapped onto it by itself, the four walls all in
 the same picture. (With a list it changes nothing.)
+
+With `near`, here and in `uv.reset`, L is the faces nearest each point (2.18, NearestAll of one point at
+a time) of the selected faces, or of all when no faces are selected, as `paint` takes them, and a list has a
+rectangle (an outline) for each point, in the points' order: how one names walls by where they stand. Fails
+with `arguments` on another number of them than points, or if a face is nearest to two of the points. The
+selection is unchanged.
 
 1. **Target.** Exactly one of pixels or rect (`arguments` otherwise). `pixels` are pixel-edge
    coordinates of the texture of the material of L's first face, which must have a declared
@@ -2606,20 +2614,21 @@ one it has; the step fails with `uv-missing` if the face had none before it. The
 
 ### uv.reset
 
-`uv.reset pixels:, uv:, fan:`
+`uv.reset pixels:, uv:, fan:, near:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | pixels | outline of 3 to 16 [x, y], or [x0, y0, x1, y1], or a list of them | – | |
 | uv | outline of 3 to 16 [u, v], or [u0, v0, u1, v1], or a list of them | – | |
 | fan | boolean | false | |
+| near | points | – | |
 
 Every face of L shows the same picture, laid on it corner by corner (as Blender's *Reset UVs* gives
 every face the whole image): corner k of each face gets point k of the outline. A rectangle
 `[x0, y0, x1, y1]` is the outline of its corners from (x0, y0) on, along x first: for an upright wall
 whose first corner is at its bottom left, `[left, bottom, right, top]`. A list of more than one
 outline has one for each face of L, in ascending order (`arguments` on a count mismatch): each face
-shows a picture of its own. Exactly one of
+shows a picture of its own; with `near` it has one for each point instead (see uv.fit). Exactly one of
 `pixels` (pixel-edge coordinates in the texture of each face's material, which must have a declared
 size: `arguments`) and `uv` (normalized) gives the outline (`arguments` otherwise, and for fewer than
 3 or more than 16 points). Fails with `arguments` if a face of L has another number of corners than

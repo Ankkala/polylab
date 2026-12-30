@@ -162,16 +162,16 @@ int pl_mirror_face(mesh *m, const int *twin, int f) {
  * corners, to its mirror face when that face isn't selected itself (spec/operations.md 6.2). */
 void pl_symmetry_uvs(pl_ctx *c, int axis, double at) {
     mesh *m = &c->m;
-    ivec fs = need_faces(c, "symmetry"), alone;
+    ivec fs = c->uv_near.n ? c->uv_near : need_faces(c, "symmetry"), alone;
     int *twin = PL_NEW(&c->scratch, int, m->nv + 1), i, k;
     uint8_t *in_l = PL_NEW(&c->scratch, uint8_t, m->nf + 1), *set = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
     memset(&alone, 0, sizeof alone);
     mesh_adj(m);
     pl_mirror_twins(c, axis, at, twin);
     for (i = 0; i < fs.n; i++) in_l[fs.a[i]] = 1;
-    for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i], n = m->fn[f], g;
-        if (!(m->fflags[f] & FF_HAS_UV)) continue;
+    for (i = 0; i < m->nf; i++) {
+        int f = i, n = m->fn[f], g;
+        if (!in_l[f] || !(m->fflags[f] & FF_HAS_UV)) continue;
         g = pl_mirror_face(m, twin, f);
         if (g < 0) {
             iv_push(&c->scratch, &alone, f);

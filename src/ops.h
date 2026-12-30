@@ -27,6 +27,7 @@ PLOB_INTERNAL ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec 
 PLOB_INTERNAL ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of);
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
 PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
+PLOB_INTERNAL ivec pl_all_faces(pl_ctx *c);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
 PLOB_INTERNAL double point_seg_dist2(v3 p, v3 a, v3 b);         /* squared distances (spec/operations.md 2.18) */
 PLOB_INTERNAL double point_tri_dist2(v3 p, v3 a, v3 b, v3 c);

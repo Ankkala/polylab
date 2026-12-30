@@ -1257,6 +1257,7 @@ typedef struct pl_ctx {
     const char **uvls;  /* UV layer names; 0 is 'default' */
     int uvl_active;     /* the layer UV operations write (`uv.layer`) */
     int uvl_swapped;    /* during a UV step: the layer swapped into layer 0's place, or 0 */
+    ivec uv_near;       /* during a UV step: the faces its near: found, which mirror editing then mirrors */
     int capmatdefs;
     matdef *matdefs;  /* parallel to mats */
 
@@ -1450,6 +1451,7 @@ PLOB_INTERNAL ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec 
 PLOB_INTERNAL ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of);
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
 PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
+PLOB_INTERNAL ivec pl_all_faces(pl_ctx *c);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
 PLOB_INTERNAL double point_seg_dist2(v3 p, v3 a, v3 b);         /* squared distances (spec/operations.md 2.18) */
 PLOB_INTERNAL double point_tri_dist2(v3 p, v3 a, v3 b, v3 c);
@@ -6281,13 +6283,13 @@ static const opdef OPS[] = {
     {"uv.planar", op_uv_planar, 0, "planar projection", {{"normal", T_DIR, 0, 0}, {"along", T_DIR, 0, 0}, {"scale", T_NUM, 0, 0}, {"offset", T_VEC2, 0, 0}, {"center", T_VEC2, 0, 0}}},
     {"uv.cylinder", op_uv_cylinder, 0, "cylindrical projection", {{"axis", T_AXIS, 0, 0}, {"center", T_VEC3, 0, 0}, {"radius", T_NUM, 0, 0}}},
     {"uv.fit", op_uv_fit, 0, "map the selected faces onto a rectangle of the texture, or each onto one of its own", {{"pixels", T_RECTS, 0, 0}, {"rect", T_RECTS, 0, 0},
-        {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}, {"individual", T_BOOL, 0, 0}}},
+        {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}, {"individual", T_BOOL, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
         {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}, {"fan", T_BOOL, 0, 0}}},
     {"uv.corners", op_uv_corners, 0, "UVs for points: every corner of the selected faces at one of them gets its",
         {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0}, {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}}},
     {"uv.reset", op_uv_reset, 0, "every face shows the same picture, or each one of its own, corner by corner from its first corner",
-        {{"pixels", T_OUTLINE_OR_LIST, 0, 0}, {"uv", T_OUTLINE_OR_LIST, 0, 0}, {"fan", T_BOOL, 0, 0}}},
+        {{"pixels", T_OUTLINE_OR_LIST, 0, 0}, {"uv", T_OUTLINE_OR_LIST, 0, 0}, {"fan", T_BOOL, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"uv.unwrap", op_uv_unwrap, 0, "cut charts by angle and seams, project and pack them", {{"angle", T_NUM, 0, 0}, {"margin", T_NUM, 0, 0},
         {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
@@ -6812,6 +6814,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
     pl_symmetry *sym = NULL;
     c->cur = s;
     c->step = s->step;
+    c->uv_near.n = 0;
     if (setjmp(c->jb) != 0) {
         uvl_restore(c);
         pl_arena_free(&c->scratch);
@@ -10567,7 +10570,7 @@ void op_untag(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) mesh_face_set_tag(&c->m, fs.a[i], t, 0);
 }
 
-static ivec all_faces(pl_ctx *c) {
+ivec pl_all_faces(pl_ctx *c) {
     ivec fs;
     int i;
     memset(&fs, 0, sizeof fs);
@@ -10578,7 +10581,7 @@ static ivec all_faces(pl_ctx *c) {
 /* Faces the shading operations act on: the selection read as faces (whole faces), or every face
  * when nothing is selected. */
 static ivec shading_faces(pl_ctx *c, const char *what) {
-    return sel_count(&c->m) > 0 ? need_faces(c, what) : all_faces(c);
+    return sel_count(&c->m) > 0 ? need_faces(c, what) : pl_all_faces(c);
 }
 
 /* paint color, alpha: (spec/operations.md): the corners of the selected faces, or of the faces at the
@@ -10638,7 +10641,7 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
     } else { /* faces: all their corners (every face when nothing is selected) */
         ivec fs, item;
         int *of = PL_NEW(A, int, m->nf + 1); /* the entry of each: a face gets, from 1 */
-        if (near && m->selkind != K_FACE) fs = all_faces(c);
+        if (near && m->selkind != K_FACE) fs = pl_all_faces(c);
         else fs = shading_faces(c, "paint");
         if (near) {
             if (each && each->u.l->n != near->u.l->n)
@@ -12155,16 +12158,16 @@ int pl_mirror_face(mesh *m, const int *twin, int f) {
  * corners, to its mirror face when that face isn't selected itself (spec/operations.md 6.2). */
 void pl_symmetry_uvs(pl_ctx *c, int axis, double at) {
     mesh *m = &c->m;
-    ivec fs = need_faces(c, "symmetry"), alone;
+    ivec fs = c->uv_near.n ? c->uv_near : need_faces(c, "symmetry"), alone;
     int *twin = PL_NEW(&c->scratch, int, m->nv + 1), i, k;
     uint8_t *in_l = PL_NEW(&c->scratch, uint8_t, m->nf + 1), *set = PL_NEW(&c->scratch, uint8_t, m->nf + 1);
     memset(&alone, 0, sizeof alone);
     mesh_adj(m);
     pl_mirror_twins(c, axis, at, twin);
     for (i = 0; i < fs.n; i++) in_l[fs.a[i]] = 1;
-    for (i = 0; i < fs.n; i++) {
-        int f = fs.a[i], n = m->fn[f], g;
-        if (!(m->fflags[f] & FF_HAS_UV)) continue;
+    for (i = 0; i < m->nf; i++) {
+        int f = i, n = m->fn[f], g;
+        if (!in_l[f] || !(m->fflags[f] & FF_HAS_UV)) continue;
         g = pl_mirror_face(m, twin, f);
         if (g < 0) {
             iv_push(&c->scratch, &alone, f);
@@ -15214,12 +15217,16 @@ static void project_face(pl_ctx *c, int f, v3 s, v3 t, double scale, double ou, 
     m->fflags[f] |= FF_HAS_UV;
 }
 
+static void need_uvs(pl_ctx *c, const char *what, const ivec *fs) {
+    int i;
+    for (i = 0; i < fs->n; i++)
+        if (!(c->m.fflags[fs->a[i]] & FF_HAS_UV))
+            pl_fail(c, "uv-missing", "%s: a selected face has no UVs yet (project or unwrap first)", what);
+}
+
 static ivec uv_faces(pl_ctx *c, const char *what) {
     ivec fs = need_faces(c, what);
-    int i;
-    for (i = 0; i < fs.n; i++)
-        if (!(c->m.fflags[fs.a[i]] & FF_HAS_UV))
-            pl_fail(c, "uv-missing", "%s: a selected face has no UVs yet (project or unwrap first)", what);
+    need_uvs(c, what, &fs);
     return fs;
 }
 
@@ -15529,21 +15536,43 @@ static void fit_faces(pl_ctx *c, const ivec *fs, const double *r, int planar) {
 
 /* uv.fit (spec/operations.md): the selected faces together onto one rectangle of the texture, or each
  * onto its own of a list. */
+/* The faces a step maps: the selected ones, or with near: those nearest its points, of the selected ones if
+ * faces are selected. *item is which of a list's values each gets: a value for every face, or every point. */
+static ivec mapped_faces(pl_ctx *c, const char *op, const value *list, const char *values, int **item) {
+    const value *near = opt(c, "near");
+    int many = list->u.l->n > 1, i;
+    ivec fs, of;
+    if (!near) {
+        fs = need_faces(c, op);
+        if (many) check_each(c, op, list, fs.n, values, "faces");
+        *item = PL_NEW(&c->scratch, int, fs.n + 1);
+        for (i = 0; i < fs.n && many; i++) (*item)[i] = i;
+        return fs;
+    }
+    if (many && list->u.l->n != near->u.l->n) pl_fail(c, "arguments", "%s: %d %s for %d points of near:", op, list->u.l->n, values, near->u.l->n);
+    fs = c->m.selkind == K_FACE && sel_count(&c->m) > 0 ? need_faces(c, op) : pl_all_faces(c);
+    fs = pl_near_each(c, op, K_FACE, &fs, near, &of);
+    if (!many) memset(of.a, 0, sizeof *of.a * (size_t)of.n);
+    *item = of.a;
+    c->uv_near = fs;
+    return fs;
+}
+
 void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = need_faces(c, "uv.fit");
+    ivec fs;
     const value *px = opt(c, "pixels"), *rc = opt(c, "rect"), *list = px ? px : rc;
-    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k, n;
+    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k, each, *item;
     if (opt_int(c, "rotate", 0) % 90) pl_fail(c, "arguments", "rotate: is a multiple of 90 degrees");
     if (px && rc) pl_fail(c, "arguments", "give either pixels: or rect:, not both");
     if (!list) pl_fail(c, "arguments", "give the target as pixels: [x0, y0, x1, y1] or rect: [u0, v0, u1, v1]");
-    if (list->u.l->n > 1) check_each(c, "uv.fit", list, fs.n, "rectangles", "faces");
-    if (!planar) fs = uv_faces(c, "uv.fit");
-    n = opt_bool(c, "individual", 0) ? fs.n : list->u.l->n;
-    for (i = 0; i < n; i++) {
-        const value *to = &list->u.l->items[list->u.l->n > 1 ? i : 0];
+    fs = mapped_faces(c, "uv.fit", list, "rectangles", &item);
+    if (!planar) need_uvs(c, "uv.fit", &fs);
+    each = list->u.l->n > 1 || opt_bool(c, "individual", 0);
+    for (i = 0; i < (each ? fs.n : 1); i++) {
+        const value *to = &list->u.l->items[item[i]];
         ivec one = fs;
         double r[4], size[2] = {1, 1};
-        if (n > 1) {
+        if (each) {
             one.a = fs.a + i;
             one.n = 1;
         }
@@ -15732,15 +15761,15 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
  * it corner by corner from its first corner. */
 void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
-    ivec fs = need_faces(c, "uv.reset");
+    ivec fs;
     const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
-    int i, k, n;
+    int i, k, n, *item;
     if (!px == !uvv) pl_fail(c, "arguments", "give the picture's outline as pixels: or as uv: (one of them)");
     list = px ? px : uvv;
-    if (list->u.l->n > 1) check_each(c, "uv.reset", list, fs.n, "outlines", "faces");
+    fs = mapped_faces(c, "uv.reset", list, "outlines", &item);
     for (i = 0; i < fs.n; i++) {
         int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
-        const value *outline = &list->u.l->items[list->u.l->n > 1 ? i : 0];
+        const value *outline = &list->u.l->items[item[i]];
         double tw = 1, th = 1;
         n = outline->u.l->n;
         if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");

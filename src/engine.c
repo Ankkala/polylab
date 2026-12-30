@@ -423,6 +423,7 @@ static int run_step(pl_ctx *c, const stmt *s) {
     pl_symmetry *sym = NULL;
     c->cur = s;
     c->step = s->step;
+    c->uv_near.n = 0;
     if (setjmp(c->jb) != 0) {
         uvl_restore(c);
         pl_arena_free(&c->scratch);

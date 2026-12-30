@@ -641,6 +641,7 @@ typedef struct pl_ctx {
     const char **uvls;  /* UV layer names; 0 is 'default' */
     int uvl_active;     /* the layer UV operations write (`uv.layer`) */
     int uvl_swapped;    /* during a UV step: the layer swapped into layer 0's place, or 0 */
+    ivec uv_near;       /* during a UV step: the faces its near: found, which mirror editing then mirrors */
     int capmatdefs;
     matdef *matdefs;  /* parallel to mats */
 

@@ -801,6 +801,13 @@ static void test_each(void) {
          PAGE "add.plane size: 2, material: 'm'\ninset 0.5\nselect.all\nuv.fit pixels: [0, 32, 64, 0]\n" END},
         {"inset keeps the paint", "plob3d 0.1\nadd.cube size: 2\npaint 0.25\nselect.faces '+z'\ninset 0.5\n" END,
          "plob3d 0.1\nadd.cube size: 2\nselect.faces '+z'\ninset 0.5\nselect.all\npaint 0.25\n" END},
+        {"uv.fit near points", PAGE "add.cube size: 2, material: 'm'\nuv.fit near: [[0, -1, 0], [1, 0, 0]], pixels: [[0, 0, 40, 25], [50, 0, 90, 25]]\n" END,
+         PAGE "add.cube size: 2, material: 'm'\nselect.faces '-y'\nuv.fit pixels: [0, 0, 40, 25]\nselect.faces '+x'\nuv.fit pixels: [50, 0, 90, 25]\n" END},
+        {"uv.reset near points, mirrored", PAGE "add.cube at: [2, 0, 0], material: 'm'\nmirror 'x'\nsymmetry 'x'\nselect.faces where: f => f.x > 0\n"
+              "uv.reset near: [[2, 0, 0.5], [2, -0.5, 0]], pixels: [[0, 0, 40, 25], [50, 0, 90, 25]]\nsymmetry 'none'\n" END,
+         PAGE "add.cube at: [2, 0, 0], material: 'm'\nselect.faces '+z'\nuv.reset pixels: [0, 0, 40, 25]\nselect.faces '-y'\nuv.reset pixels: [50, 0, 90, 25]\nmirror 'x'\n" END},
+        {"uv.fit near points together", PAGE "add.grid size: 4, divisions: 4, material: 'm'\nselect.none\nuv.fit near: [[-1.5, -1.5, 0], [-0.5, -1.5, 0]], pixels: [0, 0, 80, 40]\n" END,
+         PAGE "add.grid size: 4, divisions: 4, material: 'm'\nselect.faces near: [[-1.5, -1.5, 0], [-0.5, -1.5, 0]]\nuv.fit pixels: [0, 0, 80, 40]\n" END},
         {"rotate around an axis", "plob3d 0.1\nadd.cube\nrotate z: 30, pivot: [1, 1, 1]\nadd.cube\nrotate x: 10, y: 20, z: 30, pivot: 'origin'\n" END,
          "plob3d 0.1\nadd.cube\nrotate 'z', 30, pivot: [1, 1, 1]\nadd.cube rotate: [10, 20, 30]\n" END},
         {"faces facing any of several ways", "plob3d 0.1\nadd.cube\nselect.faces ['-z', [1, 0, 0]], expect: 2\ndelete\n" END,
@@ -1693,6 +1700,8 @@ int main(void) {
     expect_error("missing required", "plob3d 0.1\nadd.cube\narray offset: [1, 0, 0]\n", "missing-option", 3);
     expect_error("uv.move by neither", "plob3d 0.1\nadd.plane\nuv.planar\nuv.move where: p => p.x > 0\n", "arguments", 4);
     expect_error("uv.move by pixels of nothing", "plob3d 0.1\nadd.plane\nuv.planar\nuv.move pixels: [1, 0]\n", "arguments", 4);
+    expect_error("uv.fit near another number of points", "plob3d 0.1\ntexture 't', size: [8, 8]\nmaterial.define 'm', texture: 't'\nadd.cube material: 'm'\n"
+                 "uv.fit near: [[0, 0, 1]], pixels: [[0, 0, 4, 4], [4, 0, 8, 4]]\n", "arguments", 5);
     expect_error("rotate by both", "plob3d 0.1\nadd.cube\nrotate 'z', 90, x: 10\n", "arguments", 3);
     expect_error("rotate without its degrees", "plob3d 0.1\nadd.cube\nrotate 'z'\n", "arguments", 3);
     expect_error("faces facing nowhere", "plob3d 0.1\nadd.cube\nselect.faces ['-z', 'up']\n", "type", 3);

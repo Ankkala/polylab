@@ -49,12 +49,16 @@ static void project_face(pl_ctx *c, int f, v3 s, v3 t, double scale, double ou, 
     m->fflags[f] |= FF_HAS_UV;
 }
 
+static void need_uvs(pl_ctx *c, const char *what, const ivec *fs) {
+    int i;
+    for (i = 0; i < fs->n; i++)
+        if (!(c->m.fflags[fs->a[i]] & FF_HAS_UV))
+            pl_fail(c, "uv-missing", "%s: a selected face has no UVs yet (project or unwrap first)", what);
+}
+
 static ivec uv_faces(pl_ctx *c, const char *what) {
     ivec fs = need_faces(c, what);
-    int i;
-    for (i = 0; i < fs.n; i++)
-        if (!(c->m.fflags[fs.a[i]] & FF_HAS_UV))
-            pl_fail(c, "uv-missing", "%s: a selected face has no UVs yet (project or unwrap first)", what);
+    need_uvs(c, what, &fs);
     return fs;
 }
 
@@ -364,21 +368,43 @@ static void fit_faces(pl_ctx *c, const ivec *fs, const double *r, int planar) {
 
 /* uv.fit (spec/operations.md): the selected faces together onto one rectangle of the texture, or each
  * onto its own of a list. */
+/* The faces a step maps: the selected ones, or with near: those nearest its points, of the selected ones if
+ * faces are selected. *item is which of a list's values each gets: a value for every face, or every point. */
+static ivec mapped_faces(pl_ctx *c, const char *op, const value *list, const char *values, int **item) {
+    const value *near = opt(c, "near");
+    int many = list->u.l->n > 1, i;
+    ivec fs, of;
+    if (!near) {
+        fs = need_faces(c, op);
+        if (many) check_each(c, op, list, fs.n, values, "faces");
+        *item = PL_NEW(&c->scratch, int, fs.n + 1);
+        for (i = 0; i < fs.n && many; i++) (*item)[i] = i;
+        return fs;
+    }
+    if (many && list->u.l->n != near->u.l->n) pl_fail(c, "arguments", "%s: %d %s for %d points of near:", op, list->u.l->n, values, near->u.l->n);
+    fs = c->m.selkind == K_FACE && sel_count(&c->m) > 0 ? need_faces(c, op) : pl_all_faces(c);
+    fs = pl_near_each(c, op, K_FACE, &fs, near, &of);
+    if (!many) memset(of.a, 0, sizeof *of.a * (size_t)of.n);
+    *item = of.a;
+    c->uv_near = fs;
+    return fs;
+}
+
 void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec fs = need_faces(c, "uv.fit");
+    ivec fs;
     const value *px = opt(c, "pixels"), *rc = opt(c, "rect"), *list = px ? px : rc;
-    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k, n;
+    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k, each, *item;
     if (opt_int(c, "rotate", 0) % 90) pl_fail(c, "arguments", "rotate: is a multiple of 90 degrees");
     if (px && rc) pl_fail(c, "arguments", "give either pixels: or rect:, not both");
     if (!list) pl_fail(c, "arguments", "give the target as pixels: [x0, y0, x1, y1] or rect: [u0, v0, u1, v1]");
-    if (list->u.l->n > 1) check_each(c, "uv.fit", list, fs.n, "rectangles", "faces");
-    if (!planar) fs = uv_faces(c, "uv.fit");
-    n = opt_bool(c, "individual", 0) ? fs.n : list->u.l->n;
-    for (i = 0; i < n; i++) {
-        const value *to = &list->u.l->items[list->u.l->n > 1 ? i : 0];
+    fs = mapped_faces(c, "uv.fit", list, "rectangles", &item);
+    if (!planar) need_uvs(c, "uv.fit", &fs);
+    each = list->u.l->n > 1 || opt_bool(c, "individual", 0);
+    for (i = 0; i < (each ? fs.n : 1); i++) {
+        const value *to = &list->u.l->items[item[i]];
         ivec one = fs;
         double r[4], size[2] = {1, 1};
-        if (n > 1) {
+        if (each) {
             one.a = fs.a + i;
             one.n = 1;
         }
@@ -567,15 +593,15 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
  * it corner by corner from its first corner. */
 void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
-    ivec fs = need_faces(c, "uv.reset");
+    ivec fs;
     const value *px = opt(c, "pixels"), *uvv = opt(c, "uv"), *list;
-    int i, k, n;
+    int i, k, n, *item;
     if (!px == !uvv) pl_fail(c, "arguments", "give the picture's outline as pixels: or as uv: (one of them)");
     list = px ? px : uvv;
-    if (list->u.l->n > 1) check_each(c, "uv.reset", list, fs.n, "outlines", "faces");
+    fs = mapped_faces(c, "uv.reset", list, "outlines", &item);
     for (i = 0; i < fs.n; i++) {
         int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
-        const value *outline = &list->u.l->items[list->u.l->n > 1 ? i : 0];
+        const value *outline = &list->u.l->items[item[i]];
         double tw = 1, th = 1;
         n = outline->u.l->n;
         if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");

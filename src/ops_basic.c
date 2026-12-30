@@ -553,7 +553,7 @@ void op_untag(pl_ctx *c, const value *a, const uint8_t *g) {
     for (i = 0; i < fs.n; i++) mesh_face_set_tag(&c->m, fs.a[i], t, 0);
 }
 
-static ivec all_faces(pl_ctx *c) {
+ivec pl_all_faces(pl_ctx *c) {
     ivec fs;
     int i;
     memset(&fs, 0, sizeof fs);
@@ -564,7 +564,7 @@ static ivec all_faces(pl_ctx *c) {
 /* Faces the shading operations act on: the selection read as faces (whole faces), or every face
  * when nothing is selected. */
 static ivec shading_faces(pl_ctx *c, const char *what) {
-    return sel_count(&c->m) > 0 ? need_faces(c, what) : all_faces(c);
+    return sel_count(&c->m) > 0 ? need_faces(c, what) : pl_all_faces(c);
 }
 
 /* paint color, alpha: (spec/operations.md): the corners of the selected faces, or of the faces at the
@@ -624,7 +624,7 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
     } else { /* faces: all their corners (every face when nothing is selected) */
         ivec fs, item;
         int *of = PL_NEW(A, int, m->nf + 1); /* the entry of each: a face gets, from 1 */
-        if (near && m->selkind != K_FACE) fs = all_faces(c);
+        if (near && m->selkind != K_FACE) fs = pl_all_faces(c);
         else fs = shading_faces(c, "paint");
         if (near) {
             if (each && each->u.l->n != near->u.l->n)
