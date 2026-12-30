@@ -388,8 +388,26 @@ v3 opt_axes(pl_ctx *c, const char *what, const char *name, double none) {
     return V3(x ? x->u.n : none, y ? y->u.n : none, z ? z->u.n : none);
 }
 
+/* The vertices a step moves: those near: points at, or the selected ones. *item is which of the points each
+ * is at (NULL without near:), *n how many values a list has: one for each point, or for each vertex. */
+static ivec verts_or_near(pl_ctx *c, const char *op, int **item, int *n) {
+    const value *near = opt(c, "near");
+    ivec vs, of;
+    if (near) vs = pl_verts_near(c, op, near, &of);
+    else vs = need_verts(c, op);
+    *item = near ? of.a : NULL;
+    *n = near ? near->u.l->n : vs.n;
+    return vs;
+}
+
+static void check_items(pl_ctx *c, const char *op, const value *each, int n, const char *values) {
+    if (opt(c, "near") && each->u.l->n != n) pl_fail(c, "arguments", "%s: %d %s for %d points of near:", op, each->u.l->n, values, n);
+    check_each(c, op, each, n, values, "vertices");
+}
+
 void op_move(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec vs = need_verts(c, "move");
+    int n, *item;
+    ivec vs = verts_or_near(c, "move", &item, &n);
     v3 d = opt_axes(c, "move", "offset", 0);
     double *w = falloff_weights(c, &vs);
     ivec mv = moved_verts(c, &vs, w);
@@ -436,18 +454,19 @@ void op_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
 
 void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
-    ivec vs = need_verts(c, "align");
     const value *x = opt(c, "x"), *y = opt(c, "y"), *z = opt(c, "z");
-    int i;
+    int n, i, *item;
+    ivec vs = verts_or_near(c, "align", &item, &n);
     if (!x && !y && !z) pl_fail(c, "arguments", "align needs x, y or z");
-    if (x && x->u.l->n > 1) check_each(c, "align x", x, vs.n, "numbers", "vertices");
-    if (y && y->u.l->n > 1) check_each(c, "align y", y, vs.n, "numbers", "vertices");
-    if (z && z->u.l->n > 1) check_each(c, "align z", z, vs.n, "numbers", "vertices");
+    if (x && x->u.l->n > 1) check_items(c, "align x", x, n, "numbers");
+    if (y && y->u.l->n > 1) check_items(c, "align y", y, n, "numbers");
+    if (z && z->u.l->n > 1) check_items(c, "align z", z, n, "numbers");
     for (i = 0; i < vs.n; i++) {
         v3 *p = &m->co[vs.a[i]];
-        if (x) p->x = x->u.l->items[x->u.l->n > 1 ? i : 0].u.n;
-        if (y) p->y = y->u.l->items[y->u.l->n > 1 ? i : 0].u.n;
-        if (z) p->z = z->u.l->items[z->u.l->n > 1 ? i : 0].u.n;
+        int k = item ? item[i] : i;
+        if (x) p->x = x->u.l->items[x->u.l->n > 1 ? k : 0].u.n;
+        if (y) p->y = y->u.l->items[y->u.l->n > 1 ? k : 0].u.n;
+        if (z) p->z = z->u.l->items[z->u.l->n > 1 ? k : 0].u.n;
     }
 }
 
@@ -474,15 +493,15 @@ void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
 
 void op_move_to(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
-    ivec vs = need_verts(c, "moveTo");
     const value *t = opt(c, "target"), *each = opt(c, "each");
     v3 d;
-    int i;
+    int n, i, *item;
+    ivec vs = verts_or_near(c, "moveTo", &item, &n);
     if (!t == !each) pl_fail(c, "arguments", "give a target, or each: a point for every selected vertex");
     if (each) {
         if (opt(c, "pivot")) pl_fail(c, "arguments", "moveTo each: moves every vertex itself: there is no pivot:");
-        check_each(c, "moveTo each", each, vs.n, "points", "vertices");
-        for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = av_vec3(&each->u.l->items[i]);
+        check_items(c, "moveTo each", each, n, "points");
+        for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = av_vec3(&each->u.l->items[item ? item[i] : i]);
         return;
     }
     d = v3_sub(t->k == V_STR ? c->cursor : av_vec3(t), sel_pivot_point(c, opt_str(c, "pivot", "median"), vs.a, vs.n));

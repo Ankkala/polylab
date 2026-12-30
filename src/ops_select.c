@@ -178,30 +178,31 @@ static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value
     pl_arena_reset(A, mk);
 }
 
-/* The faces of fs nearest each of the points, one point's after another's, and in `of` whose each is;
- * a face can't be nearest to two of them. */
-ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, ivec *of) {
+/* The faces or vertices of `el` nearest each of the points, one point's after another's, and in `of`
+ * whose each is; one can't be nearest to two of them. */
+ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec *el, const value *pts, ivec *of) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    uint8_t *cand = PL_NEW(A, uint8_t, m->nf + 1);
-    int *taken = PL_NEW(A, int, m->nf + 1), i, k;
+    int n = kind == K_VERT ? m->nv : m->nf, *taken = PL_NEW(A, int, n + 1), i, k;
+    uint8_t *cand = PL_NEW(A, uint8_t, n + 1);
     ivec out;
     memset(&out, 0, sizeof out);
     memset(of, 0, sizeof *of);
-    for (i = 0; i < fs->n; i++) cand[fs->a[i]] = 1;
+    for (i = 0; i < el->n; i++) cand[el->a[i]] = 1;
     for (k = 0; k < pts->u.l->n; k++) {
-        uint8_t *hit = PL_NEW(A, uint8_t, m->nf + 1);
+        uint8_t *hit = PL_NEW(A, uint8_t, n + 1);
         value one = *pts;
         vlist l = *pts->u.l;
         l.items = pts->u.l->items + k;
         l.n = 1;
         one.u.l = &l;
-        nearest(c, K_FACE, cand, m->nf, &one, hit, 1);
-        for (i = 0; i < m->nf; i++) {
+        nearest(c, kind, cand, n, &one, hit, 1);
+        for (i = 0; i < n; i++) {
             if (!hit[i]) continue;
             if (taken[i]) {
-                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "%s near: points %d and %d are nearest to the same face", op, taken[i], k + 1);
-                pl_diag_elems(c, d, K_FACE, &i, 1);
+                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "%s near: points %d and %d are nearest to the same %s", op, taken[i], k + 1,
+                                       kind == K_VERT ? "vertex" : "face");
+                pl_diag_elems(c, d, kind, &i, 1);
                 longjmp(c->jb, 1);
             }
             taken[i] = k + 1;
@@ -210,6 +211,19 @@ ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, 
         }
     }
     return out;
+}
+
+/* The vertices a step with near: works on: of the selected vertices, or of all when no vertices are. */
+ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of) {
+    ivec vs;
+    int i;
+    if (c->m.selkind == K_VERT && sel_count(&c->m) > 0) {
+        vs = need_verts(c, op);
+    } else {
+        memset(&vs, 0, sizeof vs);
+        for (i = 0; i < c->m.nv; i++) iv_push(&c->scratch, &vs, i);
+    }
+    return pl_near_each(c, op, K_VERT, &vs, pts, of);
 }
 
 /* ------------------------------------------------------------------ query selections */

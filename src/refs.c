@@ -291,6 +291,7 @@ int pl_instance_transform(pl_ctx *c, const char *op) {
     if (strcmp(op, "move") && strcmp(op, "rotate") && strcmp(op, "scale") && strcmp(op, "moveTo")) return 0;
     if ((!strcmp(op, "move") || !strcmp(op, "rotate") || !strcmp(op, "scale")) && opt(c, "falloff"))
         pl_fail(c, "instance", "falloff: bends geometry; an instance moves as a whole");
+    if ((!strcmp(op, "move") || !strcmp(op, "moveTo")) && opt(c, "near")) pl_fail(c, "instance", "near: picks vertices; an instance moves as a whole");
     if (!strcmp(op, "move")) {
         v3 d = opt_axes(c, "move", "offset", 0);
         x[3] = x[3] + d.x;

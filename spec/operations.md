@@ -1079,6 +1079,12 @@ mirrored (6.2).
 
 ### 6.1 Falloff
 
+`move`, `align` and `moveTo` take `near` (points): they work on the vertices nearest each point (2.18,
+NearestAll of one point at a time) instead of the selected ones, of all vertices, or of the selected ones when
+the selection kind is *vert* and it isn't empty. V is then those vertices, and a list has a value for each
+point, in the points' order: how one drags a few points of a shape to where they go. Fails with `arguments` if
+a vertex is nearest to two of the points. The selection is unchanged.
+
 `move`, `scale` and `rotate` take:
 
 | parameter | type | default | flags |
@@ -1136,7 +1142,7 @@ side (see merge). The others work on what is selected, both sides when both are.
 
 ### move
 
-`move offset, x:, y:, z:, falloff:, curve:`
+`move offset, x:, y:, z:, near:, falloff:, curve:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -1177,7 +1183,7 @@ For each moved vertex u in order, with pivot c: `r = P(u) - c`; `q = c + r ⊙ f
 
 ### align
 
-`align x:, y:, z:`
+`align x:, y:, z:, near:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -1207,7 +1213,7 @@ steps makes a meter, that is, `n = round(1 / grid)` is at least 1 and `|n * grid
 
 ### moveTo
 
-`moveTo target, pivot:, each:`
+`moveTo target, pivot:, each:, near:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
@@ -1219,7 +1225,7 @@ Exactly one of target and each (`arguments`). `t` is the target (the cursor for 
 pivot point of V (2.15), `d = t - c`. Each vertex of V: `P(v) = P(v) + d`.
 
 With `each`, every vertex of V goes to a point of its own, in ascending order (the order they were
-made): the k-th vertex to the k-th point. A shape laid out and mapped flat, then pulled into place.
+made): the k-th vertex to the k-th point; with `near`, the vertices at its k-th point go there. A shape laid out and mapped flat, then pulled into place.
 Fails with `arguments` if there are more or fewer points than vertices in V, or with a pivot.
 
 ### push

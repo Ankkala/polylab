@@ -306,6 +306,7 @@ static void test_models_using_models(void) {
         {"edit an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nextrude 0.1\n", "instance"},
         {"moveTo each on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmoveTo each: [[0, 0, 0]]\n", "instance"},
         {"moveTo nowhere on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmoveTo pivot: 'origin'\n", "arguments"},
+        {"move near on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmove x: 1, near: [0, 0, 0]\n", "instance"},
         {"falloff on an instance", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nmove [1, 0, 0], falloff: 1\n", "instance"},
         {"individual pivot", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\nscale 2, pivot: 'individual'\n", "instance"},
         {"missing model", "plob3d 0.1\ninstance 'c', of: 'nope.plob'\n", "unresolved"},
@@ -773,6 +774,14 @@ static void test_each(void) {
         {"fill the gap at a corner", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1], [1, 1, 1]], expect: 3\nfill\n"
               "select.verts near: [[-1, -1, 1], [1, 1, 1], [-1, 1, 1]], expect: 3\nfill\n" END,
          "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges boundary: true\nfill\nselect.verts near: [[-1, -1, 1], [1, 1, 1]]\nconnect\n" END},
+        {"moveTo near points", "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.faces '+z'\n"
+              "moveTo near: [[0.5, 0.5, 0.5], [-1, -1, 1]], each: [[1.5, 1.5, 2], [-2, -2, 3]]\n" END,
+         "plob3d 0.1\nadd.cube\nadd.cube at: [1, 0, 0]\nselect.verts near: [0.5, 0.5, 0.5], expect: 2\nmoveTo [1.5, 1.5, 2]\n"
+         "select.verts near: [-1, -1, 1]\nmoveTo [-2, -2, 3]\nselect.all\n" END},
+        {"align and move near points", "plob3d 0.1\nadd.cube\nalign z: [2, 3], near: [[1, 1, 1], [-1, -1, 1]]\nmove x: 1, near: [1, 1, 2]\nmoveTo [0, 0, 5], near: [-1, -1, 3]\n" END,
+         "plob3d 0.1\nadd.cube\nselect.verts near: [1, 1, 1]\nalign z: 2\nmove x: 1\nselect.verts near: [-1, -1, 1]\nmoveTo [0, 0, 5]\nselect.all\n" END},
+        {"moveTo near points, mirrored", "plob3d 0.1\nadd.cube\nsymmetry 'x'\nmoveTo near: [1, 1, 1], each: [2, 2, 2]\nsymmetry 'none'\n" END,
+         "plob3d 0.1\nadd.cube\nmoveTo near: [[1, 1, 1], [-1, 1, 1]], each: [[2, 2, 2], [-2, 2, 2]]\n" END},
         {"paint near points", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [1, 0, 0]], each: [0.2, 0.7]\nselect.verts where: v => v.x < 0\n"
               "paint 0.4, near: [-1, 0, 0]\n" END,
          "plob3d 0.1\nadd.cube\nselect.faces '+z'\npaint 0.2\nselect.faces '+x'\npaint 0.7\nselect.faces '-x'\npaint 0.4\n" END},
@@ -859,6 +868,8 @@ static void test_each(void) {
     expect_error("fill between two vertices", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1]]\nfill\n", "topology", 6);
     expect_error("fill what has its faces", "plob3d 0.1\nadd.cube\nselect.verts where: v => v.z > 0\nfill\n", "topology", 4);
     expect_error("fill by an edge that has two faces", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges near: [1, 1, 0]\nfill\n", "topology", 6);
+    expect_error("moveTo near of too few", "plob3d 0.1\nadd.cube\nmoveTo near: [[1, 1, 1], [-1, 1, 1]], each: [[2, 2, 2]]\n", "arguments", 3);
+    expect_error("align near one vertex twice", "plob3d 0.1\nadd.cube\nalign z: [1, 2], near: [[1, 1, 1], [1, 1, 1.1]]\n", "arguments", 3);
     expect_error("move nowhere", "plob3d 0.1\nadd.plane\nmove falloff: 1\n", "arguments", 3);
     expect_error("move twice over", "plob3d 0.1\nadd.plane\nmove [1, 0, 0], x: 1\n", "arguments", 3);
     expect_error("scale by nothing", "plob3d 0.1\nadd.plane\nscale pivot: 'origin'\n", "arguments", 3);

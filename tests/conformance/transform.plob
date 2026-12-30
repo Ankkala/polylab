@@ -28,3 +28,10 @@ randomize 0.01
 randomize 0.02, seed: 3, normal: true
 move y: -1.5
 scale x: 2, z: 0.75, pivot: 'origin'
+
+# Points dragged one by one, whatever is selected: those of the selected vertices, or of all.
+add.cube size: 2, at: [8, 0, 0], tag: 'dragged'
+moveTo near: [[7, -1, 1], [9, 1, 1]], each: [[6.5, -1.5, 1.25], [9.5, 1.25, 2]]
+align z: [-2, -1.5], near: [[9, -1, -1], [7, 1, -1]]
+select.verts tag: 'dragged', where: v => v.z > 0
+move [0, 0, 0.5], near: [9, -1, -5]

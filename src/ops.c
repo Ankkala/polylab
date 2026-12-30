@@ -74,14 +74,14 @@ static const opdef OPS[] = {
     {"select.mode", op_select_mode, 0, "convert the selection to faces, edges or vertices", {{"mode", T_ENUM, PR, "face|edge|vert"}}},
 
     /* ---------------------------------------------------------------- transforms */
-    {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, FALLOFF}},
+    {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, {"near", T_POINTS, 0, 0}, FALLOFF}},
     {"scale", op_scale, 0, "scale the selection, evenly or along single axes", {{"factor", T_NUM_OR_VEC3, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
-        {"z", T_NUMS, 0, 0}}},
+        {"z", T_NUMS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}, {"round", T_ENUM, 0, "nearest|zero"}}},
     {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point, or each vertex to a point of its own",
-        {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}}},
+        {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"push", op_push, 0, "move selected vertices along their normals", {{"distance", T_NUM, PR, 0}}},
     {"randomize", op_randomize, 0, "jitter selected vertices (seeded)", {{"amount", T_NUM, PR, 0}, {"seed", T_INT, 0, 0}, {"normal", T_BOOL, 0, 0}}},
 

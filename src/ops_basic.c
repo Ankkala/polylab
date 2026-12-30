@@ -629,7 +629,7 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
         if (near) {
             if (each && each->u.l->n != near->u.l->n)
                 pl_fail(c, "arguments", "paint each: %d colors for %d points", each->u.l->n, near->u.l->n);
-            fs = pl_faces_near(c, "paint", &fs, near, &item);
+            fs = pl_near_each(c, "paint", K_FACE, &fs, near, &item);
         } else {
             check_each(c, "paint each", each, fs.n, "colors", "faces");
         }

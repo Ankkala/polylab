@@ -1443,7 +1443,8 @@ PLOB_INTERNAL void pl_eval_failed(pl_ctx *c, pl_eval *E) PL_NORETURN;
 PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, error if none */
 /* The faces fs each start at their corner start[i] (NULL: as they do) and are fans from it (on), or
  * stop being fans; with mirror editing, their mirror faces do the same. */
-PLOB_INTERNAL ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, ivec *of);
+PLOB_INTERNAL ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec *el, const value *pts, ivec *of);
+PLOB_INTERNAL ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of);
 PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
 PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
@@ -6170,14 +6171,14 @@ static const opdef OPS[] = {
     {"select.mode", op_select_mode, 0, "convert the selection to faces, edges or vertices", {{"mode", T_ENUM, PR, "face|edge|vert"}}},
 
     /* ---------------------------------------------------------------- transforms */
-    {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, FALLOFF}},
+    {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, {"near", T_POINTS, 0, 0}, FALLOFF}},
     {"scale", op_scale, 0, "scale the selection, evenly or along single axes", {{"factor", T_NUM_OR_VEC3, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
-        {"z", T_NUMS, 0, 0}}},
+        {"z", T_NUMS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}, {"round", T_ENUM, 0, "nearest|zero"}}},
     {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point, or each vertex to a point of its own",
-        {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}}},
+        {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"push", op_push, 0, "move selected vertices along their normals", {{"distance", T_NUM, PR, 0}}},
     {"randomize", op_randomize, 0, "jitter selected vertices (seeded)", {{"amount", T_NUM, PR, 0}, {"seed", T_INT, 0, 0}, {"normal", T_BOOL, 0, 0}}},
 
@@ -10584,7 +10585,7 @@ void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
         if (near) {
             if (each && each->u.l->n != near->u.l->n)
                 pl_fail(c, "arguments", "paint each: %d colors for %d points", each->u.l->n, near->u.l->n);
-            fs = pl_faces_near(c, "paint", &fs, near, &item);
+            fs = pl_near_each(c, "paint", K_FACE, &fs, near, &item);
         } else {
             check_each(c, "paint each", each, fs.n, "colors", "faces");
         }
@@ -11395,30 +11396,31 @@ static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value
     pl_arena_reset(A, mk);
 }
 
-/* The faces of fs nearest each of the points, one point's after another's, and in `of` whose each is;
- * a face can't be nearest to two of them. */
-ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, ivec *of) {
+/* The faces or vertices of `el` nearest each of the points, one point's after another's, and in `of`
+ * whose each is; one can't be nearest to two of them. */
+ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec *el, const value *pts, ivec *of) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    uint8_t *cand = PL_NEW(A, uint8_t, m->nf + 1);
-    int *taken = PL_NEW(A, int, m->nf + 1), i, k;
+    int n = kind == K_VERT ? m->nv : m->nf, *taken = PL_NEW(A, int, n + 1), i, k;
+    uint8_t *cand = PL_NEW(A, uint8_t, n + 1);
     ivec out;
     memset(&out, 0, sizeof out);
     memset(of, 0, sizeof *of);
-    for (i = 0; i < fs->n; i++) cand[fs->a[i]] = 1;
+    for (i = 0; i < el->n; i++) cand[el->a[i]] = 1;
     for (k = 0; k < pts->u.l->n; k++) {
-        uint8_t *hit = PL_NEW(A, uint8_t, m->nf + 1);
+        uint8_t *hit = PL_NEW(A, uint8_t, n + 1);
         value one = *pts;
         vlist l = *pts->u.l;
         l.items = pts->u.l->items + k;
         l.n = 1;
         one.u.l = &l;
-        nearest(c, K_FACE, cand, m->nf, &one, hit, 1);
-        for (i = 0; i < m->nf; i++) {
+        nearest(c, kind, cand, n, &one, hit, 1);
+        for (i = 0; i < n; i++) {
             if (!hit[i]) continue;
             if (taken[i]) {
-                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "%s near: points %d and %d are nearest to the same face", op, taken[i], k + 1);
-                pl_diag_elems(c, d, K_FACE, &i, 1);
+                plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "%s near: points %d and %d are nearest to the same %s", op, taken[i], k + 1,
+                                       kind == K_VERT ? "vertex" : "face");
+                pl_diag_elems(c, d, kind, &i, 1);
                 longjmp(c->jb, 1);
             }
             taken[i] = k + 1;
@@ -11427,6 +11429,19 @@ ivec pl_faces_near(pl_ctx *c, const char *op, const ivec *fs, const value *pts, 
         }
     }
     return out;
+}
+
+/* The vertices a step with near: works on: of the selected vertices, or of all when no vertices are. */
+ivec pl_verts_near(pl_ctx *c, const char *op, const value *pts, ivec *of) {
+    ivec vs;
+    int i;
+    if (c->m.selkind == K_VERT && sel_count(&c->m) > 0) {
+        vs = need_verts(c, op);
+    } else {
+        memset(&vs, 0, sizeof vs);
+        for (i = 0; i < c->m.nv; i++) iv_push(&c->scratch, &vs, i);
+    }
+    return pl_near_each(c, op, K_VERT, &vs, pts, of);
 }
 
 /* ------------------------------------------------------------------ query selections */
@@ -12284,8 +12299,26 @@ v3 opt_axes(pl_ctx *c, const char *what, const char *name, double none) {
     return V3(x ? x->u.n : none, y ? y->u.n : none, z ? z->u.n : none);
 }
 
+/* The vertices a step moves: those near: points at, or the selected ones. *item is which of the points each
+ * is at (NULL without near:), *n how many values a list has: one for each point, or for each vertex. */
+static ivec verts_or_near(pl_ctx *c, const char *op, int **item, int *n) {
+    const value *near = opt(c, "near");
+    ivec vs, of;
+    if (near) vs = pl_verts_near(c, op, near, &of);
+    else vs = need_verts(c, op);
+    *item = near ? of.a : NULL;
+    *n = near ? near->u.l->n : vs.n;
+    return vs;
+}
+
+static void check_items(pl_ctx *c, const char *op, const value *each, int n, const char *values) {
+    if (opt(c, "near") && each->u.l->n != n) pl_fail(c, "arguments", "%s: %d %s for %d points of near:", op, each->u.l->n, values, n);
+    check_each(c, op, each, n, values, "vertices");
+}
+
 void op_move(pl_ctx *c, const value *a, const uint8_t *g) {
-    ivec vs = need_verts(c, "move");
+    int n, *item;
+    ivec vs = verts_or_near(c, "move", &item, &n);
     v3 d = opt_axes(c, "move", "offset", 0);
     double *w = falloff_weights(c, &vs);
     ivec mv = moved_verts(c, &vs, w);
@@ -12332,18 +12365,19 @@ void op_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
 
 void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
-    ivec vs = need_verts(c, "align");
     const value *x = opt(c, "x"), *y = opt(c, "y"), *z = opt(c, "z");
-    int i;
+    int n, i, *item;
+    ivec vs = verts_or_near(c, "align", &item, &n);
     if (!x && !y && !z) pl_fail(c, "arguments", "align needs x, y or z");
-    if (x && x->u.l->n > 1) check_each(c, "align x", x, vs.n, "numbers", "vertices");
-    if (y && y->u.l->n > 1) check_each(c, "align y", y, vs.n, "numbers", "vertices");
-    if (z && z->u.l->n > 1) check_each(c, "align z", z, vs.n, "numbers", "vertices");
+    if (x && x->u.l->n > 1) check_items(c, "align x", x, n, "numbers");
+    if (y && y->u.l->n > 1) check_items(c, "align y", y, n, "numbers");
+    if (z && z->u.l->n > 1) check_items(c, "align z", z, n, "numbers");
     for (i = 0; i < vs.n; i++) {
         v3 *p = &m->co[vs.a[i]];
-        if (x) p->x = x->u.l->items[x->u.l->n > 1 ? i : 0].u.n;
-        if (y) p->y = y->u.l->items[y->u.l->n > 1 ? i : 0].u.n;
-        if (z) p->z = z->u.l->items[z->u.l->n > 1 ? i : 0].u.n;
+        int k = item ? item[i] : i;
+        if (x) p->x = x->u.l->items[x->u.l->n > 1 ? k : 0].u.n;
+        if (y) p->y = y->u.l->items[y->u.l->n > 1 ? k : 0].u.n;
+        if (z) p->z = z->u.l->items[z->u.l->n > 1 ? k : 0].u.n;
     }
 }
 
@@ -12370,15 +12404,15 @@ void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
 
 void op_move_to(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
-    ivec vs = need_verts(c, "moveTo");
     const value *t = opt(c, "target"), *each = opt(c, "each");
     v3 d;
-    int i;
+    int n, i, *item;
+    ivec vs = verts_or_near(c, "moveTo", &item, &n);
     if (!t == !each) pl_fail(c, "arguments", "give a target, or each: a point for every selected vertex");
     if (each) {
         if (opt(c, "pivot")) pl_fail(c, "arguments", "moveTo each: moves every vertex itself: there is no pivot:");
-        check_each(c, "moveTo each", each, vs.n, "points", "vertices");
-        for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = av_vec3(&each->u.l->items[i]);
+        check_items(c, "moveTo each", each, n, "points");
+        for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = av_vec3(&each->u.l->items[item ? item[i] : i]);
         return;
     }
     d = v3_sub(t->k == V_STR ? c->cursor : av_vec3(t), sel_pivot_point(c, opt_str(c, "pivot", "median"), vs.a, vs.n));
@@ -20842,6 +20876,7 @@ int pl_instance_transform(pl_ctx *c, const char *op) {
     if (strcmp(op, "move") && strcmp(op, "rotate") && strcmp(op, "scale") && strcmp(op, "moveTo")) return 0;
     if ((!strcmp(op, "move") || !strcmp(op, "rotate") || !strcmp(op, "scale")) && opt(c, "falloff"))
         pl_fail(c, "instance", "falloff: bends geometry; an instance moves as a whole");
+    if ((!strcmp(op, "move") || !strcmp(op, "moveTo")) && opt(c, "near")) pl_fail(c, "instance", "near: picks vertices; an instance moves as a whole");
     if (!strcmp(op, "move")) {
         v3 d = opt_axes(c, "move", "offset", 0);
         x[3] = x[3] + d.x;
