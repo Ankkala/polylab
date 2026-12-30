@@ -79,7 +79,7 @@ static double finite_or_fail(pl_eval *E, double x, int line, int col) {
 enum {
     B_ABS, B_SQRT, B_HYPOT, B_MIN, B_MAX, B_FLOOR, B_CEIL, B_ROUND, B_TRUNC, B_SIGN, B_POW, B_EXP, B_LOG,
     B_SIND, B_COSD, B_TAND, B_ASIND, B_ACOSD, B_ATAND, B_ATAN2D, B_CLAMP, B_LERP, B_LEN, B_LENGTH, B_DOT,
-    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_CONCAT, B_COUNT
+    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_CONCAT, B_SRGB, B_RGB, B_COUNT
 };
 
 static const struct {
@@ -118,6 +118,8 @@ static const struct {
     {"range", 1, 2, "range(n) or range(a, b)"},
     {"map", 2, 2, "map(list, f)"},
     {"concat", 1, 64, "concat(a, b, ...), lists to join"},
+    {"srgb", 1, 1, "srgb(x), x a screen value or a list of them, 0..1"},
+    {"rgb", 1, 1, "rgb(hex), a hex color string, e.g. rgb('#9b4a36')"},
 };
 
 static const struct {
@@ -162,6 +164,27 @@ static int is_numlist(value v) {
     for (i = 0; i < v.u.l->n; i++)
         if (v.u.l->items[i].k != V_NUM) return 0;
     return 1;
+}
+
+/* A screen (sRGB) value as the linear one colors are given in */
+static double srgb_decode(double x) { return x <= 0.04045 ? x / 12.92 : dm_pow((x + 0.055) / 1.055, 2.4); }
+
+/* rgb('#9b4a36'): the hex digits of an sRGB color */
+static value hex_color(pl_eval *E, const char *str, int line, int col) {
+    const char *h = str[0] == '#' ? str + 1 : str;
+    value r = vlist_of(E->A, 3);
+    int k, j;
+    if (strlen(h) != 6) eerr(E, line, col, "rgb takes six hex digits, e.g. '#9b4a36'");
+    for (k = 0; k < 3; k++) {
+        int d[2];
+        for (j = 0; j < 2; j++) {
+            char c = h[2 * k + j];
+            d[j] = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (d[j] < 0) eerr(E, line, col, "'%s' isn't a hex color", str);
+        }
+        r.u.l->items[k] = vnum(srgb_decode((d[0] * 16 + d[1]) / 255.0));
+    }
+    return r;
 }
 
 static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, int col) {
@@ -226,6 +249,18 @@ static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, in
             for (j = 0; j < a[i].u.l->n; j++) r.u.l->items[cnt++] = a[i].u.l->items[j];
         return r;
     }
+    case B_SRGB: {
+        value r;
+        int i;
+        if (a[0].k == V_NUM) return vnum(finite_or_fail(E, srgb_decode(a[0].u.n), line, col));
+        if (!is_numlist(a[0])) eerr(E, line, col, "srgb takes a number or a list of numbers");
+        r = vlist_of(E->A, a[0].u.l->n);
+        for (i = 0; i < a[0].u.l->n; i++) r.u.l->items[i] = vnum(finite_or_fail(E, srgb_decode(a[0].u.l->items[i].u.n), line, col));
+        return r;
+    }
+    case B_RGB:
+        if (a[0].k != V_STR) eerr(E, line, col, "rgb takes a hex color string, e.g. rgb('#9b4a36')");
+        return hex_color(E, a[0].u.s, line, col);
     case B_LEN:
         if (a[0].k == V_LIST) return vnum(a[0].u.l->n);
         if (a[0].k == V_STR) return vnum((double)strlen(a[0].u.s));
@@ -841,6 +876,9 @@ static const char *type_desc(const pdef *pd) {
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
     case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
+    case T_OUTLINE_OR_LIST: return "an outline, a list of 2D points [[x, y], ...], or a list of outlines";
+    case T_RECTS: return "a rectangle [x0, y0, x1, y1] or a list of rectangles";
+    case T_COLORS: return "a list of colors, each a number (a gray) or [r, g, b]";
     case T_PATH: return "a path, as a string literal";
     case T_PIVOT: return "a pivot: 'median', 'bounds', 'origin', 'individual', 'cursor' or a point [x, y, z]";
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
@@ -913,9 +951,31 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         for (i = 0; i < v->u.l->n; i++)
             if (!is_vecn(v->u.l->items[i], 2)) return 0;
         return 1;
+    case T_RECTS:
+        if (is_vecn(*v, 4)) {
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+            return 1;
+        }
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (!is_vecn(v->u.l->items[i], 4)) return 0;
+        return 1;
+    case T_COLORS:
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (v->u.l->items[i].k != V_NUM && !is_vecn(v->u.l->items[i], 3)) return 0;
+        return 1;
     case T_FACES:
     case T_OUTLINES:
+    case T_OUTLINE_OR_LIST:
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        if (pd->type == T_OUTLINE_OR_LIST && is_vecn(v->u.l->items[0], 2)) { /* one outline: a list of one */
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+        }
         for (i = 0; i < v->u.l->n; i++) {
             const value *o = &v->u.l->items[i];
             int j;

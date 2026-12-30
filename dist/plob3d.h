@@ -1089,6 +1089,7 @@ typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
     T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES,
+    T_RECTS, T_OUTLINE_OR_LIST, T_COLORS,
     T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;
 
@@ -1437,6 +1438,7 @@ PLOB_INTERNAL void pl_eval_failed(pl_ctx *c, pl_eval *E) PL_NORETURN;
 PLOB_INTERNAL ivec need_faces(pl_ctx *c, const char *what);  /* selected faces, error if none */
 /* The faces fs each start at their corner start[i] (NULL: as they do) and are fans from it (on), or
  * stop being fans; with mirror editing, their mirror faces do the same. */
+PLOB_INTERNAL void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems);
 PLOB_INTERNAL void set_fans(pl_ctx *c, const ivec *fs, const int *start, int on);
 PLOB_INTERNAL ivec need_verts(pl_ctx *c, const char *what);
 PLOB_INTERNAL v3 sel_pivot_point(pl_ctx *c, const char *pivot, const int *verts, int n);
@@ -4694,7 +4696,7 @@ static double finite_or_fail(pl_eval *E, double x, int line, int col) {
 enum {
     B_ABS, B_SQRT, B_HYPOT, B_MIN, B_MAX, B_FLOOR, B_CEIL, B_ROUND, B_TRUNC, B_SIGN, B_POW, B_EXP, B_LOG,
     B_SIND, B_COSD, B_TAND, B_ASIND, B_ACOSD, B_ATAND, B_ATAN2D, B_CLAMP, B_LERP, B_LEN, B_LENGTH, B_DOT,
-    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_CONCAT, B_COUNT
+    B_CROSS, B_NORMALIZE, B_DIST, B_RANGE, B_MAP, B_CONCAT, B_SRGB, B_RGB, B_COUNT
 };
 
 static const struct {
@@ -4733,6 +4735,8 @@ static const struct {
     {"range", 1, 2, "range(n) or range(a, b)"},
     {"map", 2, 2, "map(list, f)"},
     {"concat", 1, 64, "concat(a, b, ...), lists to join"},
+    {"srgb", 1, 1, "srgb(x), x a screen value or a list of them, 0..1"},
+    {"rgb", 1, 1, "rgb(hex), a hex color string, e.g. rgb('#9b4a36')"},
 };
 
 static const struct {
@@ -4777,6 +4781,27 @@ static int is_numlist(value v) {
     for (i = 0; i < v.u.l->n; i++)
         if (v.u.l->items[i].k != V_NUM) return 0;
     return 1;
+}
+
+/* A screen (sRGB) value as the linear one colors are given in */
+static double srgb_decode(double x) { return x <= 0.04045 ? x / 12.92 : dm_pow((x + 0.055) / 1.055, 2.4); }
+
+/* rgb('#9b4a36'): the hex digits of an sRGB color */
+static value hex_color(pl_eval *E, const char *str, int line, int col) {
+    const char *h = str[0] == '#' ? str + 1 : str;
+    value r = vlist_of(E->A, 3);
+    int k, j;
+    if (strlen(h) != 6) eerr(E, line, col, "rgb takes six hex digits, e.g. '#9b4a36'");
+    for (k = 0; k < 3; k++) {
+        int d[2];
+        for (j = 0; j < 2; j++) {
+            char c = h[2 * k + j];
+            d[j] = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (d[j] < 0) eerr(E, line, col, "'%s' isn't a hex color", str);
+        }
+        r.u.l->items[k] = vnum(srgb_decode((d[0] * 16 + d[1]) / 255.0));
+    }
+    return r;
 }
 
 static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, int col) {
@@ -4841,6 +4866,18 @@ static value call_builtin(pl_eval *E, int b, const value *a, int n, int line, in
             for (j = 0; j < a[i].u.l->n; j++) r.u.l->items[cnt++] = a[i].u.l->items[j];
         return r;
     }
+    case B_SRGB: {
+        value r;
+        int i;
+        if (a[0].k == V_NUM) return vnum(finite_or_fail(E, srgb_decode(a[0].u.n), line, col));
+        if (!is_numlist(a[0])) eerr(E, line, col, "srgb takes a number or a list of numbers");
+        r = vlist_of(E->A, a[0].u.l->n);
+        for (i = 0; i < a[0].u.l->n; i++) r.u.l->items[i] = vnum(finite_or_fail(E, srgb_decode(a[0].u.l->items[i].u.n), line, col));
+        return r;
+    }
+    case B_RGB:
+        if (a[0].k != V_STR) eerr(E, line, col, "rgb takes a hex color string, e.g. rgb('#9b4a36')");
+        return hex_color(E, a[0].u.s, line, col);
     case B_LEN:
         if (a[0].k == V_LIST) return vnum(a[0].u.l->n);
         if (a[0].k == V_STR) return vnum((double)strlen(a[0].u.s));
@@ -5456,6 +5493,9 @@ static const char *type_desc(const pdef *pd) {
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
     case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
+    case T_OUTLINE_OR_LIST: return "an outline, a list of 2D points [[x, y], ...], or a list of outlines";
+    case T_RECTS: return "a rectangle [x0, y0, x1, y1] or a list of rectangles";
+    case T_COLORS: return "a list of colors, each a number (a gray) or [r, g, b]";
     case T_PATH: return "a path, as a string literal";
     case T_PIVOT: return "a pivot: 'median', 'bounds', 'origin', 'individual', 'cursor' or a point [x, y, z]";
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
@@ -5528,9 +5568,31 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         for (i = 0; i < v->u.l->n; i++)
             if (!is_vecn(v->u.l->items[i], 2)) return 0;
         return 1;
+    case T_RECTS:
+        if (is_vecn(*v, 4)) {
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+            return 1;
+        }
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (!is_vecn(v->u.l->items[i], 4)) return 0;
+        return 1;
+    case T_COLORS:
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (v->u.l->items[i].k != V_NUM && !is_vecn(v->u.l->items[i], 3)) return 0;
+        return 1;
     case T_FACES:
     case T_OUTLINES:
+    case T_OUTLINE_OR_LIST:
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        if (pd->type == T_OUTLINE_OR_LIST && is_vecn(v->u.l->items[0], 2)) { /* one outline: a list of one */
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+        }
         for (i = 0; i < v->u.l->n; i++) {
             const value *o = &v->u.l->items[i];
             int j;
@@ -5994,9 +6056,11 @@ static const opdef OPS[] = {
     {"move", op_move, 0, "move the selection", {{"offset", T_VEC3, PR, 0}, FALLOFF}},
     {"scale", op_scale, 0, "scale the selection", {{"factor", T_NUM_OR_VEC3, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
-    {"align", op_align, 0, "set a coordinate of every selected vertex", {{"x", T_NUM, 0, 0}, {"y", T_NUM, 0, 0}, {"z", T_NUM, 0, 0}}},
+    {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
+        {"z", T_NUMS, 0, 0}}},
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}}},
-    {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point", {{"target", T_POINT_OR_CURSOR, PR, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}}},
+    {"moveTo", op_move_to, 0, "move the selection so its pivot lands on a point, or each vertex to a point of its own",
+        {{"target", T_POINT_OR_CURSOR, POS, 0}, {"pivot", T_ENUM, 0, "median|bounds|origin"}, {"each", T_POINTS, 0, 0}}},
     {"push", op_push, 0, "move selected vertices along their normals", {{"distance", T_NUM, PR, 0}}},
     {"randomize", op_randomize, 0, "jitter selected vertices (seeded)", {{"amount", T_NUM, PR, 0}, {"seed", T_INT, 0, 0}, {"normal", T_BOOL, 0, 0}}},
 
@@ -6056,7 +6120,7 @@ static const opdef OPS[] = {
     {"untag", op_untag, 0, "remove a tag from the selected faces", {{"name", T_STR, PR, 0}}},
     {"smooth", op_smooth, 0, "shade the selected faces smooth", {{"angle", T_NUM, 0, 0}, {"weighted", T_BOOL, 0, 0}}},
     {"paint", op_paint, 0, "color the selected faces, or the selected vertices on every face around them",
-        {{"color", T_VEC3, PR, 0}, {"alpha", T_NUM, 0, 0}}},
+        {{"color", T_NUM_OR_VEC3, POS, 0}, {"alpha", T_NUM, 0, 0}, {"each", T_COLORS, 0, 0}}},
     {"flat", op_flat, 0, "shade the selected faces flat", {{0, 0, 0, 0}}},
     {"fan", op_fan, 0, "triangulate the selected faces as fans from their first corner (which diagonal a quad is split along)",
         {{"on", T_BOOL, POS, 0}, {"from", T_POINTS, 0, 0}, {"corner", T_INT, 0, 0}}},
@@ -6068,12 +6132,12 @@ static const opdef OPS[] = {
     {"uv.box", op_uv_box, 0, "cube projection", {{"along", T_ENUM, 0, "x|y|z|long"}, {"scale", T_NUM, 0, 0}, {"offset", T_VEC2, 0, 0}, {"center", T_VEC2, 0, 0}}},
     {"uv.planar", op_uv_planar, 0, "planar projection", {{"normal", T_DIR, 0, 0}, {"along", T_DIR, 0, 0}, {"scale", T_NUM, 0, 0}, {"offset", T_VEC2, 0, 0}, {"center", T_VEC2, 0, 0}}},
     {"uv.cylinder", op_uv_cylinder, 0, "cylindrical projection", {{"axis", T_AXIS, 0, 0}, {"center", T_VEC3, 0, 0}, {"radius", T_NUM, 0, 0}}},
-    {"uv.fit", op_uv_fit, 0, "map the selected faces onto a rectangle of the texture", {{"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0},
+    {"uv.fit", op_uv_fit, 0, "map the selected faces onto a rectangle of the texture, or each onto one of its own", {{"pixels", T_RECTS, 0, 0}, {"rect", T_RECTS, 0, 0},
         {"project", T_ENUM, 0, "planar|none"}, {"rotate", T_INT, 0, 0}, {"flip", T_ENUM, 0, "none|u|v"}}},
     {"uv.set", op_uv_set, 0, "map faces like a reference polygon (its corners and their UVs)", {{"at", T_POINTS, REQ, 0}, {"pixels", T_VEC2S, 0, 0},
         {"uv", T_VEC2S, 0, 0}, {"tol", T_NUM, 0, 0}, {"fan", T_BOOL, 0, 0}}},
-    {"uv.reset", op_uv_reset, 0, "every face shows the same picture, corner by corner from its first corner", {{"pixels", T_VEC2S, 0, 0},
-        {"uv", T_VEC2S, 0, 0}, {"fan", T_BOOL, 0, 0}}},
+    {"uv.reset", op_uv_reset, 0, "every face shows the same picture, or each one of its own, corner by corner from its first corner",
+        {{"pixels", T_OUTLINE_OR_LIST, 0, 0}, {"uv", T_OUTLINE_OR_LIST, 0, 0}, {"fan", T_BOOL, 0, 0}}},
     {"uv.unwrap", op_uv_unwrap, 0, "cut charts by angle and seams, project and pack them", {{"angle", T_NUM, 0, 0}, {"margin", T_NUM, 0, 0},
         {"pixels", T_RECT, 0, 0}, {"rect", T_RECT, 0, 0}}},
     {"uv.pack", op_uv_pack, 0, "pack the UV islands into a region at one texel density", {{"margin", T_NUM, 0, 0}, {"pixels", T_RECT, 0, 0},
@@ -6142,6 +6206,9 @@ static const char *type_name(const pdef *p) {
     case T_RECT: return "[x0, y0, x1, y1]";
     case T_VEC2S: return "[[x, y], ...]";
     case T_OUTLINES: return "[[[x, y], ...], ...]";
+    case T_OUTLINE_OR_LIST: return "[[x, y], ...] | list of outlines";
+    case T_RECTS: return "[x0, y0, x1, y1] | list of rectangles";
+    case T_COLORS: return "list of numbers or [r, g, b]";
     case T_FACES: return "[[[x, y, z], ...], ...]";
     case T_PATH: return "'relative/path'";
     case T_PIVOT: return "'median' | 'bounds' | 'origin' | 'individual' | 'cursor' | [x, y, z]";
@@ -10285,33 +10352,64 @@ static void paint_corner(mesh *m, int f, int k, const double *rgba) {
     for (j = 0; j < 4; j++) m->ccol[4 * (m->fc[f] + k) + j] = rgba[j];
 }
 
+/* Entry i of `each:`, a gray or a color, into rgba */
+static void each_color(const value *each, int i, double *rgba) {
+    const value *v = &each->u.l->items[i];
+    int k;
+    for (k = 0; k < 3; k++) rgba[k] = v->k == V_NUM ? v->u.n : v->u.l->items[k].u.n;
+}
+
+/* `each:` has one value for each of the n selected elements, or the step fails */
+void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems) {
+    if (each && each->u.l->n != n) pl_fail(c, "arguments", "%s: %d %s for %d selected %s", op, each->u.l->n, values, n, elems);
+}
+
 void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    v3 col = opt_vec3(c, "color", V3(1, 1, 1));
+    const value *col = opt(c, "color"), *each = opt(c, "each");
     double rgba[4];
     int i, k, *twin;
-    rgba[0] = col.x;
-    rgba[1] = col.y;
-    rgba[2] = col.z;
+    if (!col == !each) pl_fail(c, "arguments", "give one color, or each: a color for every selected face or vertex");
+    rgba[0] = rgba[1] = rgba[2] = 0;
+    if (col)
+        for (k = 0; k < 3; k++) rgba[k] = col->k == V_NUM ? col->u.n : col->u.l->items[k].u.n;
     rgba[3] = opt_num(c, "alpha", 1);
-    for (k = 0; k < 4; k++)
-        if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
+    for (i = 0; i < (each ? each->u.l->n : 1); i++) {
+        if (each) each_color(each, i, rgba);
+        for (k = 0; k < 4; k++)
+            if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
+    }
     if (sel_count(m) > 0 && m->selkind != K_FACE) { /* vertices: their corners, on every face */
         ivec vs = need_verts(c, "paint");
-        uint8_t *on = PL_NEW(A, uint8_t, m->nv + 1);
+        int *of = PL_NEW(A, int, m->nv + 1); /* the selected vertex whose color a vertex gets, from 1 */
+        check_each(c, "paint each", each, vs.n, "colors", "vertices");
         twin = mirror_twins(c);
-        for (i = 0; i < vs.n; i++) {
-            on[vs.a[i]] = 1;
-            if (twin && twin[vs.a[i]] >= 0) on[twin[vs.a[i]]] = 1;
-        }
+        for (i = 0; i < vs.n; i++) of[vs.a[i]] = i + 1;
+        for (i = 0; i < vs.n && twin; i++)
+            if (twin[vs.a[i]] >= 0 && !of[twin[vs.a[i]]]) of[twin[vs.a[i]]] = i + 1;
         for (i = 0; i < m->nf; i++)
-            for (k = 0; k < m->fn[i]; k++)
-                if (on[mesh_fv(m, i, k)]) paint_corner(m, i, k, rgba);
+            for (k = 0; k < m->fn[i]; k++) {
+                int v = of[mesh_fv(m, i, k)];
+                if (!v) continue;
+                if (each) each_color(each, v - 1, rgba);
+                paint_corner(m, i, k, rgba);
+            }
     } else { /* faces: all their corners (every face when nothing is selected) */
-        ivec fs = with_mirror_faces(c, shading_faces(c, "paint"));
-        for (i = 0; i < fs.n; i++)
-            for (k = 0; k < m->fn[fs.a[i]]; k++) paint_corner(m, fs.a[i], k, rgba);
+        ivec fs = shading_faces(c, "paint");
+        int *of = PL_NEW(A, int, m->nf + 1);
+        check_each(c, "paint each", each, fs.n, "colors", "faces");
+        twin = mirror_twins(c);
+        for (i = 0; i < fs.n; i++) of[fs.a[i]] = i + 1;
+        for (i = 0; i < fs.n && twin; i++) {
+            int h = pl_mirror_face(m, twin, fs.a[i]);
+            if (h >= 0 && !of[h]) of[h] = i + 1;
+        }
+        for (i = 0; i < m->nf; i++) {
+            if (!of[i]) continue;
+            if (each) each_color(each, of[i] - 1, rgba);
+            for (k = 0; k < m->fn[i]; k++) paint_corner(m, i, k, rgba);
+        }
     }
     mesh_touch(m);
 }
@@ -11910,11 +12008,14 @@ void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *x = opt(c, "x"), *y = opt(c, "y"), *z = opt(c, "z");
     int i;
     if (!x && !y && !z) pl_fail(c, "arguments", "align needs x, y or z");
+    if (x && x->u.l->n > 1) check_each(c, "align x", x, vs.n, "numbers", "vertices");
+    if (y && y->u.l->n > 1) check_each(c, "align y", y, vs.n, "numbers", "vertices");
+    if (z && z->u.l->n > 1) check_each(c, "align z", z, vs.n, "numbers", "vertices");
     for (i = 0; i < vs.n; i++) {
         v3 *p = &m->co[vs.a[i]];
-        if (x) p->x = x->u.n;
-        if (y) p->y = y->u.n;
-        if (z) p->z = z->u.n;
+        if (x) p->x = x->u.l->items[x->u.l->n > 1 ? i : 0].u.n;
+        if (y) p->y = y->u.l->items[y->u.l->n > 1 ? i : 0].u.n;
+        if (z) p->z = z->u.l->items[z->u.l->n > 1 ? i : 0].u.n;
     }
 }
 
@@ -11942,10 +12043,17 @@ void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
 void op_move_to(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec vs = need_verts(c, "moveTo");
-    const value *t = opt(c, "target");
-    v3 target = t->k == V_STR ? c->cursor : av_vec3(t);
-    v3 pv = sel_pivot_point(c, opt_str(c, "pivot", "median"), vs.a, vs.n), d = v3_sub(target, pv);
+    const value *t = opt(c, "target"), *each = opt(c, "each");
+    v3 d;
     int i;
+    if (!t == !each) pl_fail(c, "arguments", "give a target, or each: a point for every selected vertex");
+    if (each) {
+        if (opt(c, "pivot")) pl_fail(c, "arguments", "moveTo each: moves every vertex itself: there is no pivot:");
+        check_each(c, "moveTo each", each, vs.n, "points", "vertices");
+        for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = av_vec3(&each->u.l->items[i]);
+        return;
+    }
+    d = v3_sub(t->k == V_STR ? c->cursor : av_vec3(t), sel_pivot_point(c, opt_str(c, "pivot", "median"), vs.a, vs.n));
     for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = v3_add(m->co[vs.a[i]], d);
 }
 
@@ -14545,40 +14653,65 @@ void op_uv_snap(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ fitting into a region */
 
-/* Map the selected faces' UVs (projected first unless project: 'none') onto a rectangle of the
- * texture: stretch the UV bounding box to fill it exactly. rotate: quarter turns clockwise,
- * flip: mirror u or v, both applied before fitting. */
-void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
+/* The UVs of the faces fs, together, onto the rectangle r of the texture (u0, v0, u1, v1; reversed, they
+ * mirror): projected first when planar, then turned, then their bounds stretched to fill it exactly. */
+static void fit_faces(pl_ctx *c, const ivec *fs, const double *r, int planar) {
     mesh *m = &c->m;
-    ivec fs = need_faces(c, "uv.fit");
-    const char *proj = opt_str(c, "project", "planar"), *flip = opt_str(c, "flip", "none");
+    const char *flip = opt_str(c, "flip", "none");
     int rot = opt_int(c, "rotate", 0), i, k;
-    double r[4], tw, th, lo[2], hi[2];
-    if (rot % 90) pl_fail(c, "arguments", "rotate: is a multiple of 90 degrees");
-    target_region(c, &fs, r, &tw, &th, 1);
-    if (!strcmp(proj, "planar")) {
-        v3 n = region_normal(m, fs.a, fs.n), s, t;
+    double lo[2], hi[2];
+    if (planar) {
+        v3 n = region_normal(m, fs->a, fs->n), s, t;
         if (v3_len2(n) == 0) n = V3(0, 0, 1);
         planar_basis(n, &s, &t);
-        for (i = 0; i < fs.n; i++) project_face(c, fs.a[i], s, t, 1, 0, 0);
-    } else {
-        fs = uv_faces(c, "uv.fit");
+        for (i = 0; i < fs->n; i++) project_face(c, fs->a[i], s, t, 1, 0, 0);
     }
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < m->fn[fs.a[i]]; k++) {
-            double *uv = m->cuv + 2 * (m->fc[fs.a[i]] + k);
+    for (i = 0; i < fs->n; i++)
+        for (k = 0; k < m->fn[fs->a[i]]; k++) {
+            double *uv = m->cuv + 2 * (m->fc[fs->a[i]] + k);
             if (!strcmp(flip, "u")) uv[0] = -uv[0];
             if (!strcmp(flip, "v")) uv[1] = -uv[1];
             quarter_turns(&uv[0], &uv[1], rot / 90);
         }
-    uv_bounds(c, fs.a, fs.n, lo, hi);
+    uv_bounds(c, fs->a, fs->n, lo, hi);
     if (!(hi[0] > lo[0] && hi[1] > lo[1])) pl_fail(c, "topology", "uv.fit: the faces' UVs have no extent to fit (flat along u or v)");
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < m->fn[fs.a[i]]; k++) {
-            double *uv = m->cuv + 2 * (m->fc[fs.a[i]] + k);
+    for (i = 0; i < fs->n; i++)
+        for (k = 0; k < m->fn[fs->a[i]]; k++) {
+            double *uv = m->cuv + 2 * (m->fc[fs->a[i]] + k);
             uv[0] = r[0] + (uv[0] - lo[0]) / (hi[0] - lo[0]) * (r[2] - r[0]);
             uv[1] = r[1] + (uv[1] - lo[1]) / (hi[1] - lo[1]) * (r[3] - r[1]);
         }
+}
+
+/* uv.fit (spec/operations.md): the selected faces together onto one rectangle of the texture, or each
+ * onto its own of a list. */
+void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
+    ivec fs = need_faces(c, "uv.fit");
+    const value *px = opt(c, "pixels"), *rc = opt(c, "rect"), *list = px ? px : rc;
+    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k;
+    if (opt_int(c, "rotate", 0) % 90) pl_fail(c, "arguments", "rotate: is a multiple of 90 degrees");
+    if (px && rc) pl_fail(c, "arguments", "give either pixels: or rect:, not both");
+    if (!list) pl_fail(c, "arguments", "give the target as pixels: [x0, y0, x1, y1] or rect: [u0, v0, u1, v1]");
+    if (list->u.l->n > 1) check_each(c, "uv.fit", list, fs.n, "rectangles", "faces");
+    if (!planar) fs = uv_faces(c, "uv.fit");
+    for (i = 0; i < list->u.l->n; i++) {
+        ivec one = fs;
+        double r[4], size[2] = {1, 1};
+        if (list->u.l->n > 1) {
+            one.a = fs.a + i;
+            one.n = 1;
+        }
+        if (px) {
+            int tx = faces_texture(c, &one);
+            if (tx < 0 || !c->textures[tx].w)
+                pl_fail(c, "arguments", "pixels: needs the faces' material to have a texture with a declared size");
+            size[0] = c->textures[tx].w;
+            size[1] = c->textures[tx].h;
+        }
+        for (k = 0; k < 4; k++) r[k] = list->u.l->items[i].u.l->items[k].u.n / size[k % 2];
+        if (r[0] == r[2] || r[1] == r[3]) pl_fail(c, "arguments", "uv.fit: the target rectangle is empty");
+        fit_faces(c, &one, r, planar);
+    }
 }
 
 /* ------------------------------------------------------------------ exact UVs */
@@ -14749,8 +14882,8 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     }
 }
 
-/* uv.reset (spec/operations.md): every face shows the same picture, laid on it corner by corner from
- * its first corner. */
+/* uv.reset (spec/operations.md): every face shows the same picture, or each its own of a list, laid on
+ * it corner by corner from its first corner. */
 void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.reset");
@@ -14758,13 +14891,15 @@ void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
     int i, k, n;
     if (!px == !uvv) pl_fail(c, "arguments", "give the picture's outline as pixels: or as uv: (one of them)");
     list = px ? px : uvv;
-    n = list->u.l->n;
-    if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");
+    if (list->u.l->n > 1) check_each(c, "uv.reset", list, fs.n, "outlines", "faces");
     for (i = 0; i < fs.n; i++) {
         int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        const value *outline = &list->u.l->items[list->u.l->n > 1 ? i : 0];
         double tw = 1, th = 1;
+        n = outline->u.l->n;
+        if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");
         if (m->fn[f] != n) {
-            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.reset: a selected face has %d corners, the outline %d points", m->fn[f], n);
+            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.reset: a selected face has %d corners, its outline %d points", m->fn[f], n);
             pl_diag_elems(c, d, K_FACE, &f, 1);
             longjmp(c->jb, 1);
         }
@@ -14775,7 +14910,7 @@ void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
             th = c->textures[tx].h;
         }
         for (k = 0; k < n; k++) {
-            const value *q = &list->u.l->items[k];
+            const value *q = &outline->u.l->items[k];
             m->cuv[2 * (m->fc[f] + k)] = q->u.l->items[0].u.n / tw;
             m->cuv[2 * (m->fc[f] + k) + 1] = q->u.l->items[1].u.n / th;
         }
@@ -18478,34 +18613,6 @@ static value b_pack(margs *A, int nc) {
 static value b_color(margs *A) { return b_pack(A, 3); }
 static value b_vector(margs *A) { return b_pack(A, 2); }
 
-/* rgb('#9b4a36'): an sRGB hex color as a linear 3-list (a value, not a field) */
-static value b_rgb(margs *A) {
-    int has, line, col, k;
-    value s = marg(A, "hex", 0, &has, &line, &col), out;
-    const char *h;
-    if (!has || s.k != V_STR) pl_eval_error(A->E, line, col, NULL, "rgb takes a hex color string, e.g. rgb('#9b4a36')");
-    h = s.u.s[0] == '#' ? s.u.s + 1 : s.u.s;
-    if (strlen(h) != 6) pl_eval_error(A->E, line, col, NULL, "rgb takes six hex digits, e.g. '#9b4a36'");
-    margs_done(A);
-    out.k = V_LIST;
-    out.u.l = PL_NEW(A->E->A, vlist, 1);
-    out.u.l->n = 3;
-    out.u.l->items = PL_NEW(A->E->A, value, 3);
-    for (k = 0; k < 3; k++) {
-        int d[2], j;
-        double x;
-        for (j = 0; j < 2; j++) {
-            char c = h[2 * k + j];
-            d[j] = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-            if (d[j] < 0) pl_eval_error(A->E, line, col, NULL, "'%s' isn't a hex color", s.u.s);
-        }
-        x = (d[0] * 16 + d[1]) / 255.0;
-        out.u.l->items[k].k = V_NUM;
-        out.u.l->items[k].u.n = x <= 0.04045 ? x / 12.92 : dm_pow((x + 0.055) / 1.055, 2.4);
-    }
-    return out;
-}
-
 typedef value (*mbuilder)(margs *A);
 static const struct {
     const char *name;
@@ -18537,7 +18644,6 @@ static const struct {
     {"image", b_image},
     {"color", b_color},
     {"vector", b_vector},
-    {"rgb", b_rgb},
     {NULL, NULL},
 };
 

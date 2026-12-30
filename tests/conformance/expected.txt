@@ -7,6 +7,7 @@ b88b66850189e8ab  tests/conformance/bridge.plob
 65323b1fedb67b17  tests/conformance/bridgeplates.plob
 a78e21fab5f53c41  tests/conformance/connect.plob
 29a115657ea83f0a  tests/conformance/dissolve.plob
+62a446ed36e6def5  tests/conformance/each.plob
 804cccee2a245748  tests/conformance/edit.plob
 46263bfbf0409e87  tests/conformance/extrude.plob
 1012b2a51d420790  tests/conformance/fan.plob

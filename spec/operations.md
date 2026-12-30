@@ -1139,10 +1139,11 @@ For each moved vertex u in order, with pivot c: `r = P(u) - c`; `q = c + r ⊙ f
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| x, y, z | number | – | |
+| x, y, z | number or list of numbers | – | |
 
 Fails with `arguments` if none is given (after need verts). Each vertex of V gets the given
-coordinates.
+coordinates. A list has a number for each vertex of V, in ascending order (the order they were made):
+the heights of a grid's points, say (`arguments` on a count mismatch; a list of one is for all).
 
 ### snap
 
@@ -1162,15 +1163,20 @@ steps makes a meter, that is, `n = round(1 / grid)` is at least 1 and `|n * grid
 
 ### moveTo
 
-`moveTo target, pivot:`
+`moveTo target, pivot:, each:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| target | point or cursor | | pos, req |
+| target | point or cursor | – | pos |
 | pivot | one of `'median' \| 'bounds' \| 'origin'` | `'median'` | |
+| each | list of points | – | |
 
-`t` is the target (the cursor for `'cursor'`), c the pivot point of V (2.15), `d = t - c`. Each
-vertex of V: `P(v) = P(v) + d`.
+Exactly one of target and each (`arguments`). `t` is the target (the cursor for `'cursor'`), c the
+pivot point of V (2.15), `d = t - c`. Each vertex of V: `P(v) = P(v) + d`.
+
+With `each`, every vertex of V goes to a point of its own, in ascending order (the order they were
+made): the k-th vertex to the k-th point. A shape laid out and mapped flat, then pulled into place.
+Fails with `arguments` if there are more or fewer points than vertices in V, or with a pivot.
 
 ### push
 
@@ -2174,15 +2180,19 @@ L = need faces. `tag` appends the tag to the tag table if new and gives it to th
 
 ### paint
 
-`paint color, alpha:`
+`paint color, alpha:, each:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| color | [r, g, b] (linear, 0..1) | | pos, req |
+| color | number or [r, g, b] (linear, 0..1) | – | pos |
 | alpha | number (0..1) | 1 | |
+| each | list of colors, each a number or [r, g, b] | – | |
 
-Colors corners (model.md, corner attributes) with `(r, g, b, alpha)`. Fails with `arguments` if a
-component is outside 0..1. **Faces**: when the selection kind is *face*, or nothing is selected
+Colors corners (model.md, corner attributes) with `(r, g, b, alpha)`; a number g is the gray
+`(g, g, g)`. Exactly one of color and each is given (`arguments`). With `each`, every painted face (or
+vertex of V) has a color of its own, in ascending order: as many as there are of them (`arguments`),
+and a mirror image takes the color of what it mirrors. Fails with `arguments` if a component is
+outside 0..1. **Faces**: when the selection kind is *face*, or nothing is selected
 (then every face), every corner of those faces. **Vertices**: when the selection kind is *vert* or
 *edge*, SelVerts (V): every corner, of any face, whose vertex is in V. With mirror editing on
 (`symmetry`), the mirror images are painted too: the mirror face (2.23) of each painted face, or
@@ -2347,19 +2357,22 @@ each corner (position p, `q = p - C`): `a = ang(q)`; if `a - ref > 180`, `a = a 
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| pixels | [x0, y0, x1, y1] | – | |
-| rect | [x0, y0, x1, y1] | – | |
+| pixels | [x0, y0, x1, y1] or a list of them | – | |
+| rect | [x0, y0, x1, y1] or a list of them | – | |
 | project | one of `'planar' \| 'none'` | `'planar'` | |
 | rotate | whole number | 0 | |
 | flip | one of `'none' \| 'u' \| 'v'` | `'none'` | |
 
 Maps the faces onto a rectangle of the texture, the way atlas-textured models place each
-polygon group on a region of a texture page.
+polygon group on a region of a texture page. A list of more than one has a rectangle for each face of
+L, in ascending order (`arguments` on a count mismatch): each face is then mapped by itself, as below
+with L that face alone, such as the walls of a house, each upright on its own part of the page.
 
 1. **Target.** Exactly one of pixels or rect (`arguments` otherwise). `pixels` are pixel-edge
    coordinates of the texture of the material of L's first face, which must have a declared
    size (w, h) (`arguments` otherwise): the target is `[x0/w, y0/h, x1/w, y1/h]`. `rect` is the
-   target in normalized UV. `x1 > x0` and `y1 > y0` are required (`arguments`).
+   target in normalized UV. `x1 < x0` mirrors the faces along u and `y1 < y0` along v; equal, they
+   fail (`arguments`).
 2. **Projection.** With `'planar'`: n = `norm(Σ Newell vectors of L)` (or (0, 0, 1) if zero), and
    every face of L is projected with the planar axes of n (with each face's tile, scale 1, no
    offset). With `'none'`, the faces' current UVs are used (`uv-missing` if any lacks them).
@@ -2429,16 +2442,18 @@ new topology: faces split differently than the reference still match it.
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| pixels | list of 3 to 16 [x, y] | – | |
-| uv | list of 3 to 16 [u, v] | – | |
+| pixels | list of 3 to 16 [x, y], or a list of such outlines | – | |
+| uv | list of 3 to 16 [u, v], or a list of such outlines | – | |
 | fan | boolean | false | |
 
 Every face of L shows the same picture, laid on it corner by corner (as Blender's *Reset UVs* gives
-every face the whole image): corner k of each face gets point k of the outline. Exactly one of
+every face the whole image): corner k of each face gets point k of the outline. A list of more than one
+outline has one for each face of L, in ascending order (`arguments` on a count mismatch): each face
+shows a picture of its own. Exactly one of
 `pixels` (pixel-edge coordinates in the texture of each face's material, which must have a declared
 size: `arguments`) and `uv` (normalized) gives the outline (`arguments` otherwise, and for fewer than
 3 or more than 16 points). Fails with `arguments` if a face of L has another number of corners than
-the outline: map the triangles and the quads each with their own. The first corner is the one a face
+its outline: map the triangles and the quads each with their own. The first corner is the one a face
 starts at (`fan from:` and `uv.set fan: true` choose it; else as the operation that made the face left
 it). With `fan: true` the faces of L get *fan* too, and with mirror editing on their mirror faces (see
 `fan`). UVs of other layers stay.

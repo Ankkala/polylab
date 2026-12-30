@@ -432,11 +432,14 @@ void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *x = opt(c, "x"), *y = opt(c, "y"), *z = opt(c, "z");
     int i;
     if (!x && !y && !z) pl_fail(c, "arguments", "align needs x, y or z");
+    if (x && x->u.l->n > 1) check_each(c, "align x", x, vs.n, "numbers", "vertices");
+    if (y && y->u.l->n > 1) check_each(c, "align y", y, vs.n, "numbers", "vertices");
+    if (z && z->u.l->n > 1) check_each(c, "align z", z, vs.n, "numbers", "vertices");
     for (i = 0; i < vs.n; i++) {
         v3 *p = &m->co[vs.a[i]];
-        if (x) p->x = x->u.n;
-        if (y) p->y = y->u.n;
-        if (z) p->z = z->u.n;
+        if (x) p->x = x->u.l->items[x->u.l->n > 1 ? i : 0].u.n;
+        if (y) p->y = y->u.l->items[y->u.l->n > 1 ? i : 0].u.n;
+        if (z) p->z = z->u.l->items[z->u.l->n > 1 ? i : 0].u.n;
     }
 }
 
@@ -464,10 +467,17 @@ void op_snap(pl_ctx *c, const value *a, const uint8_t *g) {
 void op_move_to(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec vs = need_verts(c, "moveTo");
-    const value *t = opt(c, "target");
-    v3 target = t->k == V_STR ? c->cursor : av_vec3(t);
-    v3 pv = sel_pivot_point(c, opt_str(c, "pivot", "median"), vs.a, vs.n), d = v3_sub(target, pv);
+    const value *t = opt(c, "target"), *each = opt(c, "each");
+    v3 d;
     int i;
+    if (!t == !each) pl_fail(c, "arguments", "give a target, or each: a point for every selected vertex");
+    if (each) {
+        if (opt(c, "pivot")) pl_fail(c, "arguments", "moveTo each: moves every vertex itself: there is no pivot:");
+        check_each(c, "moveTo each", each, vs.n, "points", "vertices");
+        for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = av_vec3(&each->u.l->items[i]);
+        return;
+    }
+    d = v3_sub(t->k == V_STR ? c->cursor : av_vec3(t), sel_pivot_point(c, opt_str(c, "pivot", "median"), vs.a, vs.n));
     for (i = 0; i < vs.n; i++) m->co[vs.a[i]] = v3_add(m->co[vs.a[i]], d);
 }
 

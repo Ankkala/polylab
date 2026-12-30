@@ -77,6 +77,9 @@ degrees.
 | `map(list, f)` | `[f(x0), f(x1), …]`, in order; with a function of two parameters, `f(x, i)` with i the index. `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })` is a frame list. |
 | `concat(a, b, ...)` | one list of the items of the lists, in order. An argument that isn't a list, or more than 65536 items, is an error. |
 
+| `srgb(x)` | the linear value of a screen (sRGB) value x in 0..1, as colors are given: `x / 12.92` if `x <= 0.04045`, else `pow((x + 0.055) / 1.055, 2.4)`. Element-wise for a numeric list: `srgb([0.6, 0.3, 0.2])`. |
+| `rgb('#9b4a36')` | the linear color of an sRGB hex color: `srgb` of each pair of digits / 255, as a list of three. The `#` may be left out. |
+
 ## Predicates and element views
 
 A predicate is a one-parameter function that an operation calls once per candidate element, in
@@ -142,6 +145,9 @@ fit is the load error `type`, naming the parameter and the expected form.
 | points | a 3-vector (taken as a list of one) or a non-empty list of 3-vectors |
 | faces | a non-empty list of non-empty lists of 3-vectors |
 | outlines | a non-empty list of non-empty lists of 2-vectors |
+| outline or outlines | a non-empty list of 2-vectors (taken as a list of one outline), or outlines |
+| rectangle or rectangles | a list of 4 numbers (taken as a list of one), or a non-empty list of them |
+| colors | a non-empty list whose items are each a number (a gray) or a list of 3 numbers |
 | predicate | a function of one parameter |
 | numbers | a number (taken as a list of one) or a non-empty list of numbers |
 | strings | a string (taken as a list of one) or a list of strings |

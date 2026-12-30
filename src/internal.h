@@ -473,6 +473,7 @@ typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
     T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES,
+    T_RECTS, T_OUTLINE_OR_LIST, T_COLORS,
     T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;
 

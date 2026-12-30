@@ -576,33 +576,64 @@ static void paint_corner(mesh *m, int f, int k, const double *rgba) {
     for (j = 0; j < 4; j++) m->ccol[4 * (m->fc[f] + k) + j] = rgba[j];
 }
 
+/* Entry i of `each:`, a gray or a color, into rgba */
+static void each_color(const value *each, int i, double *rgba) {
+    const value *v = &each->u.l->items[i];
+    int k;
+    for (k = 0; k < 3; k++) rgba[k] = v->k == V_NUM ? v->u.n : v->u.l->items[k].u.n;
+}
+
+/* `each:` has one value for each of the n selected elements, or the step fails */
+void check_each(pl_ctx *c, const char *op, const value *each, int n, const char *values, const char *elems) {
+    if (each && each->u.l->n != n) pl_fail(c, "arguments", "%s: %d %s for %d selected %s", op, each->u.l->n, values, n, elems);
+}
+
 void op_paint(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
-    v3 col = opt_vec3(c, "color", V3(1, 1, 1));
+    const value *col = opt(c, "color"), *each = opt(c, "each");
     double rgba[4];
     int i, k, *twin;
-    rgba[0] = col.x;
-    rgba[1] = col.y;
-    rgba[2] = col.z;
+    if (!col == !each) pl_fail(c, "arguments", "give one color, or each: a color for every selected face or vertex");
+    rgba[0] = rgba[1] = rgba[2] = 0;
+    if (col)
+        for (k = 0; k < 3; k++) rgba[k] = col->k == V_NUM ? col->u.n : col->u.l->items[k].u.n;
     rgba[3] = opt_num(c, "alpha", 1);
-    for (k = 0; k < 4; k++)
-        if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
+    for (i = 0; i < (each ? each->u.l->n : 1); i++) {
+        if (each) each_color(each, i, rgba);
+        for (k = 0; k < 4; k++)
+            if (!(rgba[k] >= 0 && rgba[k] <= 1)) pl_fail(c, "arguments", "color and alpha are 0..1");
+    }
     if (sel_count(m) > 0 && m->selkind != K_FACE) { /* vertices: their corners, on every face */
         ivec vs = need_verts(c, "paint");
-        uint8_t *on = PL_NEW(A, uint8_t, m->nv + 1);
+        int *of = PL_NEW(A, int, m->nv + 1); /* the selected vertex whose color a vertex gets, from 1 */
+        check_each(c, "paint each", each, vs.n, "colors", "vertices");
         twin = mirror_twins(c);
-        for (i = 0; i < vs.n; i++) {
-            on[vs.a[i]] = 1;
-            if (twin && twin[vs.a[i]] >= 0) on[twin[vs.a[i]]] = 1;
-        }
+        for (i = 0; i < vs.n; i++) of[vs.a[i]] = i + 1;
+        for (i = 0; i < vs.n && twin; i++)
+            if (twin[vs.a[i]] >= 0 && !of[twin[vs.a[i]]]) of[twin[vs.a[i]]] = i + 1;
         for (i = 0; i < m->nf; i++)
-            for (k = 0; k < m->fn[i]; k++)
-                if (on[mesh_fv(m, i, k)]) paint_corner(m, i, k, rgba);
+            for (k = 0; k < m->fn[i]; k++) {
+                int v = of[mesh_fv(m, i, k)];
+                if (!v) continue;
+                if (each) each_color(each, v - 1, rgba);
+                paint_corner(m, i, k, rgba);
+            }
     } else { /* faces: all their corners (every face when nothing is selected) */
-        ivec fs = with_mirror_faces(c, shading_faces(c, "paint"));
-        for (i = 0; i < fs.n; i++)
-            for (k = 0; k < m->fn[fs.a[i]]; k++) paint_corner(m, fs.a[i], k, rgba);
+        ivec fs = shading_faces(c, "paint");
+        int *of = PL_NEW(A, int, m->nf + 1);
+        check_each(c, "paint each", each, fs.n, "colors", "faces");
+        twin = mirror_twins(c);
+        for (i = 0; i < fs.n; i++) of[fs.a[i]] = i + 1;
+        for (i = 0; i < fs.n && twin; i++) {
+            int h = pl_mirror_face(m, twin, fs.a[i]);
+            if (h >= 0 && !of[h]) of[h] = i + 1;
+        }
+        for (i = 0; i < m->nf; i++) {
+            if (!of[i]) continue;
+            if (each) each_color(each, of[i] - 1, rgba);
+            for (k = 0; k < m->fn[i]; k++) paint_corner(m, i, k, rgba);
+        }
     }
     mesh_touch(m);
 }

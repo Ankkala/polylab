@@ -604,6 +604,108 @@ static void test_add_faces(void) {
     expect_error("add.faces with a face of two", "plob3d 0.1\nadd.faces [[[0, 0, 0], [1, 0, 0]]]\n", "arguments", 2);
 }
 
+/* Values for each selected element: the same as giving them one element at a time */
+static void test_each(void) {
+#define PAGE "plob3d 0.1\ntexture 't', size: [100, 50]\nmaterial.define 'm', texture: 't'\n"
+#define END "select.none\n"
+    static const struct {
+        const char *what, *src, *longer;
+    } cases[] = {
+        {"paint each", PAGE "add.faces map(range(3), k => [[k, 0, 0], [k + 1, 0, 0], [k, 1, 0]])\npaint each: [0.5, [1, 0, 0], srgb(1)], alpha: 0.5\n" END,
+         PAGE "add.faces map(range(3), k => [[k, 0, 0], [k + 1, 0, 0], [k, 1, 0]])\nselect.faces where: f => f.x < 1\npaint [0.5, 0.5, 0.5], alpha: 0.5\n"
+              "select.faces where: f => f.x > 1 and f.x < 2\npaint [1, 0, 0], alpha: 0.5\nselect.faces where: f => f.x > 2\npaint 1, alpha: 0.5\n" END},
+        {"paint each, vertices", PAGE "add.plane size: 2\nselect.verts where: v => v.y < 0\npaint each: [0.25, 0.75]\n" END,
+         PAGE "add.plane size: 2\nselect.verts near: [-1, -1, 0]\npaint 0.25\nselect.verts near: [1, -1, 0]\npaint 0.75\n" END},
+        {"paint each, mirrored", PAGE "symmetry 'x'\nadd.cube\nadd.cube size: 0.5, at: [3, 0, 0]\nmirror 'x', selected: true\n"
+              "select.faces normal: '+z', where: f => f.x > -1\npaint each: [0.2, 0.7]\n" END,
+         PAGE "add.cube\nadd.cube size: 0.5, at: [3, 0, 0]\nmirror 'x', selected: true\nselect.faces normal: '+z', where: f => f.x == 0\npaint 0.2\n"
+              "select.faces normal: '+z', where: f => abs(f.x) > 1\npaint 0.7\nsymmetry 'x'\n" END},
+        {"uv.reset of a triangle and a quad", PAGE "add.faces [[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[2, 0, 0], [3, 0, 0], [3, 1, 0], [2, 1, 0]]], material: 'm'\n"
+              "uv.reset pixels: [[[0, 0], [50, 0], [0, 25]], [[10, 10], [20, 10], [20, 20], [10, 20]]], fan: true\n" END,
+         PAGE "add.faces [[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[2, 0, 0], [3, 0, 0], [3, 1, 0], [2, 1, 0]]], material: 'm'\n"
+              "select.faces sides: 3\nuv.reset pixels: [[0, 0], [50, 0], [0, 25]], fan: true\n"
+              "select.faces sides: 4\nuv.reset uv: [[0.1, 0.2], [0.2, 0.2], [0.2, 0.4], [0.1, 0.4]], fan: true\n" END},
+        {"uv.fit mirrored", PAGE "add.plane material: 'm'\nuv.fit pixels: [60, 10, 20, 40]\n" END,
+         PAGE "add.plane material: 'm'\nuv.fit pixels: [20, 10, 60, 40], flip: 'u'\n" END},
+        {"moveTo each", PAGE "add.plane size: 2\nmoveTo each: [[0, 0, 1], [3, 0, 2], [3, 3, 3], [0, 3, 4]]\n" END,
+         PAGE "add.plane size: 2\nmove [1, 1, 0]\nselect.verts where: v => v.x > 1\nalign x: 3\nselect.verts where: v => v.y > 1\nalign y: 3\n"
+              "select.verts near: [0, 0, 0]\nalign z: 1\nselect.verts near: [3, 0, 0]\nalign z: 2\nselect.verts near: [3, 3, 0]\nalign z: 3\n"
+              "select.verts near: [0, 3, 0]\nalign z: 4\n" END},
+        {"align to a list", PAGE "add.grid size: 2, divisions: [2, 1]\nalign z: [1, 2, 3, 4, 5, 6], y: 0.5\n" END,
+         PAGE "add.grid size: 2, divisions: [2, 1]\nmoveTo each: [[-1, 0.5, 1], [0, 0.5, 2], [1, 0.5, 3], [-1, 0.5, 4], [0, 0.5, 5], [1, 0.5, 6]]\n" END},
+        {"moveTo each, mirrored", PAGE "symmetry 'x'\nadd.plane size: 2\nselect.verts where: v => v.x > 0\nmoveTo each: [[2, -1, 1], [3, 1, 0]]\n" END,
+         PAGE "add.plane size: 2\nmoveTo each: [[-2, -1, 1], [2, -1, 1], [3, 1, 0], [-3, 1, 0]]\nsymmetry 'x'\n" END},
+        {"rgb and srgb", "plob3d 0.1\nadd.plane\npaint rgb('#80ff00')\n" END, "plob3d 0.1\nadd.plane\npaint srgb([128, 255, 0] / 255)\n" END},
+        {"srgb", "plob3d 0.1\nadd.plane\npaint srgb(0.5)\n" END, "plob3d 0.1\nadd.plane\npaint pow((0.5 + 0.055) / 1.055, 2.4)\n" END},
+    };
+    int i;
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        plob_program *p, *q;
+        plob_result *r = run(cases[i].src, &p), *s = run(cases[i].longer, &q);
+        plob_mesh m, n;
+        int same = plob_result_ok(r) && plob_result_ok(s), f, k;
+        plob_result_mesh(r, &m);
+        plob_result_mesh(s, &n);
+        same = same && m.nverts == n.nverts && m.nfaces == n.nfaces;
+        for (k = 0; same && k < 3 * m.nverts; k++) same = m.positions[k] == n.positions[k];
+        for (f = 0; same && f < m.nfaces; f++) {
+            int at = m.face_start[f], size = m.face_size[f];
+            same = size == n.face_size[f] && m.face_flags[f] == n.face_flags[f];
+            for (k = 2 * at; same && (m.face_flags[f] & PLOB_FACE_HAS_UV) && k < 2 * (at + size); k++)
+                same = dm_abs_t(m.corner_uvs[k] - n.corner_uvs[k]) < 1e-15;
+            for (k = 4 * at; same && (m.face_flags[f] & PLOB_FACE_HAS_COLOR) && k < 4 * (at + size); k++)
+                same = m.corner_colors[k] == n.corner_colors[k];
+        }
+        if (!same) {
+            printf("FAIL %s: ok %d %d, %d and %d faces\n", cases[i].what, plob_result_ok(r), plob_result_ok(s), m.nfaces, n.nfaces);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+        plob_result_free(s);
+        plob_program_free(q);
+    }
+    { /* uv.fit of a list: each wall upright on its own rectangle, as seen from outside */
+        plob_program *p;
+        plob_result *r = run(PAGE "add.cube material: 'm'\nselect.faces where: f => f.normal.z == 0, expect: 4\n"
+                                  "uv.fit pixels: map(range(4), k => [10 * k, 5, 10 * k + 10, 45])\n", &p);
+        plob_mesh m;
+        int f, k, bad = 0, wall = 0;
+        plob_result_mesh(r, &m);
+        for (f = 0; f < m.nfaces; f++) {
+            int c = m.face_start[f];
+            if (!(m.face_flags[f] & PLOB_FACE_HAS_UV)) continue;
+            for (k = 0; k < 4; k++) {
+                double z = m.positions[3 * m.face_verts[c + k] + 2], u = m.corner_uvs[2 * (c + k)], v = m.corner_uvs[2 * (c + k) + 1];
+                bad += v != (z > 0 ? 0.1 : 0.9) || (dm_abs_t(u - 0.1 * wall) > 1e-15 && dm_abs_t(u - 0.1 * (wall + 1)) > 1e-15);
+            }
+            wall++;
+        }
+        if (!plob_result_ok(r) || wall != 4 || bad) {
+            printf("FAIL uv.fit each: ok %d, %d walls, %d corners off\n", plob_result_ok(r), wall, bad);
+            failures++;
+        }
+        plob_result_free(r);
+        plob_program_free(p);
+    }
+    expect_error("paint without a color", "plob3d 0.1\nadd.plane\npaint alpha: 1\n", "arguments", 3);
+    expect_error("paint a color and each", "plob3d 0.1\nadd.plane\npaint 1, each: [1]\n", "arguments", 3);
+    expect_error("paint each of too few", "plob3d 0.1\nadd.cube\npaint each: [1, 0]\n", "arguments", 3);
+    expect_error("paint each out of range", "plob3d 0.1\nadd.plane\npaint each: [2]\n", "arguments", 3);
+    expect_error("paint each of a string", "plob3d 0.1\nadd.plane\npaint each: ['red']\n", "type", 3);
+    expect_error("uv.reset of too many", PAGE "add.plane material: 'm'\nuv.reset uv: [[[0, 0], [1, 0], [1, 1], [0, 1]], [[0, 0], [1, 0], [1, 1], [0, 1]]]\n", "arguments", 5);
+    expect_error("uv.fit of too few", PAGE "add.cube material: 'm'\nuv.fit rect: [[0, 0, 1, 1], [0, 0, 1, 1]]\n", "arguments", 5);
+    expect_error("uv.fit on nothing", PAGE "add.plane material: 'm'\nuv.fit rect: [0.5, 0, 0.5, 1]\n", "arguments", 5);
+    expect_error("moveTo nowhere", "plob3d 0.1\nadd.plane\nmoveTo pivot: 'origin'\n", "arguments", 3);
+    expect_error("moveTo each of too few", "plob3d 0.1\nadd.plane\nmoveTo each: [[0, 0, 0]]\n", "arguments", 3);
+    expect_error("moveTo each about a pivot", "plob3d 0.1\nadd.plane\nselect.verts near: [0.5, 0.5, 0]\nmoveTo each: [[0, 0, 0]], pivot: 'origin'\n", "arguments", 4);
+    expect_error("align to too many", "plob3d 0.1\nadd.plane\nalign z: [1, 2, 3]\n", "arguments", 3);
+    expect_error("rgb of too few digits", "plob3d 0.1\nlet c = rgb('#fff')\n", "type", 2);
+    expect_error("srgb of a string", "plob3d 0.1\nlet c = srgb('white')\n", "type", 2);
+#undef PAGE
+#undef END
+}
+
 /* dissolve: which corners go, and when the merged face keeps the UVs and colors (spec/operations.md) */
 static void test_dissolve(void) {
 #define TWO "plob3d 0.1\nadd.plane size: [2, 1]\nloopCut x: 0\nselect.all\n"
@@ -1305,6 +1407,7 @@ int main(void) {
     test_delete_uv_layers();
     test_dissolve();
     test_add_faces();
+    test_each();
     test_uv_snap();
     test_poke_uvs();
     test_primitive_material();

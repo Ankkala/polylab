@@ -46,7 +46,8 @@ extrude 0.1                                          # positional argument
 - There are no loops, conditionals or procedures. For repeated parts, model one and copy it with
   `duplicate` + `move`, `mirror` or `array`. Lists are computed with `map`, faces too (`add.faces`).
 - Built-ins: `abs sqrt hypot min max floor ceil round trunc sign pow exp log sind cosd tand
-  asind acosd atand atan2d clamp lerp len length dot cross normalize dist range map concat PI`.
+  asind acosd atand atan2d clamp lerp len length dot cross normalize dist range map concat srgb rgb
+  PI`. Colors are linear: `srgb(0.5)` and `rgb('#9b4a36')` convert screen values.
 - Predicates (`where:`) get an element:
   - face: `f.x f.y f.z` (center), `f.normal`, `f.area`, `f.sides`, `f.material`,
     `f.has('tag')`, `f.facing('-z')`, `f.facing([0, 1, 0], 10)`
@@ -84,7 +85,8 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `inset t, depth:` | inner faces stay selected. `individual: true` insets each face separately. |
 | `bevel w, segments:, angle:` | selected edges (a face selection uses all its edges). `angle: 30` bevels only edges sharper than 30°, the usual chamfer for a whole part. |
 | `move [x,y,z]`, `scale s \| [sx,sy,sz]`, `rotate axis, deg` | `pivot: 'median' \| 'bounds' \| 'origin' \| 'individual' \| 'cursor' \| [x,y,z]`. `falloff: r` gives proportional editing. |
-| `align z: 0` | set coordinates, e.g. flatten feet onto the floor |
+| `align z: 0` | set coordinates, e.g. flatten feet onto the floor. A list gives every selected vertex its own: `align z: [0, 0.4, 1.2, ...]`, the heights of a grid |
+| `moveTo [x, y, z]`, `moveTo each: [p0, p1, ...]` | the selection to a point, or every selected vertex to a point of its own |
 | `snap 0.1` | the selected vertices to the nearest grid point: a turned box or a ring on round numbers |
 | `symmetry 'x'` ... `symmetry 'none'` | mirror editing on and off. While on, transforms (`move`, `scale`, `rotate`, `align`, `snap`, `push`, `twist`, ...) of one side of a symmetric model also move the other side, mirrored across x = 0 (`at:` moves the plane, for `mirror` and `uv.mirror` too), and UV mapping (`uv.set`, `uv.fit`, `uv.unwrap`, ...) of one side maps the other side's faces with the same texels, mirrored; `material`, `paint`, `smooth`/`flat` and the edge marks (`markSharp`, `markSeam`, `crease`) do the same to the other side, and `merge` of one side's vertices merges their mirror images at the mirrored position. Other topology operations (`extrude`, `connect`, `poke`, ...) work on what's selected: select both sides. Tags don't mirror. Vertices on the plane stay on it. Separate parts that are mirror images of each other (one copied across with `mirror`) are each other's mirror side, even where they lie on another part or meet on the plane, and a two-sided plate's underside pairs with the mirrored plate's underside. Renders show the plane in cyan. |
 | `mirror 'x'` | everything, or `selected: true` for the selected parts. Vertices on the plane are shared. |
@@ -98,7 +100,7 @@ render shows the six, instead of silently extruding the wrong faces later.
 | `subdivide cuts:`, `subsurf levels`, `solidify t`, `bisect z: 0, clear: 'inner'`, `spin`, `circularize` | `solidify` is also the way to make a prism from a profile face (a side drawn as polygons): it keeps the face, adds a copy at the other side and the rim between them, all connected |
 | `twist`, `taper`, `bend` | deform the selection along an axis |
 | `material 'name'`, `material.define 'name', color: [r, g, b]` | |
-| `paint [r, g, b], alpha:` | corner colors (linear), multiplying the material's color and texture: with faces selected each face is one flat color; with vertices selected they are colored on every face around them, blending across. Painting comes after the topology, like UV mapping: operations that drop UVs drop colors. |
+| `paint [r, g, b], alpha:`, `paint each: [...]` | corner colors (linear; a number is a gray), multiplying the material's color and texture: with faces selected each face is one flat color; with vertices selected they are colored on every face around them, blending across. `each:` gives every selected face (or vertex) its own. Painting comes after the topology, like UV mapping: operations that drop UVs drop colors. |
 | `tag 'name'`, `smooth angle: 35`, `flat`, `markSharp` | |
 | `fan`, `fan from: [x, y, z]`, `fan corner: 1` | how a face is triangulated, without cutting it: the fan from its first corner (or from the one at that point, or that many further on, for many faces at once), so which diagonal a quad is split along. It shows where the quad isn't flat or its picture isn't an affine image of it. `fan false` goes back to the shape's own. |
 | `marker 'name', at: [x, y, z], dir: '-y'` | attachment points for the game: turret pivots, muzzles, exhausts. `props: { rate: 15, size: [4.5, 2] }` puts data there for the game to read: what an emitter emits, a light's color |
@@ -137,6 +139,11 @@ render shows the six, instead of silently extruding the wrong faces later.
   with `inset`, or make the part a separate piece standing on the other. Which is best depends on
   the model: one body stays closed, and shades and subdivides across the join; separate pieces can
   be simpler when the outlines have little in common.
+- **Data for many faces at once.** Where every face has its own picture or shade, keep them in lists, in
+  the order the faces were made (the walls of an extrusion follow its outline: `select.last 'sides'`),
+  and give them in one step: `uv.fit pixels: [...]`, `uv.reset pixels: [...]`, `paint each: [...]`,
+  `add.faces [...]`. An `expect:` before it keeps the lists and the faces together. A landscape is a flat grid,
+  mapped, then pulled up: `align z: [...]` or `moveTo each: [...]`; its UVs stay as they were.
 - **Bevel last**, with `angle: 30` on a whole tagged part. Bevels multiply the face count and
   make later selections harder.
 - **Name the intent in comments** above each block. People read the file as a recipe.
@@ -157,9 +164,9 @@ object 'low'                                             # switch back
 
 | operation | |
 | --- | --- |
-| `uv.fit pixels: [x0, y0, x1, y1]` | the selected faces, projected flat, fill that rectangle of the texture (`rect:` in 0..1 units; values past 1 repeat the texture). `rotate: 90`, `flip: 'u'` when the image is turned. The way to place a polygon on a texture page. |
+| `uv.fit pixels: [x0, y0, x1, y1]` | the selected faces, projected flat, fill that rectangle of the texture (`rect:` in 0..1 units; values past 1 repeat the texture). `rotate: 90`, `flip: 'u'` when the image is turned. The way to place a polygon on a texture page. `x0 > x1` mirrors it. A list has a rectangle for each selected face: `uv.fit pixels: [[41, 85, 102, 182], [123, 85, 186, 182], ...]` maps the walls of an extruded house in one step. |
 | `uv.set at: [p0, p1, p2, p3], pixels: [[x, y], ...]` | map the faces the way a reference polygon (its 3 to 16 corners `at` and their pixels) is mapped. Faces cut differently still line up, exact at the corners. For remaking models from existing UV data; with `fan: true` the face also starts at the polygon's first corner and is triangulated from it, as an engine that draws polygons as fans does: the exact original, still one face. |
-| `uv.reset pixels: [[x, y], ...]` | every selected face shows the same picture, corner by corner from its first corner (Blender's Reset UVs): an effect laid over a whole model. Quads and triangles each take an outline of their own. |
+| `uv.reset pixels: [[x, y], ...]` | every selected face shows the same picture, corner by corner from its first corner (Blender's Reset UVs): an effect laid over a whole model. A list of outlines gives each selected face a picture of its own. |
 | `uv.layer 'name'` | the UV layer (a UV map) the UV operations write from now on; `uv.layer 'default'` goes back. Other operations carry every layer. For flipbooks that move each corner on its own (an old game's animation lists the polygon's corners on the page per frame): one layer per frame, and frames with `uv: 'name'`. |
 | `uv.flipbook 'f', pixels: [outline0, outline1, ...]` | such a flipbook's layers at once: map the faces as frame 0 shows them, and each corner, found in outline0 by its UV, takes the same point of each later outline into layers `f1`, `f2`, ... (select every face that shows the flipbook, both sides). `layers: ['a', 'b', ...]` names them instead: flipbooks that show the same pictures from different first frames can share layers, each written from its own first outline |
 | `material.animate 'name', scroll: [u, v]` or `frames: [...]` | animate a material's UVs: a scroll (UV units per second), or a looping flipbook whose frames have a `duration` (seconds) and an `offset`, `scale`, `rotate` (degrees) or `matrix: [[a, b, c], [d, e, f]]`, or each an `outline` (the frame's polygon on the page: the map from frame 0's outline is the frame; for a quad turned on the page, say), and optionally another `texture` and `uv` layer. `pixels: true` gives offsets in the texture's pixels. Map the faces as frame 0 shows them; renders and bakes show frame 0. Build frame lists with `map(range(12), k => { duration: 0.08, offset: [0, 2 * k] })`, and join lists with `concat(a, b)`. |

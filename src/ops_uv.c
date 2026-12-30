@@ -303,40 +303,65 @@ void op_uv_snap(pl_ctx *c, const value *a, const uint8_t *g) {
 
 /* ------------------------------------------------------------------ fitting into a region */
 
-/* Map the selected faces' UVs (projected first unless project: 'none') onto a rectangle of the
- * texture: stretch the UV bounding box to fill it exactly. rotate: quarter turns clockwise,
- * flip: mirror u or v, both applied before fitting. */
-void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
+/* The UVs of the faces fs, together, onto the rectangle r of the texture (u0, v0, u1, v1; reversed, they
+ * mirror): projected first when planar, then turned, then their bounds stretched to fill it exactly. */
+static void fit_faces(pl_ctx *c, const ivec *fs, const double *r, int planar) {
     mesh *m = &c->m;
-    ivec fs = need_faces(c, "uv.fit");
-    const char *proj = opt_str(c, "project", "planar"), *flip = opt_str(c, "flip", "none");
+    const char *flip = opt_str(c, "flip", "none");
     int rot = opt_int(c, "rotate", 0), i, k;
-    double r[4], tw, th, lo[2], hi[2];
-    if (rot % 90) pl_fail(c, "arguments", "rotate: is a multiple of 90 degrees");
-    target_region(c, &fs, r, &tw, &th, 1);
-    if (!strcmp(proj, "planar")) {
-        v3 n = region_normal(m, fs.a, fs.n), s, t;
+    double lo[2], hi[2];
+    if (planar) {
+        v3 n = region_normal(m, fs->a, fs->n), s, t;
         if (v3_len2(n) == 0) n = V3(0, 0, 1);
         planar_basis(n, &s, &t);
-        for (i = 0; i < fs.n; i++) project_face(c, fs.a[i], s, t, 1, 0, 0);
-    } else {
-        fs = uv_faces(c, "uv.fit");
+        for (i = 0; i < fs->n; i++) project_face(c, fs->a[i], s, t, 1, 0, 0);
     }
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < m->fn[fs.a[i]]; k++) {
-            double *uv = m->cuv + 2 * (m->fc[fs.a[i]] + k);
+    for (i = 0; i < fs->n; i++)
+        for (k = 0; k < m->fn[fs->a[i]]; k++) {
+            double *uv = m->cuv + 2 * (m->fc[fs->a[i]] + k);
             if (!strcmp(flip, "u")) uv[0] = -uv[0];
             if (!strcmp(flip, "v")) uv[1] = -uv[1];
             quarter_turns(&uv[0], &uv[1], rot / 90);
         }
-    uv_bounds(c, fs.a, fs.n, lo, hi);
+    uv_bounds(c, fs->a, fs->n, lo, hi);
     if (!(hi[0] > lo[0] && hi[1] > lo[1])) pl_fail(c, "topology", "uv.fit: the faces' UVs have no extent to fit (flat along u or v)");
-    for (i = 0; i < fs.n; i++)
-        for (k = 0; k < m->fn[fs.a[i]]; k++) {
-            double *uv = m->cuv + 2 * (m->fc[fs.a[i]] + k);
+    for (i = 0; i < fs->n; i++)
+        for (k = 0; k < m->fn[fs->a[i]]; k++) {
+            double *uv = m->cuv + 2 * (m->fc[fs->a[i]] + k);
             uv[0] = r[0] + (uv[0] - lo[0]) / (hi[0] - lo[0]) * (r[2] - r[0]);
             uv[1] = r[1] + (uv[1] - lo[1]) / (hi[1] - lo[1]) * (r[3] - r[1]);
         }
+}
+
+/* uv.fit (spec/operations.md): the selected faces together onto one rectangle of the texture, or each
+ * onto its own of a list. */
+void op_uv_fit(pl_ctx *c, const value *a, const uint8_t *g) {
+    ivec fs = need_faces(c, "uv.fit");
+    const value *px = opt(c, "pixels"), *rc = opt(c, "rect"), *list = px ? px : rc;
+    int planar = !strcmp(opt_str(c, "project", "planar"), "planar"), i, k;
+    if (opt_int(c, "rotate", 0) % 90) pl_fail(c, "arguments", "rotate: is a multiple of 90 degrees");
+    if (px && rc) pl_fail(c, "arguments", "give either pixels: or rect:, not both");
+    if (!list) pl_fail(c, "arguments", "give the target as pixels: [x0, y0, x1, y1] or rect: [u0, v0, u1, v1]");
+    if (list->u.l->n > 1) check_each(c, "uv.fit", list, fs.n, "rectangles", "faces");
+    if (!planar) fs = uv_faces(c, "uv.fit");
+    for (i = 0; i < list->u.l->n; i++) {
+        ivec one = fs;
+        double r[4], size[2] = {1, 1};
+        if (list->u.l->n > 1) {
+            one.a = fs.a + i;
+            one.n = 1;
+        }
+        if (px) {
+            int tx = faces_texture(c, &one);
+            if (tx < 0 || !c->textures[tx].w)
+                pl_fail(c, "arguments", "pixels: needs the faces' material to have a texture with a declared size");
+            size[0] = c->textures[tx].w;
+            size[1] = c->textures[tx].h;
+        }
+        for (k = 0; k < 4; k++) r[k] = list->u.l->items[i].u.l->items[k].u.n / size[k % 2];
+        if (r[0] == r[2] || r[1] == r[3]) pl_fail(c, "arguments", "uv.fit: the target rectangle is empty");
+        fit_faces(c, &one, r, planar);
+    }
 }
 
 /* ------------------------------------------------------------------ exact UVs */
@@ -507,8 +532,8 @@ void op_uv_set(pl_ctx *c, const value *a, const uint8_t *g) {
     }
 }
 
-/* uv.reset (spec/operations.md): every face shows the same picture, laid on it corner by corner from
- * its first corner. */
+/* uv.reset (spec/operations.md): every face shows the same picture, or each its own of a list, laid on
+ * it corner by corner from its first corner. */
 void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     ivec fs = need_faces(c, "uv.reset");
@@ -516,13 +541,15 @@ void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
     int i, k, n;
     if (!px == !uvv) pl_fail(c, "arguments", "give the picture's outline as pixels: or as uv: (one of them)");
     list = px ? px : uvv;
-    n = list->u.l->n;
-    if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");
+    if (list->u.l->n > 1) check_each(c, "uv.reset", list, fs.n, "outlines", "faces");
     for (i = 0; i < fs.n; i++) {
         int f = fs.a[i], tx = c->matdefs[m->fmat[f]].texture;
+        const value *outline = &list->u.l->items[list->u.l->n > 1 ? i : 0];
         double tw = 1, th = 1;
+        n = outline->u.l->n;
+        if (n < 3 || n > 16) pl_fail(c, "arguments", "uv.reset takes an outline of 3 to 16 points");
         if (m->fn[f] != n) {
-            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.reset: a selected face has %d corners, the outline %d points", m->fn[f], n);
+            plob_diag *d = pl_diag(c, PLOB_ERROR, "arguments", "uv.reset: a selected face has %d corners, its outline %d points", m->fn[f], n);
             pl_diag_elems(c, d, K_FACE, &f, 1);
             longjmp(c->jb, 1);
         }
@@ -533,7 +560,7 @@ void op_uv_reset(pl_ctx *c, const value *a, const uint8_t *g) {
             th = c->textures[tx].h;
         }
         for (k = 0; k < n; k++) {
-            const value *q = &list->u.l->items[k];
+            const value *q = &outline->u.l->items[k];
             m->cuv[2 * (m->fc[f] + k)] = q->u.l->items[0].u.n / tw;
             m->cuv[2 * (m->fc[f] + k) + 1] = q->u.l->items[1].u.n / th;
         }

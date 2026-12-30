@@ -1,0 +1,42 @@
+plob3d 0.1
+# Conformance: values for each selected face or vertex: walls each on a rectangle of the page and with
+# a shade of their own, outlines of triangles and quads, heights and places of a grid's points, colors
+# of vertices, mirrored values, and the sRGB conversions they are written with.
+texture 'page', size: [256, 128]
+material.define 'wall', texture: 'page'
+let shade = s => srgb(1 - s / 256)
+let foot = [[-2, -1], [1, -1], [1, 0], [2, 0], [2, 1], [-2, 1]]
+
+# a house: its walls in the order the extrusion makes them
+add.face map(foot, p => [p.x, p.y, 0]), material: 'wall', tag: 'house'
+extrude 1.5
+select.last 'sides', expect: 6
+uv.fit pixels: map(range(6), k => [40 * k, 8, 40 * k + 36, 64])
+paint each: map([0, 23, 46, 100, 250, 140], shade)
+select.faces tag: 'house', normal: '+z', expect: 1
+uv.fit rect: [0.9, 0.5, 0.1, 1]
+paint rgb('#9b4a36')
+
+# triangles and a quad, each with its picture
+add.faces [[[3, 0, 0], [4, 0, 0], [3, 1, 0.5]], [[4, 0, 0], [5, 0, 0.3], [5, 1, 0], [4, 1, 0]], [[3, 1, 0.5], [4, 0, 0], [4, 1, 0]]], material: 'wall'
+uv.reset pixels: [[[0, 0], [63, 1], [2, 60]], [[64, 0], [127, 0], [127, 63], [64, 60]], [[0, 127], [63, 65], [60, 127]]], fan: true
+paint each: [0.25, [1, 0.5, 0.25], srgb(0.5)], alpha: 0.75
+
+# a hill: a flat grid, mapped, then its points pulled up and one row moved
+add.grid size: [4, 2], divisions: [4, 2], at: [0, 4, 0], material: 'wall', tag: 'hill'
+uv.fit pixels: [0, 0, 255, 127]
+align z: [0, 0.1, 0.2, 0.1, 0, 0.3, 0.8, 1.3, 0.7, 0.2, 0, 0.2, 0.1, 0.3, 0]
+select.verts tag: 'hill', where: v => v.y > 4.9, expect: 5
+moveTo each: map(range(5), k => [k - 2.1, 5 + 0.1 * k, 0.05 * k * k])
+paint each: map(range(5), k => [k / 4, 1 - k / 4, 0.5])
+
+# one side of a symmetric box, the other following it
+symmetry 'x'
+add.cube size: [2, 1, 1], at: [0, 8, 0.5], material: 'wall', tag: 'box'
+select.verts tag: 'box', where: v => v.x > 0 and v.z > 0.5, expect: 2
+moveTo each: [[0.6, 7.6, 1.2], [0.9, 8.4, 1.4]]
+select.faces tag: 'box', where: f => f.x > -0.1, expect: 5
+paint each: [0.1, 0.3, 0.5, 0.7, 0.9]
+uv.fit pixels: map(range(5), k => [50 * k + 48, 100, 50 * k, 60]), rotate: 90
+symmetry 'none'
+select.none

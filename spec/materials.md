@@ -77,8 +77,8 @@ conformance suite evaluate there.
 - **Components**: `f.r`, `f.g`, `f.b` (or `.x`, `.y`, `.z`) of a field of more than one component;
   of a gray field, the field itself.
 - `color(r, g, b)` and `vector(x, y)` build a field from gray fields (or numbers).
-- `rgb('#9b4a36')`: the sRGB hex color as a linear color (a list of three numbers):
-  per digit pair `x = v / 255`, `x / 12.92` if `x <= 0.04045`, else `pow((x + 0.055) / 1.055, 2.4)`.
+- `rgb('#9b4a36')` and `srgb(x)`, the linear values of sRGB colors, are built-in functions
+  ([expressions.md](expressions.md)); they take no fields.
 - **Calls of nodes** take positional arguments, then named ones (`noise.fbm(size: 0.4, seed: 2)`).
   A name defined by `let` or `param` hides a node of the same name. An unknown node in a known
   namespace (`noise.fbmm`) is `unknown-name`; an unknown option `unknown-option`; a missing

@@ -723,34 +723,6 @@ static value b_pack(margs *A, int nc) {
 static value b_color(margs *A) { return b_pack(A, 3); }
 static value b_vector(margs *A) { return b_pack(A, 2); }
 
-/* rgb('#9b4a36'): an sRGB hex color as a linear 3-list (a value, not a field) */
-static value b_rgb(margs *A) {
-    int has, line, col, k;
-    value s = marg(A, "hex", 0, &has, &line, &col), out;
-    const char *h;
-    if (!has || s.k != V_STR) pl_eval_error(A->E, line, col, NULL, "rgb takes a hex color string, e.g. rgb('#9b4a36')");
-    h = s.u.s[0] == '#' ? s.u.s + 1 : s.u.s;
-    if (strlen(h) != 6) pl_eval_error(A->E, line, col, NULL, "rgb takes six hex digits, e.g. '#9b4a36'");
-    margs_done(A);
-    out.k = V_LIST;
-    out.u.l = PL_NEW(A->E->A, vlist, 1);
-    out.u.l->n = 3;
-    out.u.l->items = PL_NEW(A->E->A, value, 3);
-    for (k = 0; k < 3; k++) {
-        int d[2], j;
-        double x;
-        for (j = 0; j < 2; j++) {
-            char c = h[2 * k + j];
-            d[j] = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-            if (d[j] < 0) pl_eval_error(A->E, line, col, NULL, "'%s' isn't a hex color", s.u.s);
-        }
-        x = (d[0] * 16 + d[1]) / 255.0;
-        out.u.l->items[k].k = V_NUM;
-        out.u.l->items[k].u.n = x <= 0.04045 ? x / 12.92 : dm_pow((x + 0.055) / 1.055, 2.4);
-    }
-    return out;
-}
-
 typedef value (*mbuilder)(margs *A);
 static const struct {
     const char *name;
@@ -782,7 +754,6 @@ static const struct {
     {"image", b_image},
     {"color", b_color},
     {"vector", b_vector},
-    {"rgb", b_rgb},
     {NULL, NULL},
 };
 
