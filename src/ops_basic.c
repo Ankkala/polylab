@@ -771,10 +771,14 @@ void op_fan(pl_ctx *c, const value *a, const uint8_t *g) {
         return;
     }
     if (corner) {
+        int each = corner->u.l->n > 1;
+        if (each) check_each(c, "fan corner", corner, fs.n, "numbers", "faces");
         start = PL_NEW(&c->scratch, int, fs.n + 1);
         for (i = 0; i < fs.n; i++) {
+            double w = corner->u.l->items[each ? i : 0].u.n;
             int n = m->fn[fs.a[i]];
-            k = opt_int(c, "corner", 0) % n;
+            if (w != dm_floor(w) || !(dm_abs(w) <= 1e6)) pl_fail(c, "arguments", "fan corner: counts corners, in whole numbers");
+            k = (int)w % n;
             start[i] = k < 0 ? k + n : k;
         }
     }

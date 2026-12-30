@@ -2344,7 +2344,7 @@ of those faces are shaded faces too.
 | --- | --- | --- | --- |
 | on | boolean | true | pos |
 | from | [x, y, z] or list of points | – | |
-| corner | integer | – | |
+| corner | whole number or list of them | – | |
 | along | line or lines | – | |
 
 How the selected faces are triangulated, without cutting them: the hidden diagonal of a quad, as
@@ -2356,7 +2356,9 @@ How the selected faces are triangulated, without cutting them: the hidden diagon
   Fails with `arguments` if a face has no such corner. With `corner`, each face of L first starts at
   its corner number `corner`, counted from its first (0) and round (−1 is the last, and a quad's 5
   its 1): for faces an operation made alike, such as an extrusion's sides, or turned over (`flip`
-  keeps the first corner, so the back of a card starts at its other end with `corner: 1`). Fails with
+  keeps the first corner, so the back of a card starts at its other end with `corner: 1`). A list of more than
+  one has a number for each face of L, in ascending order (`arguments` on a count mismatch), as when a picture
+  every face shows (`uv.reset`) is turned on some of them. Fails with
   `arguments` if more than one of from, corner and along are given.
 - `along` gives the diagonals themselves, as lines: for each line in order and each point p of it and
   the next, q, the faces of L with a corner within 0.001 (each coordinate) of p and one of q (the first

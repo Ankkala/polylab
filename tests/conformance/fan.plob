@@ -70,4 +70,10 @@ add.grid size: 3, divisions: 3, at: [17, 0, 0], tag: 'sheet'
 material 'glow'
 uv.planar
 fan along: [[[15.5, -0.5, 0], [16.5, -1.5, 0]], [[18.5, 0.5, 0], [17.5, -0.5, 0], [16.5, -1.5, 0]]]
+
+# The same picture on every face, turned on each its own way.
+add.grid size: 2, divisions: 2, at: [21, 0, 0], tag: 'tiles'
+material 'glow'
+fan corner: [0, 1, -1, 6]
+uv.reset pixels: [[1, 2], [3, 14], [15, 13], [12, 1]]
 select.none

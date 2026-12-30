@@ -760,6 +760,8 @@ static void test_each(void) {
          PAGE "add.cube material: 'm'\nselect.faces where: f => abs(f.normal.z) < 0.5\nuv.fit pixels: map(range(4), k => [20, 10, 60, 40])\n" END},
         {"uv.fit mirrored", PAGE "add.plane material: 'm'\nuv.fit pixels: [60, 10, 20, 40]\n" END,
          PAGE "add.plane material: 'm'\nuv.fit pixels: [20, 10, 60, 40], flip: 'u'\n" END},
+        {"fan corner of each", "plob3d 0.1\nadd.cube\nselect.faces near: [[0, 0, 1], [1, 0, 0]]\nfan corner: [1, -1]\n" END,
+         "plob3d 0.1\nadd.cube\nselect.faces '+z'\nfan corner: 1\nselect.faces '+x'\nfan corner: 3\n" END},
         {"fan along diagonals in any order", "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\n"
               "fan along: [[[-1, 2, 0], [-1, -2, 0]], [[2, 0, 0], [-1, 2, 0]]]\n" END,
          "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\nfan from: [-1, 2, 0]\n" END},
@@ -1072,6 +1074,8 @@ static void test_fan(void) {
     expect_error("fan from a point that is no corner", PLANE "fan from: [0, 0, 0]\n", "arguments", 3);
     expect_error("fan false takes no from", PLANE "fan false, from: [1, 1, 0]\n", "arguments", 3);
     expect_error("fan false takes no corner", PLANE "fan false, corner: 1\n", "arguments", 3);
+    expect_error("fan corner of too few", "plob3d 0.1\nadd.cube\nfan corner: [1, 2]\n", "arguments", 3);
+    expect_error("fan corner and a half", PLANE "fan corner: 1.5\n", "arguments", 3);
     expect_error("fan along a side", PLANE "fan along: [[-1, -1, 0], [1, -1, 0]]\n", "arguments", 3);
     expect_error("fan by a line and a point", PLANE "fan along: [[-1, -1, 0], [1, 1, 0]], from: [1, 1, 0]\n", "arguments", 3);
     expect_error("fan by a point and a number", PLANE "fan from: [1, 1, 0], corner: 1\n", "arguments", 3);
