@@ -240,6 +240,7 @@ static void test_material_files(void) {
 typedef struct files_host {
     const char *names[8];
     const char *data[8];
+    int fetches;
 } files_host;
 
 static int files_resolve(void *user, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
@@ -258,6 +259,7 @@ static int files_resolve(void *user, const char *from, const char *path, char *i
 static int files_fetch(void *user, const char *id, plob_bytes *out, char *err, size_t errlen) {
     files_host *h = (files_host *)user;
     int i;
+    h->fetches++;
     for (i = 0; i < 8 && h->names[i]; i++)
         if (!strcmp(h->names[i], id)) {
             out->data = (const uint8_t *)h->data[i];
@@ -292,6 +294,56 @@ static int find_object(const plob_result *r, const char *name) {
     for (i = 0; i < plob_result_object_count(r); i++)
         if (!strcmp(plob_result_object(r, i).name, name)) return i;
     return -1;
+}
+
+/* runs that share the models they reference (plob_run_refs) come out as they do by themselves, and run and
+ * read each file once */
+static void test_shared_references(void) {
+    static const char *const SRC[4] = {
+        "plob3d 0.1\nobject 'a', import: 'crate.plob'\nmove [1, 0, 0]\n",
+        "plob3d 0.1\nobject 'b', import: 'crate.plob', params: { size: 2 }\ninstance 'c', of: 'stack.plob'\n",
+        "plob3d 0.1\ninstance 'x', of: 'loop_a.plob'\n", /* an error leaves the others alone */
+        "plob3d 0.1\ninstance 'd', of: 'stack.plob', at: [0, 3, 0]\nobject 'e', import: 'crate.plob'\n"};
+    plob_program *p[4];
+    plob_result *r[4];
+    plob_refs *refs = plob_refs_new();
+    plob_host host;
+    int i, own = 0, shared = 0;
+    memset(&FH, 0, sizeof FH);
+    FH.names[0] = "crate.plob", FH.data[0] = "plob3d 0.1\nparam size = 1\nadd.cube size: size\n";
+    FH.names[1] = "stack.plob", FH.data[1] = "plob3d 0.1\nobject 'low', import: 'crate.plob'\nobject 'high', import: 'crate.plob', at: [0, 0, 1]\n";
+    FH.names[2] = "loop_a.plob", FH.data[2] = "plob3d 0.1\nobject 'l', import: 'loop_a.plob'\n";
+    memset(&host, 0, sizeof host);
+    host.user = &FH;
+    host.resolve = files_resolve;
+    host.fetch = files_fetch;
+    for (i = 0; i < 4; i++) {
+        plob_program *q;
+        plob_result *alone;
+        FH.fetches = 0;
+        alone = run_files(SRC[i], &q);
+        own += FH.fetches;
+        FH.fetches = 0;
+        p[i] = plob_load(SRC[i], strlen(SRC[i]), "scene.plob");
+        r[i] = plob_run_refs(p[i], PLOB_ALL_STEPS, &host, refs);
+        shared += FH.fetches;
+        if (plob_result_ok(alone) != (i != 2) || plob_result_ok(r[i]) != (i != 2) || strcmp(plob_result_hash(alone), plob_result_hash(r[i])) != 0 ||
+            strcmp(first_error_code(alone), first_error_code(r[i])) != 0) {
+            printf("FAIL shared references %d: %s alone, %s sharing\n", i, plob_result_hash(alone), plob_result_hash(r[i]));
+            failures++;
+        }
+        plob_result_free(alone);
+        plob_program_free(q);
+    }
+    if (shared != 4 || own <= shared) { /* the crate twice, as it has params once, and the others */
+        printf("FAIL shared references: %d files read, %d without sharing\n", shared, own);
+        failures++;
+    }
+    for (i = 0; i < 4; i++) {
+        plob_result_free(r[i]);
+        plob_program_free(p[i]);
+    }
+    plob_refs_free(refs);
 }
 
 /* imports and instances (spec/operations.md) */
@@ -1632,6 +1684,7 @@ int main(void) {
     test_range_map();
     test_uv_layers();
     test_models_using_models();
+    test_shared_references();
     expect_ok("near: picks coincident vertices", "plob3d 0.1\nadd.plane\nduplicate\nflip\nselect.verts near: [[0.5, 0.5, 0]], expect: 2\n", 8, 2);
     expect_error("paint out of range", "plob3d 0.1\nadd.plane\npaint [1.5, 0, 0]\n", "arguments", 3);
     expect_error("paint alpha out of range", "plob3d 0.1\nadd.plane\npaint [1, 0, 0], alpha: -0.1\n", "arguments", 3);

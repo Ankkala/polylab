@@ -20,6 +20,11 @@ pass a `plob_host` to `plob_run_with`: `resolve` turns a path into an id of your
 absolute path, an engine resource path), `fetch` returns the bytes. The library decodes PNGs
 itself (`plob_png_decode`, also available to you), so every platform gets the same pixels.
 
+**Many models that share parts.** A model that others import (a tank its wreck is made from, a page of
+materials) runs once in each run that uses it. To run a folder of models, give every run the same
+`plob_refs` (`plob_run_refs`): each file is then run once for all of them, and read once. Free the
+results before it.
+
 ## What you get
 
 | need | API |

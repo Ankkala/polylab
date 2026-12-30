@@ -1,6 +1,7 @@
 /* Models that use other models (spec/operations.md: `object ..., import:` and `instance`). A
  * referenced model runs once per run for each file and set of params: the reference cache is
- * owned by the root run and shared by the runs it starts, which also lets it see cycles. An
+ * the root run's own, or the caller's, shared by its roots (plob_run_refs), and the runs a root
+ * starts use it too, which also lets it see cycles. An
  * import copies the referenced geometry in; an instance is an object that places the model with a
  * 3x4 transform, which transform operations compose onto. */
 #include "internal.h"
@@ -18,7 +19,7 @@ typedef struct pl_refentry {
     plob_result *res;
 } pl_refentry;
 
-struct pl_refcache {
+struct plob_refs {
     int n, cap;
     pl_refentry *e;
     const char *stack[PL_MAX_REF_DEPTH + 1]; /* the files being run, the root first */
@@ -26,16 +27,21 @@ struct pl_refcache {
     char version[16];     /* one model version per run */
 };
 
-struct pl_refcache *pl_refcache_new(const char *version, const char *root_id) {
-    struct pl_refcache *rc = (struct pl_refcache *)pl_realloc(NULL, sizeof *rc);
+plob_refs *plob_refs_new(void) {
+    plob_refs *rc = (plob_refs *)pl_realloc(NULL, sizeof *rc);
     memset(rc, 0, sizeof *rc);
-    snprintf(rc->version, sizeof rc->version, "%s", version);
-    rc->stack[0] = root_id;
+    return rc;
+}
+
+plob_refs *pl_refs_begin(plob_refs *rc, const program *root) {
+    if (rc->n && strcmp(rc->version, root->version) != 0) return NULL;
+    snprintf(rc->version, sizeof rc->version, "%s", root->version);
+    rc->stack[0] = root->filename;
     rc->depth = 1;
     return rc;
 }
 
-void pl_refcache_free(struct pl_refcache *rc) {
+void plob_refs_free(plob_refs *rc) {
     int i;
     if (!rc) return;
     for (i = rc->n - 1; i >= 0; i--) { /* results before the programs they point into */
@@ -96,7 +102,7 @@ static const plob_diag *first_error(const plob_diag *d, int n) {
 static plob_result *ref_model(pl_ctx *c, const char *path, int np, const char *const *pn, const int *pnc, const double *pv,
                               const char **idout) {
     plob_result *r = pl_ctx_result(c), *res;
-    struct pl_refcache *rc = c->refs;
+    plob_refs *rc = c->refs;
     uint8_t *data;
     size_t size, klen;
     char id[1024], err[600], *key;
@@ -104,7 +110,8 @@ static plob_result *ref_model(pl_ctx *c, const char *path, int np, const char *c
     const program *prog;
     const plob_diag *d;
     int i, k;
-    if (!pl_result_fetch(r, NULL, path, &data, &size, id, sizeof id, err, sizeof err)) pl_fail(c, "unresolved", "model '%s': %s", path, err);
+    err[0] = 0;
+    if (!pl_result_resolve(r, NULL, path, id, sizeof id, err, sizeof err)) pl_fail(c, "unresolved", "model '%s': %s", path, err);
     klen = strlen(id) + 2;
     for (i = 0; i < np; i++) klen += strlen(pn[i]) + 80;
     key = (char *)pl_realloc(NULL, klen);
@@ -117,20 +124,21 @@ static plob_result *ref_model(pl_ctx *c, const char *path, int np, const char *c
     for (i = 0; i < rc->n; i++)
         if (!strcmp(rc->e[i].key, key)) {
             pl_free(key);
-            pl_free(data);
             *idout = pl_program_of(rc->e[i].prog)->filename;
             return rc->e[i].res;
         }
     for (i = 0; i < rc->depth; i++)
         if (!strcmp(rc->stack[i], id)) {
             pl_free(key);
-            pl_free(data);
             pl_fail(c, "cycle", "'%s' uses itself: the models it references lead back to it", path);
         }
     if (rc->depth >= PL_MAX_REF_DEPTH) {
         pl_free(key);
-        pl_free(data);
         pl_fail(c, "depth", "'%s': models reference models more than %d deep", path, PL_MAX_REF_DEPTH);
+    }
+    if (!pl_result_fetch(r, NULL, path, &data, &size, NULL, 0, err, sizeof err)) {
+        pl_free(key);
+        pl_fail(c, "unresolved", "model '%s': %s", path, err);
     }
     pp = pl_load_with((const char *)data, size, id, np, pn, pnc, pv);
     pl_free(data);

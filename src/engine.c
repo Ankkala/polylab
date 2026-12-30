@@ -501,7 +501,8 @@ static void finish_result(plob_result *r) {
 
 plob_result *plob_run(const plob_program *pp, int last) { return plob_run_with(pp, last, NULL); }
 
-static plob_result *run_program(const plob_program *pp, int last, const plob_host *host, struct pl_refcache *rc) {
+/* rc: the references of the run this one is within, or NULL for a root, which takes `shared` if it's given. */
+static plob_result *run_program(const plob_program *pp, int last, const plob_host *host, plob_refs *rc, plob_refs *shared) {
     plob_result *r = (plob_result *)pl_realloc(NULL, sizeof(plob_result));
     const program *p = &pp->p;
     pl_ctx *c = &r->c;
@@ -513,8 +514,9 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
         r->host = *host;
         r->has_host = 1;
     }
-    if (!rc) { /* the root of a run: referenced models are cached for its lifetime */
-        rc = pl_refcache_new(p->version, p->filename);
+    if (!rc && shared) rc = pl_refs_begin(shared, p);
+    if (!rc) { /* a root with references of its own, kept for its lifetime */
+        rc = pl_refs_begin(plob_refs_new(), p);
         r->owns_refs = 1;
     }
     c->refs = rc;
@@ -553,10 +555,14 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
 
 /* ------------------------------------------------------------------ API: programs */
 
-plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *host) { return run_program(pp, last, host, NULL); }
+plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *host) { return run_program(pp, last, host, NULL, NULL); }
 
-plob_result *pl_run_nested(const plob_program *pp, const plob_host *host, struct pl_refcache *rc) {
-    return run_program(pp, PLOB_ALL_STEPS, host, rc);
+plob_result *plob_run_refs(const plob_program *pp, int last, const plob_host *host, plob_refs *refs) {
+    return run_program(pp, last, host, NULL, refs);
+}
+
+plob_result *pl_run_nested(const plob_program *pp, const plob_host *host, plob_refs *rc) {
+    return run_program(pp, PLOB_ALL_STEPS, host, rc, NULL);
 }
 
 const program *pl_program_of(const plob_program *pp) { return &pp->p; }
@@ -639,7 +645,7 @@ void plob_result_free(plob_result *r) {
         int i;
         for (i = 0; i < c->nmats; i++)
             if (!c->matdefs[i].mat_borrowed) plob_mat_free(c->matdefs[i].mat);
-        if (r->owns_refs) pl_refcache_free(c->refs);
+        if (r->owns_refs) plob_refs_free(c->refs);
     }
     pl_arena_free(&c->scratch);
     pl_arena_free(&c->keep);
@@ -941,7 +947,7 @@ static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
 plob_result *pl_ctx_result(pl_ctx *c) { return (plob_result *)(void *)c; } /* c is the result's first member */
 
 /* The id of path as named from `from` (NULL: the root); 0 on failure. */
-static int pl_result_resolve(plob_result *r, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
+int pl_result_resolve(plob_result *r, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
     if (!r->has_host) {
         if (err && errlen) snprintf(err, errlen, "no host was given to resolve '%s'", path);
         return 0;

@@ -574,7 +574,6 @@ typedef struct pl_object {
     plob_result *ref;
 } pl_object;
 
-struct pl_refcache; /* refs.c: referenced models run once per file and params */
 
 /* A recorded bake: snapshots of the target object (with its owner faces) and of the source
  * object as they were at the bake step. Computed later by plob_bake (bake.c). */
@@ -648,7 +647,7 @@ typedef struct pl_ctx {
     v3 cursor;
     uint64_t seed;
     const char *matversion; /* the version of the run's material files (one per run) */
-    struct pl_refcache *refs; /* models this run references (shared with nested runs) */
+    plob_refs *refs; /* models this run references (shared with nested runs) */
     int sym_axis;     /* mirror editing (`symmetry`): plane axis = sym_at, or -1 when off */
     double sym_at;
 
@@ -692,20 +691,20 @@ PLOB_INTERNAL pl_ctx *pl_result_ctx(plob_result *r); /* engine.c */
  * a copy in *data (free with pl_free). 0 on failure, with a message (engine.c). */
 PLOB_INTERNAL int pl_result_has_host(const plob_result *r);
 PLOB_INTERNAL const plob_host *pl_result_host(const plob_result *r); /* NULL without one */
+PLOB_INTERNAL int pl_result_resolve(plob_result *r, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen);
 PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *from, const char *path, uint8_t **data, size_t *size, char *id,
                                   size_t idlen, char *err, size_t errlen); /* from: the referencing file's id, NULL for the root */
 PLOB_INTERNAL plob_result *pl_ctx_result(pl_ctx *c);     /* the result a running context belongs to */
 PLOB_INTERNAL const char *pl_mat_version(const plob_mat *m); /* mat.c */
 /* refs.c: imports and instances (spec/operations.md) */
-PLOB_INTERNAL struct pl_refcache *pl_refcache_new(const char *version, const char *root_id);
-PLOB_INTERNAL void pl_refcache_free(struct pl_refcache *rc);
+PLOB_INTERNAL plob_refs *pl_refs_begin(plob_refs *rc, const program *root); /* rc, or NULL if it can't be this run's */
 PLOB_INTERNAL int pl_instance_allows(const char *opname);
 PLOB_INTERNAL int pl_instance_transform(pl_ctx *c, const char *opname);
 PLOB_INTERNAL void pl_import(pl_ctx *c, int obj, const char *path);
 PLOB_INTERNAL void pl_object_identity(double *xf);
 PLOB_INTERNAL int pl_add_object(pl_ctx *c, const char *name);
 /* run a referenced program inside a run (engine.c) */
-PLOB_INTERNAL plob_result *pl_run_nested(const plob_program *p, const plob_host *host, struct pl_refcache *rc);
+PLOB_INTERNAL plob_result *pl_run_nested(const plob_program *p, const plob_host *host, plob_refs *rc);
 PLOB_INTERNAL const program *pl_program_of(const plob_program *p);
 PLOB_INTERNAL plob_program *pl_load_with(const char *src, size_t len, const char *filename, int nover, const char *const *names,
                                          const int *nc, const double *vals);

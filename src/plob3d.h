@@ -122,6 +122,14 @@ PLOB_API plob_result *plob_run(const plob_program *p, int last);
  * The result keeps a copy of *host (its user pointer must stay valid while the result is used
  * for bakes or the build hash). host may be NULL. */
 PLOB_API plob_result *plob_run_with(const plob_program *p, int last, const plob_host *host);
+/* plob_run_with, sharing the models it references with other runs. Within a run each file that models
+ * import or place runs once; a program that runs many models of a kind, as a game loading a folder of
+ * them, runs it once for all with one plob_refs. For runs with the same host and files that don't
+ * change meanwhile, one at a time; the results point into it: free them before it. */
+typedef struct plob_refs plob_refs;
+PLOB_API plob_refs *plob_refs_new(void);
+PLOB_API plob_result *plob_run_refs(const plob_program *p, int last, const plob_host *host, plob_refs *refs);
+PLOB_API void plob_refs_free(plob_refs *refs);
 PLOB_API void plob_result_free(plob_result *r);
 PLOB_API int plob_result_ok(const plob_result *r);           /* no errors */
 PLOB_API int plob_result_steps_run(const plob_result *r);    /* steps completed */

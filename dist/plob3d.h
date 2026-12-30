@@ -132,6 +132,14 @@ PLOB_API plob_result *plob_run(const plob_program *p, int last);
  * The result keeps a copy of *host (its user pointer must stay valid while the result is used
  * for bakes or the build hash). host may be NULL. */
 PLOB_API plob_result *plob_run_with(const plob_program *p, int last, const plob_host *host);
+/* plob_run_with, sharing the models it references with other runs. Within a run each file that models
+ * import or place runs once; a program that runs many models of a kind, as a game loading a folder of
+ * them, runs it once for all with one plob_refs. For runs with the same host and files that don't
+ * change meanwhile, one at a time; the results point into it: free them before it. */
+typedef struct plob_refs plob_refs;
+PLOB_API plob_refs *plob_refs_new(void);
+PLOB_API plob_result *plob_run_refs(const plob_program *p, int last, const plob_host *host, plob_refs *refs);
+PLOB_API void plob_refs_free(plob_refs *refs);
 PLOB_API void plob_result_free(plob_result *r);
 PLOB_API int plob_result_ok(const plob_result *r);           /* no errors */
 PLOB_API int plob_result_steps_run(const plob_result *r);    /* steps completed */
@@ -1190,7 +1198,6 @@ typedef struct pl_object {
     plob_result *ref;
 } pl_object;
 
-struct pl_refcache; /* refs.c: referenced models run once per file and params */
 
 /* A recorded bake: snapshots of the target object (with its owner faces) and of the source
  * object as they were at the bake step. Computed later by plob_bake (bake.c). */
@@ -1264,7 +1271,7 @@ typedef struct pl_ctx {
     v3 cursor;
     uint64_t seed;
     const char *matversion; /* the version of the run's material files (one per run) */
-    struct pl_refcache *refs; /* models this run references (shared with nested runs) */
+    plob_refs *refs; /* models this run references (shared with nested runs) */
     int sym_axis;     /* mirror editing (`symmetry`): plane axis = sym_at, or -1 when off */
     double sym_at;
 
@@ -1308,20 +1315,20 @@ PLOB_INTERNAL pl_ctx *pl_result_ctx(plob_result *r); /* engine.c */
  * a copy in *data (free with pl_free). 0 on failure, with a message (engine.c). */
 PLOB_INTERNAL int pl_result_has_host(const plob_result *r);
 PLOB_INTERNAL const plob_host *pl_result_host(const plob_result *r); /* NULL without one */
+PLOB_INTERNAL int pl_result_resolve(plob_result *r, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen);
 PLOB_INTERNAL int pl_result_fetch(plob_result *r, const char *from, const char *path, uint8_t **data, size_t *size, char *id,
                                   size_t idlen, char *err, size_t errlen); /* from: the referencing file's id, NULL for the root */
 PLOB_INTERNAL plob_result *pl_ctx_result(pl_ctx *c);     /* the result a running context belongs to */
 PLOB_INTERNAL const char *pl_mat_version(const plob_mat *m); /* mat.c */
 /* refs.c: imports and instances (spec/operations.md) */
-PLOB_INTERNAL struct pl_refcache *pl_refcache_new(const char *version, const char *root_id);
-PLOB_INTERNAL void pl_refcache_free(struct pl_refcache *rc);
+PLOB_INTERNAL plob_refs *pl_refs_begin(plob_refs *rc, const program *root); /* rc, or NULL if it can't be this run's */
 PLOB_INTERNAL int pl_instance_allows(const char *opname);
 PLOB_INTERNAL int pl_instance_transform(pl_ctx *c, const char *opname);
 PLOB_INTERNAL void pl_import(pl_ctx *c, int obj, const char *path);
 PLOB_INTERNAL void pl_object_identity(double *xf);
 PLOB_INTERNAL int pl_add_object(pl_ctx *c, const char *name);
 /* run a referenced program inside a run (engine.c) */
-PLOB_INTERNAL plob_result *pl_run_nested(const plob_program *p, const plob_host *host, struct pl_refcache *rc);
+PLOB_INTERNAL plob_result *pl_run_nested(const plob_program *p, const plob_host *host, plob_refs *rc);
 PLOB_INTERNAL const program *pl_program_of(const plob_program *p);
 PLOB_INTERNAL plob_program *pl_load_with(const char *src, size_t len, const char *filename, int nover, const char *const *names,
                                          const int *nc, const double *vals);
@@ -6892,7 +6899,8 @@ static void finish_result(plob_result *r) {
 
 plob_result *plob_run(const plob_program *pp, int last) { return plob_run_with(pp, last, NULL); }
 
-static plob_result *run_program(const plob_program *pp, int last, const plob_host *host, struct pl_refcache *rc) {
+/* rc: the references of the run this one is within, or NULL for a root, which takes `shared` if it's given. */
+static plob_result *run_program(const plob_program *pp, int last, const plob_host *host, plob_refs *rc, plob_refs *shared) {
     plob_result *r = (plob_result *)pl_realloc(NULL, sizeof(plob_result));
     const program *p = &pp->p;
     pl_ctx *c = &r->c;
@@ -6904,8 +6912,9 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
         r->host = *host;
         r->has_host = 1;
     }
-    if (!rc) { /* the root of a run: referenced models are cached for its lifetime */
-        rc = pl_refcache_new(p->version, p->filename);
+    if (!rc && shared) rc = pl_refs_begin(shared, p);
+    if (!rc) { /* a root with references of its own, kept for its lifetime */
+        rc = pl_refs_begin(plob_refs_new(), p);
         r->owns_refs = 1;
     }
     c->refs = rc;
@@ -6944,10 +6953,14 @@ static plob_result *run_program(const plob_program *pp, int last, const plob_hos
 
 /* ------------------------------------------------------------------ API: programs */
 
-plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *host) { return run_program(pp, last, host, NULL); }
+plob_result *plob_run_with(const plob_program *pp, int last, const plob_host *host) { return run_program(pp, last, host, NULL, NULL); }
 
-plob_result *pl_run_nested(const plob_program *pp, const plob_host *host, struct pl_refcache *rc) {
-    return run_program(pp, PLOB_ALL_STEPS, host, rc);
+plob_result *plob_run_refs(const plob_program *pp, int last, const plob_host *host, plob_refs *refs) {
+    return run_program(pp, last, host, NULL, refs);
+}
+
+plob_result *pl_run_nested(const plob_program *pp, const plob_host *host, plob_refs *rc) {
+    return run_program(pp, PLOB_ALL_STEPS, host, rc, NULL);
 }
 
 const program *pl_program_of(const plob_program *pp) { return &pp->p; }
@@ -7030,7 +7043,7 @@ void plob_result_free(plob_result *r) {
         int i;
         for (i = 0; i < c->nmats; i++)
             if (!c->matdefs[i].mat_borrowed) plob_mat_free(c->matdefs[i].mat);
-        if (r->owns_refs) pl_refcache_free(c->refs);
+        if (r->owns_refs) plob_refs_free(c->refs);
     }
     pl_arena_free(&c->scratch);
     pl_arena_free(&c->keep);
@@ -7332,7 +7345,7 @@ static void hash_bake(pl_hash *h, const pl_ctx *c, const pl_bake *b) {
 plob_result *pl_ctx_result(pl_ctx *c) { return (plob_result *)(void *)c; } /* c is the result's first member */
 
 /* The id of path as named from `from` (NULL: the root); 0 on failure. */
-static int pl_result_resolve(plob_result *r, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
+int pl_result_resolve(plob_result *r, const char *from, const char *path, char *id, size_t idlen, char *err, size_t errlen) {
     if (!r->has_host) {
         if (err && errlen) snprintf(err, errlen, "no host was given to resolve '%s'", path);
         return 0;
@@ -20853,7 +20866,8 @@ void plob_mat_end(plob_mat_eval *e) { ev_free(e); }
 /* ==== refs.c ==== */
 /* Models that use other models (spec/operations.md: `object ..., import:` and `instance`). A
  * referenced model runs once per run for each file and set of params: the reference cache is
- * owned by the root run and shared by the runs it starts, which also lets it see cycles. An
+ * the root run's own, or the caller's, shared by its roots (plob_run_refs), and the runs a root
+ * starts use it too, which also lets it see cycles. An
  * import copies the referenced geometry in; an instance is an object that places the model with a
  * 3x4 transform, which transform operations compose onto. */
 
@@ -20870,7 +20884,7 @@ typedef struct pl_refentry {
     plob_result *res;
 } pl_refentry;
 
-struct pl_refcache {
+struct plob_refs {
     int n, cap;
     pl_refentry *e;
     const char *stack[PL_MAX_REF_DEPTH + 1]; /* the files being run, the root first */
@@ -20878,16 +20892,21 @@ struct pl_refcache {
     char version[16];     /* one model version per run */
 };
 
-struct pl_refcache *pl_refcache_new(const char *version, const char *root_id) {
-    struct pl_refcache *rc = (struct pl_refcache *)pl_realloc(NULL, sizeof *rc);
+plob_refs *plob_refs_new(void) {
+    plob_refs *rc = (plob_refs *)pl_realloc(NULL, sizeof *rc);
     memset(rc, 0, sizeof *rc);
-    snprintf(rc->version, sizeof rc->version, "%s", version);
-    rc->stack[0] = root_id;
+    return rc;
+}
+
+plob_refs *pl_refs_begin(plob_refs *rc, const program *root) {
+    if (rc->n && strcmp(rc->version, root->version) != 0) return NULL;
+    snprintf(rc->version, sizeof rc->version, "%s", root->version);
+    rc->stack[0] = root->filename;
     rc->depth = 1;
     return rc;
 }
 
-void pl_refcache_free(struct pl_refcache *rc) {
+void plob_refs_free(plob_refs *rc) {
     int i;
     if (!rc) return;
     for (i = rc->n - 1; i >= 0; i--) { /* results before the programs they point into */
@@ -20948,7 +20967,7 @@ static const plob_diag *first_error(const plob_diag *d, int n) {
 static plob_result *ref_model(pl_ctx *c, const char *path, int np, const char *const *pn, const int *pnc, const double *pv,
                               const char **idout) {
     plob_result *r = pl_ctx_result(c), *res;
-    struct pl_refcache *rc = c->refs;
+    plob_refs *rc = c->refs;
     uint8_t *data;
     size_t size, klen;
     char id[1024], err[600], *key;
@@ -20956,7 +20975,8 @@ static plob_result *ref_model(pl_ctx *c, const char *path, int np, const char *c
     const program *prog;
     const plob_diag *d;
     int i, k;
-    if (!pl_result_fetch(r, NULL, path, &data, &size, id, sizeof id, err, sizeof err)) pl_fail(c, "unresolved", "model '%s': %s", path, err);
+    err[0] = 0;
+    if (!pl_result_resolve(r, NULL, path, id, sizeof id, err, sizeof err)) pl_fail(c, "unresolved", "model '%s': %s", path, err);
     klen = strlen(id) + 2;
     for (i = 0; i < np; i++) klen += strlen(pn[i]) + 80;
     key = (char *)pl_realloc(NULL, klen);
@@ -20969,20 +20989,21 @@ static plob_result *ref_model(pl_ctx *c, const char *path, int np, const char *c
     for (i = 0; i < rc->n; i++)
         if (!strcmp(rc->e[i].key, key)) {
             pl_free(key);
-            pl_free(data);
             *idout = pl_program_of(rc->e[i].prog)->filename;
             return rc->e[i].res;
         }
     for (i = 0; i < rc->depth; i++)
         if (!strcmp(rc->stack[i], id)) {
             pl_free(key);
-            pl_free(data);
             pl_fail(c, "cycle", "'%s' uses itself: the models it references lead back to it", path);
         }
     if (rc->depth >= PL_MAX_REF_DEPTH) {
         pl_free(key);
-        pl_free(data);
         pl_fail(c, "depth", "'%s': models reference models more than %d deep", path, PL_MAX_REF_DEPTH);
+    }
+    if (!pl_result_fetch(r, NULL, path, &data, &size, NULL, 0, err, sizeof err)) {
+        pl_free(key);
+        pl_fail(c, "unresolved", "model '%s': %s", path, err);
     }
     pp = pl_load_with((const char *)data, size, id, np, pn, pnc, pv);
     pl_free(data);
