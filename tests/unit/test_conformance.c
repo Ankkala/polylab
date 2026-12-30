@@ -237,10 +237,7 @@ static int check_materials(int print) {
     return bad;
 }
 
-int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "--print-bakes")) return check_bakes(1);
-    if (argc > 1 && !strcmp(argv[1], "--print-materials")) return check_materials(1);
-    if (argc > 1 && !strcmp(argv[1], "--print-builds")) return check_builds(1);
+static int check_models(void) {
     FILE *f = fopen("tests/conformance/expected.txt", "r");
     char line[1200];
     int total = 0, bad = 0;
@@ -284,8 +281,20 @@ int main(int argc, char **argv) {
     }
     fclose(f);
     printf("conformance: %d/%d files match\n", total - bad, total);
-    bad += check_bakes(0);
-    bad += check_materials(0);
-    bad += check_builds(0);
     return bad != 0 || total == 0;
+}
+
+/* Everything, or one part by its name: CTest runs the parts side by side. */
+int main(int argc, char **argv) {
+    const char *part = argc > 1 ? argv[1] : "all";
+    int all = !strcmp(part, "all"), known = all, bad = 0;
+    if (!strcmp(part, "--print-bakes")) return check_bakes(1);
+    if (!strcmp(part, "--print-materials")) return check_materials(1);
+    if (!strcmp(part, "--print-builds")) return check_builds(1);
+    if (all || !strcmp(part, "models")) known = 1, bad += check_models();
+    if (all || !strcmp(part, "bakes")) known = 1, bad += check_bakes(0);
+    if (all || !strcmp(part, "materials")) known = 1, bad += check_materials(0);
+    if (all || !strcmp(part, "builds")) known = 1, bad += check_builds(0);
+    if (!known) fprintf(stderr, "test_conformance: no part '%s' (models, bakes, materials, builds)\n", part);
+    return bad != 0 || !known;
 }

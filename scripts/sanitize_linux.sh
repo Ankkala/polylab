@@ -3,7 +3,7 @@
 # UndefinedBehaviorSanitizer on Linux, with GCC and clang, in Docker (Docker Desktop or colima):
 # what CI's sanitize job runs, and the single header compiled as C and C++ with warnings as errors,
 # as its single-header job does. The tree is copied into the container; logs go to build/linux/.
-# The compilers are in an image of their own, built the first time; GCC and clang run side by side.
+# The compilers are in an image of their own, built the first time; GCC, clang and the header run side by side.
 #
 #     scripts/sanitize_linux.sh
 set -e
@@ -34,11 +34,9 @@ printf "#define PLOB3D_IMPLEMENTATION\n#include \"plob3d.h\"\nint main(void){ret
 fail=0
 tests gcc & a=$!
 tests clang & b=$!
-wait $a || fail=1
-wait $b || fail=1
-header gcc gcc -std=c99 /tmp/t.c -lm & a=$!
-header g++ g++ -std=c++17 /tmp/t.cpp & b=$!
-header clang clang -std=c99 /tmp/t.c -lm & c=$!
-header clang++ clang++ -std=c++17 /tmp/t.cpp & d=$!
-for p in $a $b $c $d; do wait $p || fail=1; done
+header gcc gcc -std=c99 /tmp/t.c -lm & c=$!
+header g++ g++ -std=c++17 /tmp/t.cpp & d=$!
+header clang clang -std=c99 /tmp/t.c -lm & e=$!
+header clang++ clang++ -std=c++17 /tmp/t.cpp & f=$!
+for p in $a $b $c $d $e $f; do wait $p || fail=1; done
 exit $fail'
