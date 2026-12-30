@@ -53,7 +53,7 @@ c574bfa83c175a40  tests/conformance/uv.plob
 75ce065676bd7ed4  tests/conformance/uvturn.plob
 62125aefb752ac6c  models/car.plob
 df61404dbbaa8e10  models/chair.plob
-433d312126187822  models/chest.plob
+19d5c04e42075d92  models/chest.plob
 14e7a5aefcf44cc4  models/chest_jak.plob
 f4bbe2cab47efc85  models/door_panel.plob
 259ee951aecda2fc  models/door_plank.plob

@@ -25,9 +25,10 @@ gridFill                                     # close the underside with quads
 select.linked
 material 'wood'
 
-# Iron straps: cut bands through body and lid, raise them along the normals
+# Iron straps: cut bands through body and lid, raise them along the normals; not between the two, where
+# they'd grow past the seam into each other
 loopCut x: [-STRAP_X - STRAP_W / 2, -STRAP_X + STRAP_W / 2, STRAP_X - STRAP_W / 2, STRAP_X + STRAP_W / 2]
-select.faces where: f => abs(abs(f.x) - STRAP_X) < STRAP_W / 2
+select.faces where: f => abs(abs(f.x) - STRAP_X) < STRAP_W / 2 and abs(f.z - BODY_H) > 0.000001
 extrude STRAP_T, mode: 'normals'
 material 'iron'
 select.last 'sides'
