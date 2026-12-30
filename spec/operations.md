@@ -486,7 +486,7 @@ exported vertices under M); `'individual'`, `falloff` and `moveTo`'s `each` fail
 - move: `t = t + offset`, component by component.
 - moveTo: `t = t + (target − pivot)`.
 - scale by s about q: row i of A times s_i, and `t_i = q_i + s_i·(t_i − q_i)`.
-- rotate by R (`axis`, `degrees`, as for vertices) about q: `T = [R q − R·q]` (each `(R·q)_i`
+- rotate by R (from the arguments as for vertices) about q: `T = [R q − R·q]` (each `(R·q)_i`
   as `R_i0·q_x + R_i1·q_y + R_i2·q_z`), and the new transform is `T·M`, each entry
   `Σ_k T_ik·M_kj` for k = 0, 1, 2 in order (plus `T_i3` in the last column).
 
@@ -905,7 +905,7 @@ not tested further. Then `where`, then `near`:
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| normal | direction | – | pos |
+| normal | directions | – | pos |
 | tol | number (degrees) | 5 | |
 | where | predicate (faces) | – | |
 | tag | string or list of strings | – | |
@@ -916,7 +916,7 @@ not tested further. Then `where`, then `near`:
 Fails with `unknown-tag` if `tag` names a tag that doesn't exist (the first such in a list),
 then with `unknown-material` if `material` names a material not in the material table.
 Candidates: every face, ascending. Filters: `normal`: `dot(normal(f), d) >= cosd(tol)` with d
-the unit direction; `tag`: the face has the tag, or any of a list's; `material`: the face has
+the unit direction, for any of a list's; `tag`: the face has the tag, or any of a list's; `material`: the face has
 that material; `sides`: the corner count equals sides. Then where, near, and Commit(face).
 
 ### select.edges
@@ -1157,18 +1157,22 @@ For each moved vertex u in order: `P(u) = P(u) + offset` without falloff, else
 
 ### scale, rotate
 
-`scale factor, x:, y:, z:, pivot:, falloff:, curve:` and `rotate axis, degrees, pivot:, falloff:, curve:`
+`scale factor, x:, y:, z:, pivot:, falloff:, curve:` and `rotate axis, degrees, x:, y:, z:, pivot:, falloff:, curve:`
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | factor (scale) | number or [x, y, z] | – | pos |
 | x, y, z (scale) | number | 1 | |
-| axis (rotate) | direction | | pos, req |
-| degrees (rotate) | number | | pos, req |
+| axis (rotate) | direction | – | pos |
+| degrees (rotate) | number | – | pos |
+| x, y, z (rotate) | number (degrees) | 0 | |
 | pivot | pivot | `'median'` | |
 
 A number factor s means (s, s, s). The factor is given whole or by axis: `scale x: 0.5` is
-`scale [0.5, 1, 1]`; `scale` fails with `arguments` with both or neither. The rotation is `R = rot(k, degrees)` with k the unit axis.
+`scale [0.5, 1, 1]`; `scale` fails with `arguments` with both or neither. The rotation is
+`R = rot(k, degrees)` with k the unit axis, or `R = euler([x, y, z])` (1.2), about X first, then Y, then
+Z: `rotate z: 90` is `rotate 'z', 90`. `rotate` fails with `arguments` unless either both `axis` and
+`degrees` are given and none of x, y, z, or some of x, y, z and neither of them.
 
 **Pivots.** A point argument is the pivot. `'median'`, `'bounds'`, `'origin'`, `'cursor'` give one
 pivot (2.15, over V). `'individual'` gives one pivot per **group**: the vertices of V connected

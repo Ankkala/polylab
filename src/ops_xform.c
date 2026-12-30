@@ -446,10 +446,18 @@ void op_scale(pl_ctx *c, const value *a, const uint8_t *g) {
     affine(c, "scale", 1, s, r);
 }
 
+/* rotate's rotation: about its axis, or about X, then Y, then Z */
+m3 pl_rotation(pl_ctx *c) {
+    const value *axis = opt(c, "axis"), *deg = opt(c, "degrees");
+    int by_axes = opt(c, "x") || opt(c, "y") || opt(c, "z");
+    if (by_axes ? axis || deg : !axis || !deg)
+        pl_fail(c, "arguments", "rotate needs an axis and its degrees, or x:, y: or z:, not both");
+    if (by_axes) return m3_euler_xyz(V3(opt_num(c, "x", 0), opt_num(c, "y", 0), opt_num(c, "z", 0)));
+    return m3_axis_angle(av_dir(axis), deg->u.n);
+}
+
 void op_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
-    v3 axis = av_dir(opt(c, "axis"));
-    m3 r = m3_axis_angle(axis, opt_num(c, "degrees", 0));
-    affine(c, "rotate", 0, V3(1, 1, 1), r);
+    affine(c, "rotate", 0, V3(1, 1, 1), pl_rotation(c));
 }
 
 void op_align(pl_ctx *c, const value *a, const uint8_t *g) {

@@ -1093,7 +1093,7 @@ typedef enum ptype {
     T_ANY, T_NUM, T_INT, T_BOOL, T_STR, T_ENUM, T_VEC2, T_VEC3, T_NUM_OR_VEC3, T_NUM_OR_VEC2,
     T_DIR, T_AXIS, T_POINT_OR_CURSOR, T_POINTS, T_PRED, T_NUMS, T_STRS, T_REC, T_INT_OR_VEC3,
     T_PIVOT, T_PAIRS, T_INT_OR_VEC2, T_RECT, T_VEC2S, T_OUTLINES, T_FACES, T_LINES,
-    T_RECTS, T_OUTLINE_OR_LIST, T_COLORS,
+    T_RECTS, T_OUTLINE_OR_LIST, T_COLORS, T_DIRS,
     T_PATH                /* a string literal naming another file (spec/files.md) */
 } ptype;
 
@@ -1436,6 +1436,7 @@ PLOB_INTERNAL v3 opt_vec3(pl_ctx *c, const char *name, v3 dflt);
 /* A number or a vector: a number s gives (s, s, s) (or (s, s, 1) with flat2 for 2-vectors). */
 PLOB_INTERNAL v3 opt_num_or_vec(pl_ctx *c, const char *name, v3 dflt);
 PLOB_INTERNAL v3 opt_axes(pl_ctx *c, const char *what, const char *name, double none);
+PLOB_INTERNAL m3 pl_rotation(pl_ctx *c); /* rotate's, by axis and degrees or by x:, y:, z: */
 
 /* Shared helpers */
 PLOB_INTERNAL pl_eval pl_run_eval(pl_ctx *c, jmp_buf *jb, char *errbuf);
@@ -5549,6 +5550,7 @@ static const char *type_desc(const pdef *pd) {
     case T_NUM_OR_VEC3: return "a number or a vector [x, y, z]";
     case T_NUM_OR_VEC2: return "a number or a vector [u, v]";
     case T_DIR: return "a direction ('+x', '-y', 'z', ...) or a vector [x, y, z]";
+    case T_DIRS: return "a direction ('+x', '-y', 'z', ...), a vector [x, y, z] or a list of directions";
     case T_AXIS: return "an axis: 'x', 'y' or 'z'";
     case T_POINT_OR_CURSOR: return "a point [x, y, z] or 'cursor'";
     case T_POINTS: return "a point [x, y, z] or a list of points";
@@ -5604,6 +5606,18 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         v3 d;
         if (v->k == V_STR) return pl_parse_dir(v->u.s, &d);
         return is_vecn(*v, 3) && v3_len2(av_vec3(v)) > 0;
+    }
+    case T_DIRS: {
+        const pdef one = {"", T_DIR, 0, 0};
+        if (v->k == V_STR || is_vecn(*v, 3)) {
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+        }
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (!type_ok(&one, &v->u.l->items[i], A)) return 0;
+        return 1;
     }
     case T_AXIS: return v->k == V_STR && (!strcmp(v->u.s, "x") || !strcmp(v->u.s, "y") || !strcmp(v->u.s, "z"));
     case T_POINT_OR_CURSOR: return is_vecn(*v, 3) || (v->k == V_STR && !strcmp(v->u.s, "cursor"));
@@ -6154,7 +6168,7 @@ static const opdef OPS[] = {
     {"select.none", op_select_none, 0, "clear the selection", {{0, 0, 0, 0}}},
     {"select.invert", op_select_invert, 0, "invert the selection", {{0, 0, 0, 0}}},
     {"select.faces", op_select_faces, K_FACE, "select faces by direction, predicate, tag, material, side count or position",
-        {{"normal", T_DIR, POS, 0}, {"tol", T_NUM, 0, 0}, {"where", T_PRED, 0, 0}, {"tag", T_STRS, 0, 0}, {"material", T_STR, 0, 0},
+        {{"normal", T_DIRS, POS, 0}, {"tol", T_NUM, 0, 0}, {"where", T_PRED, 0, 0}, {"tag", T_STRS, 0, 0}, {"material", T_STR, 0, 0},
          {"sides", T_INT, 0, 0}, {"near", T_POINTS, 0, 0}, COMBINE}},
     {"select.edges", op_select_edges, K_EDGE, "select edges",
         {{"where", T_PRED, 0, 0}, {"axis", T_AXIS, 0, 0}, {"boundary", T_BOOL, 0, 0}, {"sharp", T_BOOL, 0, 0}, {"angle", T_NUM, 0, 0},
@@ -6173,7 +6187,7 @@ static const opdef OPS[] = {
     /* ---------------------------------------------------------------- transforms */
     {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, {"near", T_POINTS, 0, 0}, FALLOFF}},
     {"scale", op_scale, 0, "scale the selection, evenly or along single axes", {{"factor", T_NUM_OR_VEC3, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
-    {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
+    {"rotate", op_rotate, 0, "rotate the selection around an axis", {{"axis", T_DIR, POS, 0}, {"degrees", T_NUM, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
         {"z", T_NUMS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}, {"round", T_ENUM, 0, "nearest|zero"}}},
@@ -11496,7 +11510,6 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *near = opt(c, "near");
     int i;
     double cs = dm_cosd(opt_num(c, "tol", 5));
-    v3 d = nv ? av_dir(nv) : V3(0, 0, 0);
     const uint8_t *tagged = tag ? tagged_faces(c, tag) : NULL;
     int mi = -1;
     if (mat) {
@@ -11507,7 +11520,11 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh_adj(m);
     for (i = 0; i < m->nf; i++) {
         int ok = 1;
-        if (nv && v3_dot(mesh_face_normal(m, i), d) < cs) ok = 0;
+        if (nv) { /* any of the directions */
+            v3 fn = mesh_face_normal(m, i);
+            int k;
+            for (k = 0, ok = 0; k < nv->u.l->n && !ok; k++) ok = !(v3_dot(fn, av_dir(&nv->u.l->items[k])) < cs);
+        }
         if (ok && tag && !tagged[i]) ok = 0;
         if (ok && mat && m->fmat[i] != mi) ok = 0;
         if (ok && sides && m->fn[i] != (int)sides->u.n) ok = 0;
@@ -12357,10 +12374,18 @@ void op_scale(pl_ctx *c, const value *a, const uint8_t *g) {
     affine(c, "scale", 1, s, r);
 }
 
+/* rotate's rotation: about its axis, or about X, then Y, then Z */
+m3 pl_rotation(pl_ctx *c) {
+    const value *axis = opt(c, "axis"), *deg = opt(c, "degrees");
+    int by_axes = opt(c, "x") || opt(c, "y") || opt(c, "z");
+    if (by_axes ? axis || deg : !axis || !deg)
+        pl_fail(c, "arguments", "rotate needs an axis and its degrees, or x:, y: or z:, not both");
+    if (by_axes) return m3_euler_xyz(V3(opt_num(c, "x", 0), opt_num(c, "y", 0), opt_num(c, "z", 0)));
+    return m3_axis_angle(av_dir(axis), deg->u.n);
+}
+
 void op_rotate(pl_ctx *c, const value *a, const uint8_t *g) {
-    v3 axis = av_dir(opt(c, "axis"));
-    m3 r = m3_axis_angle(axis, opt_num(c, "degrees", 0));
-    affine(c, "rotate", 0, V3(1, 1, 1), r);
+    affine(c, "rotate", 0, V3(1, 1, 1), pl_rotation(c));
 }
 
 void op_align(pl_ctx *c, const value *a, const uint8_t *g) {
@@ -20930,8 +20955,8 @@ int pl_instance_transform(pl_ctx *c, const char *op) {
             x[4 * i + 3] = p + si * (x[4 * i + 3] - p);
         }
     } else {
-        v3 axis = v3_norm(av_dir(opt(c, "axis"))), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
-        m3 R = m3_axis_angle(axis, opt_num(c, "degrees", 0));
+        m3 R = pl_rotation(c);
+        v3 pv = instance_pivot(c, o, opt(c, "pivot"), "median");
         double T[12], C[12];
         for (i = 0; i < 3; i++) { /* T(pv) · R · T(-pv) */
             for (j = 0; j < 3; j++) T[4 * i + j] = R.m[i][j];

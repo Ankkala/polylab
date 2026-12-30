@@ -278,7 +278,6 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *near = opt(c, "near");
     int i;
     double cs = dm_cosd(opt_num(c, "tol", 5));
-    v3 d = nv ? av_dir(nv) : V3(0, 0, 0);
     const uint8_t *tagged = tag ? tagged_faces(c, tag) : NULL;
     int mi = -1;
     if (mat) {
@@ -289,7 +288,11 @@ void op_select_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh_adj(m);
     for (i = 0; i < m->nf; i++) {
         int ok = 1;
-        if (nv && v3_dot(mesh_face_normal(m, i), d) < cs) ok = 0;
+        if (nv) { /* any of the directions */
+            v3 fn = mesh_face_normal(m, i);
+            int k;
+            for (k = 0, ok = 0; k < nv->u.l->n && !ok; k++) ok = !(v3_dot(fn, av_dir(&nv->u.l->items[k])) < cs);
+        }
         if (ok && tag && !tagged[i]) ok = 0;
         if (ok && mat && m->fmat[i] != mi) ok = 0;
         if (ok && sides && m->fn[i] != (int)sides->u.n) ok = 0;

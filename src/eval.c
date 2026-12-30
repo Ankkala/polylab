@@ -863,6 +863,7 @@ static const char *type_desc(const pdef *pd) {
     case T_NUM_OR_VEC3: return "a number or a vector [x, y, z]";
     case T_NUM_OR_VEC2: return "a number or a vector [u, v]";
     case T_DIR: return "a direction ('+x', '-y', 'z', ...) or a vector [x, y, z]";
+    case T_DIRS: return "a direction ('+x', '-y', 'z', ...), a vector [x, y, z] or a list of directions";
     case T_AXIS: return "an axis: 'x', 'y' or 'z'";
     case T_POINT_OR_CURSOR: return "a point [x, y, z] or 'cursor'";
     case T_POINTS: return "a point [x, y, z] or a list of points";
@@ -918,6 +919,18 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         v3 d;
         if (v->k == V_STR) return pl_parse_dir(v->u.s, &d);
         return is_vecn(*v, 3) && v3_len2(av_vec3(v)) > 0;
+    }
+    case T_DIRS: {
+        const pdef one = {"", T_DIR, 0, 0};
+        if (v->k == V_STR || is_vecn(*v, 3)) {
+            value w = vlist_of(A, 1);
+            w.u.l->items[0] = *v;
+            *v = w;
+        }
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
+        for (i = 0; i < v->u.l->n; i++)
+            if (!type_ok(&one, &v->u.l->items[i], A)) return 0;
+        return 1;
     }
     case T_AXIS: return v->k == V_STR && (!strcmp(v->u.s, "x") || !strcmp(v->u.s, "y") || !strcmp(v->u.s, "z"));
     case T_POINT_OR_CURSOR: return is_vecn(*v, 3) || (v->k == V_STR && !strcmp(v->u.s, "cursor"));

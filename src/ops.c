@@ -57,7 +57,7 @@ static const opdef OPS[] = {
     {"select.none", op_select_none, 0, "clear the selection", {{0, 0, 0, 0}}},
     {"select.invert", op_select_invert, 0, "invert the selection", {{0, 0, 0, 0}}},
     {"select.faces", op_select_faces, K_FACE, "select faces by direction, predicate, tag, material, side count or position",
-        {{"normal", T_DIR, POS, 0}, {"tol", T_NUM, 0, 0}, {"where", T_PRED, 0, 0}, {"tag", T_STRS, 0, 0}, {"material", T_STR, 0, 0},
+        {{"normal", T_DIRS, POS, 0}, {"tol", T_NUM, 0, 0}, {"where", T_PRED, 0, 0}, {"tag", T_STRS, 0, 0}, {"material", T_STR, 0, 0},
          {"sides", T_INT, 0, 0}, {"near", T_POINTS, 0, 0}, COMBINE}},
     {"select.edges", op_select_edges, K_EDGE, "select edges",
         {{"where", T_PRED, 0, 0}, {"axis", T_AXIS, 0, 0}, {"boundary", T_BOOL, 0, 0}, {"sharp", T_BOOL, 0, 0}, {"angle", T_NUM, 0, 0},
@@ -76,7 +76,7 @@ static const opdef OPS[] = {
     /* ---------------------------------------------------------------- transforms */
     {"move", op_move, 0, "move the selection, by a vector or along single axes", {{"offset", T_VEC3, POS, 0}, AXES, {"near", T_POINTS, 0, 0}, FALLOFF}},
     {"scale", op_scale, 0, "scale the selection, evenly or along single axes", {{"factor", T_NUM_OR_VEC3, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
-    {"rotate", op_rotate, 0, "rotate the selection", {{"axis", T_DIR, PR, 0}, {"degrees", T_NUM, PR, 0}, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
+    {"rotate", op_rotate, 0, "rotate the selection around an axis", {{"axis", T_DIR, POS, 0}, {"degrees", T_NUM, POS, 0}, AXES, {"pivot", T_PIVOT, 0, 0}, FALLOFF}},
     {"align", op_align, 0, "set a coordinate of every selected vertex: one for all, or a list with one for each", {{"x", T_NUMS, 0, 0}, {"y", T_NUMS, 0, 0},
         {"z", T_NUMS, 0, 0}, {"near", T_POINTS, 0, 0}}},
     {"snap", op_snap, 0, "snap the selected vertices to a grid", {{"grid", T_NUM, PR, 0}, {"round", T_ENUM, 0, "nearest|zero"}}},

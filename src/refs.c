@@ -316,8 +316,8 @@ int pl_instance_transform(pl_ctx *c, const char *op) {
             x[4 * i + 3] = p + si * (x[4 * i + 3] - p);
         }
     } else {
-        v3 axis = v3_norm(av_dir(opt(c, "axis"))), pv = instance_pivot(c, o, opt(c, "pivot"), "median");
-        m3 R = m3_axis_angle(axis, opt_num(c, "degrees", 0));
+        m3 R = pl_rotation(c);
+        v3 pv = instance_pivot(c, o, opt(c, "pivot"), "median");
         double T[12], C[12];
         for (i = 0; i < 3; i++) { /* T(pv) · R · T(-pv) */
             for (j = 0; j < 3; j++) T[4 * i + j] = R.m[i][j];

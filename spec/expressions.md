@@ -140,6 +140,7 @@ fit is the load error `type`, naming the parameter and the expected form.
 | `[x, y, z]`, `[u, v]` | a list of 3 (or 2) numbers |
 | number or vector | a number, or a list of 3 (or 2) numbers |
 | direction | `'+x' '-x' 'x' '+y' '-y' 'y' '+z' '-z' 'z'` (unsigned means +), or a non-zero 3-vector. Vectors are normalized when used. |
+| directions | a direction (taken as a list of one; three numbers are one vector) or a non-empty list of directions |
 | axis | `'x'`, `'y'` or `'z'` |
 | point or cursor | a 3-vector, or `'cursor'` |
 | points | a 3-vector (taken as a list of one) or a non-empty list of 3-vectors |

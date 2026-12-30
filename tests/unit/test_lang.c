@@ -793,6 +793,10 @@ static void test_each(void) {
          "plob3d 0.1\nadd.cube\nmove [0, 0, -1.5]\nselect.verts where: v => v.x > 0\nmove [1, 2, 0], falloff: 2\n" END},
         {"scale along an axis", "plob3d 0.1\nadd.cube\nscale x: 0.5, z: 3, pivot: [1, 1, 1]\n" END,
          "plob3d 0.1\nadd.cube\nscale [0.5, 1, 3], pivot: [1, 1, 1]\n" END},
+        {"rotate around an axis", "plob3d 0.1\nadd.cube\nrotate z: 30, pivot: [1, 1, 1]\nadd.cube\nrotate x: 10, y: 20, z: 30, pivot: 'origin'\n" END,
+         "plob3d 0.1\nadd.cube\nrotate 'z', 30, pivot: [1, 1, 1]\nadd.cube rotate: [10, 20, 30]\n" END},
+        {"faces facing any of several ways", "plob3d 0.1\nadd.cube\nselect.faces ['-z', [1, 0, 0]], expect: 2\ndelete\n" END,
+         "plob3d 0.1\nadd.cube\nselect.faces '-z'\nselect.faces [1, 0, 0], add: true\ndelete\n" END},
         {"moveTo each", PAGE "add.plane size: 2\nmoveTo each: [[0, 0, 1], [3, 0, 2], [3, 3, 3], [0, 3, 4]]\n" END,
          PAGE "add.plane size: 2\nmove [1, 1, 0]\nselect.verts where: v => v.x > 1\nalign x: 3\nselect.verts where: v => v.y > 1\nalign y: 3\n"
               "select.verts near: [0, 0, 0]\nalign z: 1\nselect.verts near: [3, 0, 0]\nalign z: 2\nselect.verts near: [3, 3, 0]\nalign z: 3\n"
@@ -1679,6 +1683,9 @@ int main(void) {
     /* binding and types */
     expect_error("unknown option", "plob3d 0.1\nadd.cube sise: 1\n", "unknown-option", 2);
     expect_error("missing required", "plob3d 0.1\nadd.cube\narray offset: [1, 0, 0]\n", "missing-option", 3);
+    expect_error("rotate by both", "plob3d 0.1\nadd.cube\nrotate 'z', 90, x: 10\n", "arguments", 3);
+    expect_error("rotate without its degrees", "plob3d 0.1\nadd.cube\nrotate 'z'\n", "arguments", 3);
+    expect_error("faces facing nowhere", "plob3d 0.1\nadd.cube\nselect.faces ['-z', 'up']\n", "type", 3);
     expect_error("wrong type", "plob3d 0.1\nadd.cube size: 'big'\n", "type", 2);
     expect_error("bad enum", "plob3d 0.1\nadd.cube\nextrude 1, mode: 'sideways'\n", "type", 3);
     expect_error("not an integer", "plob3d 0.1\nadd.cylinder segments: 3.5\n", "type", 2);
