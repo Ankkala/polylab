@@ -1624,14 +1624,31 @@ Group `bridge`: the new faces. The selection becomes the new faces.
 
 `fill` — no parameters.
 
-Closes holes with a face each (Blender's F). Fails with `selection` if SelEdges is empty. An edge of it
-with two or more faces is left out when the selection kind is *vert*, whose vertices only name the edges
-between them (`topology` if none is left), and fails with `topology` otherwise. Fails with `topology` on a
-branch (2.6). For each chain in order: fails with `topology` unless it has at least 3 vertices. An open chain
+Makes a face of what is selected (Blender's F): of the edges round a hole, of a chain of edges and the gap it leaves, or
+of vertices, whatever is between them.
+
+**Edges.** An edge of SelEdges with two or more faces is left out when the selection kind is *vert*, whose vertices only
+name the edges between them, and fails with `topology` otherwise. Fails with `selection` if SelEdges is empty, and with
+`topology` on a branch (2.6). For each chain in order: fails with `topology` unless it has at least 3 vertices. An open chain
 is closed by an edge from its last vertex to its first, a new one or the one there is, which has fewer than two
 faces (`topology`): the third side of a triangle, or a hole's rim cut short. `rev` = LoopReversed(chain) (2.21). Append the face
 `c0 … c(n-1)`, or `c((n-i) mod n)` for i = 0 … n-1 when rev, with template the face of edge
 `c0–c1` if it has exactly one, else none. Then CleanLoose.
+
+**Vertices.** With the selection kind *vert* it is one face through all the selected vertices instead if these edges
+aren't its border: there are none, a chain has fewer than 3 vertices, there are more chains than one and one of them is
+open, or a selected vertex is on none of them and at the place of none of their vertices (`len2 <= 1e-12`).
+
+1. `v0 … v(n-1)`: the selected vertices, ascending, but for those at the place of an earlier one. Fails with
+   `selection` if there are fewer than 3.
+2. `m` = their median (2.15), `a = P(v0) - m`, and N the first of the vectors `cross(a, P(vi) - m)`, i = 1 … n-1, with
+   the greatest len2. Fails with `topology` if that is less than 1e-16: they are in a row. `N = norm(N)`.
+3. The angle of v0 is 0, that of vi `atan2d(dot(cross(a, d), N), dot(a, d))` with `d = P(vi) - m`, plus 360 if it is
+   negative. The loop `c0 … c(n-1)` is the vertices by their angles (a stable sort): round their middle from v0.
+4. Of the edges `ci–c(i+1 mod n)` in order: fails with `topology` if one has two or more faces. The first that has one
+   gives the template f, and `rev` is true when f runs `ci → c(i+1)`. If none has, there is no template and `rev` =
+   LoopReversed(loop).
+5. Append the face, `c0 … c(n-1)` or `c((n-i) mod n)` when rev. Then CleanLoose.
 
 The selection becomes the new faces. No groups.
 

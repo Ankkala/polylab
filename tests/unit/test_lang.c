@@ -952,7 +952,11 @@ static void test_each(void) {
     expect_error("uv.fit on nothing", PAGE "add.plane material: 'm'\nuv.fit rect: [0.5, 0, 0.5, 1]\n", "arguments", 5);
     expect_error("paint near of too few", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [1, 0, 0]], each: [0.2]\n", "arguments", 3);
     expect_error("paint near the same face twice", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [0.1, 0, 2]], each: [0.2, 0.3]\n", "arguments", 3);
-    expect_error("fill between two vertices", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1]]\nfill\n", "topology", 6);
+    expect_error("fill between two vertices", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1]]\nfill\n", "selection", 6);
+    expect_ok("fill: a face between two parts", "plob3d 0.1\nadd.plane\nadd.plane at: [0, 0, 3]\nselect.verts near: [[-1, -1, 0], [1, 1, 0], [-1, -1, 3], [1, 1, 3]]\nfill\n", 8, 3);
+    expect_ok("fill: one of the vertices in a place", "plob3d 0.1\nadd.plane\nadd.plane\nadd.plane at: [0, 0, 3]\nselect.verts near: [[-1, -1, 0], [1, 1, 0], [-1, -1, 3]]\nfill\n", 12, 4);
+    expect_error("fill: vertices in a row", "plob3d 0.1\nadd.grid size: 2, divisions: 2\nselect.verts near: [[-1, 1, 0], [0, 0, 0], [1, -1, 0]]\nfill\n", "topology", 4);
+    expect_error("fill: across an edge with two faces", "plob3d 0.1\nadd.cube\nadd.plane at: [5, 0, 0]\nselect.verts near: [[1, 1, 1], [1, -1, 1], [4, -1, 0], [4, 1, 0]]\nfill\n", "topology", 5);
     expect_error("fill what has its faces", "plob3d 0.1\nadd.cube\nselect.verts where: v => v.z > 0\nfill\n", "topology", 4);
     expect_error("fill by an edge that has two faces", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges near: [1, 1, 0]\nfill\n", "topology", 6);
     expect_error("drag along a line", "plob3d 0.1\nadd.cube\ndrag [[1, 1, 1], [2, 2, 2]]\n", "type", 3);

@@ -6243,7 +6243,7 @@ static const opdef OPS[] = {
     {"subdivide", op_subdivide, 0, "grid-split the selected faces, or cut the selected edges", {{"cuts", T_INT, POS, 0}}},
     {"bevel", op_bevel, 0, "bevel the selected edges", {{"width", T_NUM, PR, 0}, {"segments", T_INT, 0, 0}, {"angle", T_NUM, 0, 0}}},
     {"bridge", op_bridge, 0, "connect two edge loops or two face regions", {{0, 0, 0, 0}}},
-    {"fill", op_fill, 0, "close boundary loops with a face, or the gap a chain of edges leaves", {{0, 0, 0, 0}}},
+    {"fill", op_fill, 0, "close boundary loops with a face, or the gap a chain of edges leaves, or make a face of the selected vertices", {{0, 0, 0, 0}}},
     {"gridFill", op_grid_fill, 0, "close a boundary loop with a grid of quads", {{0, 0, 0, 0}}},
     {"delete", op_delete, 0, "delete the selection", {{"only", T_ENUM, POS, "faces|edges|verts"}}},
     {"dissolve", op_dissolve, 0, "remove the selected elements, merging the faces around them", {{0, 0, 0, 0}}},
@@ -9825,15 +9825,99 @@ static int loop_reversed(mesh *m, pl_arena *A, const int *vs, int n) {
     }
 }
 
+static int cmp_f64(const void *ctx, int i, int j) {
+    const double *k = (const double *)ctx;
+    return k[i] < k[j] ? -1 : k[i] > k[j];
+}
+
+/* The selected vertices, one of each place, in *vs, in order round their middle from the lowest: the corners of
+ * the face an editor makes of picked vertices. */
+static void fill_round(pl_ctx *c, ivec *vs) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    ivec all = sel_vert_list(m, A);
+    v3 mid, a, n = V3(0, 0, 0);
+    double *angle, best = 0;
+    int i, j, *order;
+    memset(vs, 0, sizeof *vs);
+    for (i = 0; i < all.n; i++) {
+        for (j = 0; j < vs->n && v3_len2(v3_sub(m->co[all.a[i]], m->co[vs->a[j]])) > 1e-12; j++) {}
+        if (j == vs->n) iv_push(A, vs, all.a[i]);
+    }
+    if (vs->n < 3) pl_fail(c, "selection", "fill: a face needs three corners: %d selected", vs->n);
+    mid = sel_pivot_point(c, "median", vs->a, vs->n);
+    a = v3_sub(m->co[vs->a[0]], mid);
+    for (i = 1; i < vs->n; i++) {
+        v3 x = v3_cross(a, v3_sub(m->co[vs->a[i]], mid));
+        if (v3_len2(x) > best) best = v3_len2(x), n = x;
+    }
+    if (best < 1e-16) pl_fail(c, "topology", "fill: the selected vertices are in a row");
+    n = v3_norm(n);
+    angle = PL_NEW(A, double, vs->n);
+    order = PL_NEW(A, int, vs->n);
+    for (i = 0; i < vs->n; i++) {
+        v3 d = v3_sub(m->co[vs->a[i]], mid);
+        double t = i ? dm_atan2d(v3_dot(v3_cross(a, d), n), v3_dot(a, d)) : 0;
+        angle[i] = t < 0 ? t + 360 : t;
+        order[i] = i;
+    }
+    pl_sort_ints(A, order, vs->n, cmp_f64, angle);
+    for (i = 0; i < vs->n; i++) order[i] = vs->a[order[i]];
+    memcpy(vs->a, order, sizeof(int) * (size_t)vs->n);
+}
+
+/* One face through all the selected vertices, for those the edges between them don't join into one loop: turned like
+ * the first face it gets an edge of. */
+static void fill_vertices(pl_ctx *c) {
+    mesh *m = &c->m;
+    pl_arena *A = &c->scratch;
+    ivec vs;
+    int i, f0 = m->nf, like = -1, rev = 0, *fv;
+    fill_round(c, &vs);
+    mesh_adj(m);
+    for (i = 0; i < vs.n; i++) {
+        int p = vs.a[i], q = vs.a[(i + 1) % vs.n], e = mesh_edge(m, p, q), nf = e >= 0 ? mesh_edge_nfaces(m, e) : 0;
+        if (nf > 1) pl_fail(c, "topology", "fill: the edge between two of the vertices already has two faces");
+        if (nf == 1 && like < 0) {
+            like = m->ef[m->ef_off[e]];
+            rev = mesh_face_has_directed(m, like, p, q);
+        }
+    }
+    if (like < 0) rev = loop_reversed(m, A, vs.a, vs.n);
+    fv = PL_NEW(A, int, vs.n);
+    for (i = 0; i < vs.n; i++) fv[i] = rev ? vs.a[(vs.n - i) % vs.n] : vs.a[i];
+    mesh_add_face(m, fv, vs.n, like);
+    mesh_clean_wires(m, A);
+    select_new_faces(c, f0);
+}
+
+/* Whether some selected vertex is on none of the chains, nor where a vertex of them is. */
+static int fill_leaves_out(mesh *m, pl_arena *A, const chain *ch, int nch) {
+    ivec all = sel_vert_list(m, A);
+    int i, j, k;
+    for (i = 0; i < all.n; i++) {
+        int on = 0;
+        for (k = 0; k < nch && !on; k++)
+            for (j = 0; j < ch[k].verts.n && !on; j++)
+                on = v3_len2(v3_sub(m->co[all.a[i]], m->co[ch[k].verts.a[j]])) <= 1e-12;
+        if (!on) return 1;
+    }
+    return 0;
+}
+
 /* Close loops of selected border/loose edges with one face each, and open chains with an edge between
- * their ends. Vertices only name the edges between them, so those with two faces aren't meant. */
+ * their ends. Vertices name the edges between them, those with two faces not meant, or else the corners of one face. */
 void op_fill(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
     ivec es = sel_edge_list(m, A), made;
-    int *pairs = PL_NEW(A, int, 2 * es.n + 2), i, nch, k, f0 = m->nf;
+    int *pairs = PL_NEW(A, int, 2 * es.n + 2), i, nch, k, f0 = m->nf, verts = m->selkind == K_VERT;
     chain *ch;
     memset(&made, 0, sizeof made);
+    if (es.n == 0 && verts && sel_count(m) > 0) {
+        fill_vertices(c);
+        return;
+    }
     if (es.n == 0) pl_fail(c, "selection", "fill needs selected edges round a hole");
     for (i = k = 0; i < es.n; i++) {
         int e = es.a[i];
@@ -9844,9 +9928,17 @@ void op_fill(pl_ctx *c, const value *a, const uint8_t *g) {
         pairs[2 * k] = m->ev[2 * e];
         pairs[2 * k++ + 1] = m->ev[2 * e + 1];
     }
-    if (k == 0) pl_fail(c, "topology", "fill: every edge between the selected vertices already has two faces");
+    if (k == 0 && verts) {
+        fill_vertices(c);
+        return;
+    }
     nch = chains_from_edges(A, pairs, k, &ch);
     if (nch < 0) pl_fail(c, "topology", "fill: the selected edges branch");
+    for (k = i = 0; k < nch; k++) i += ch[k].verts.n < 3 || (nch > 1 && !ch[k].closed);
+    if (verts && (i || fill_leaves_out(m, A, ch, nch))) {
+        fill_vertices(c);
+        return;
+    }
     for (k = 0; k < nch; k++) {
         int n = ch[k].verts.n, *vs = ch[k].verts.a, rev = 0;
         int *fv = PL_NEW(A, int, n);

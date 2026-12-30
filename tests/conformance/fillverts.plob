@@ -1,0 +1,24 @@
+plob3d 0.1
+# Conformance: fill with vertices no loop of edges joins: a wall between two plates, a face picked in no order, a triangle
+# on one corner of a cube, one from an edge with a face to a corner of another part, and one of the vertices in a place.
+add.plane size: 2, tag: 'floor'
+add.plane size: 2, at: [0, 0, 3], tag: 'roof'
+select.verts near: [[-1, -1, 0], [1, 1, 0], [-1, -1, 3], [1, 1, 3]], expect: 4
+fill
+tag 'wall'
+add.circle segments: 7, radius: 1.5, fill: 'ngon', at: [5, 0, 0]
+add.circle segments: 7, radius: 1, fill: 'ngon', at: [5, 0, 1]
+select.verts where: v => v.x > 3 and v.y > -0.2 and v.z > 0.5
+fill
+allow 'bowtie'
+add.cube size: 1, at: [0, 5, 0], tag: 'box'
+select.verts near: [[0.5, 5.5, 0.5], [1, 1, 3], [-1, 1, 3]], expect: 3
+fill
+paint 0.5
+add.plane size: 1, at: [0, -3, -1], tag: 'low'
+select.verts near: [[-1, -1, 0], [1, -1, 0], [0.5, -2.5, -1]], expect: 3
+fill
+add.plane size: 1, at: [0, -3, -1], tag: 'low 2'
+select.verts near: [[-0.5, -3.5, -1], [-0.5, -2.5, -1], [-1, -1, 0]], expect: 5
+fill
+select.none
