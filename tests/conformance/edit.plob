@@ -29,3 +29,14 @@ fill
 add.grid divisions: 2, at: [0, 3, 0]
 add.grid divisions: 2, at: [0, 3, 0.00001]
 weld 0.001
+
+# A hole filled in two goes, by points on its rim.
+add.cube at: [14, 0, 0], tag: 'chest'
+select.faces '+z', tag: 'chest'
+delete 'faces'
+select.verts near: [[13, -1, 1], [15, -1, 1], [15, 1, 1]], expect: 3
+fill
+move z: 0.5
+select.verts near: [[13, -1, 1.5], [15, 1, 1.5], [13, 1, 1]], expect: 3
+fill
+select.none

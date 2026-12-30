@@ -766,6 +766,11 @@ static void test_each(void) {
         {"fan along a line through the corner", "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\n"
               "fan along: [[1, 2, 0], [-2, 0, 0], [2, 0, 0]]\n" END,
          "plob3d 0.1\nadd.face [[2, 0, 0], [1, 2, 0], [-1, 2, 0], [-2, 0, 0], [-1, -2, 0]]\nfan from: [-2, 0, 0]\n" END},
+        {"fill by the rim's vertices", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts where: v => v.z > 0\nfill\n" END,
+         "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges boundary: true\nfill\n" END},
+        {"fill the gap at a corner", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1], [1, 1, 1]], expect: 3\nfill\n"
+              "select.verts near: [[-1, -1, 1], [1, 1, 1], [-1, 1, 1]], expect: 3\nfill\n" END,
+         "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges boundary: true\nfill\nselect.verts near: [[-1, -1, 1], [1, 1, 1]]\nconnect\n" END},
         {"paint near points", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [1, 0, 0]], each: [0.2, 0.7]\nselect.verts where: v => v.x < 0\n"
               "paint 0.4, near: [-1, 0, 0]\n" END,
          "plob3d 0.1\nadd.cube\nselect.faces '+z'\npaint 0.2\nselect.faces '+x'\npaint 0.7\nselect.faces '-x'\npaint 0.4\n" END},
@@ -849,6 +854,9 @@ static void test_each(void) {
     expect_error("uv.fit on nothing", PAGE "add.plane material: 'm'\nuv.fit rect: [0.5, 0, 0.5, 1]\n", "arguments", 5);
     expect_error("paint near of too few", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [1, 0, 0]], each: [0.2]\n", "arguments", 3);
     expect_error("paint near the same face twice", "plob3d 0.1\nadd.cube\npaint near: [[0, 0, 1], [0.1, 0, 2]], each: [0.2, 0.3]\n", "arguments", 3);
+    expect_error("fill between two vertices", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.verts near: [[-1, -1, 1], [1, -1, 1]]\nfill\n", "topology", 6);
+    expect_error("fill what has its faces", "plob3d 0.1\nadd.cube\nselect.verts where: v => v.z > 0\nfill\n", "topology", 4);
+    expect_error("fill by an edge that has two faces", "plob3d 0.1\nadd.cube\nselect.faces '+z'\ndelete\nselect.edges near: [1, 1, 0]\nfill\n", "topology", 6);
     expect_error("move nowhere", "plob3d 0.1\nadd.plane\nmove falloff: 1\n", "arguments", 3);
     expect_error("move twice over", "plob3d 0.1\nadd.plane\nmove [1, 0, 0], x: 1\n", "arguments", 3);
     expect_error("scale by nothing", "plob3d 0.1\nadd.plane\nscale pivot: 'origin'\n", "arguments", 3);

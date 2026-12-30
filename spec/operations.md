@@ -1588,9 +1588,12 @@ Group `bridge`: the new faces. The selection becomes the new faces.
 
 `fill` — no parameters.
 
-Fails with `selection` if SelEdges is empty; with `topology` if one of its edges has two or more
-faces; with `topology` on a branch (2.6). For each chain in order: fails with `topology` unless it
-is closed with at least 3 vertices. `rev` = LoopReversed(chain) (2.21). Append the face
+Closes holes with a face each (Blender's F). Fails with `selection` if SelEdges is empty. An edge of it
+with two or more faces is left out when the selection kind is *vert*, whose vertices only name the edges
+between them (`topology` if none is left), and fails with `topology` otherwise. Fails with `topology` on a
+branch (2.6). For each chain in order: fails with `topology` unless it has at least 3 vertices. An open chain
+is closed by an edge from its last vertex to its first, a new one or the one there is, which has fewer than two
+faces (`topology`): the third side of a triangle, or a hole's rim cut short. `rev` = LoopReversed(chain) (2.21). Append the face
 `c0 … c(n-1)`, or `c((n-i) mod n)` for i = 0 … n-1 when rev, with template the face of edge
 `c0–c1` if it has exactly one, else none. Then CleanLoose.
 

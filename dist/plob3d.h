@@ -6189,7 +6189,7 @@ static const opdef OPS[] = {
     {"subdivide", op_subdivide, 0, "grid-split the selected faces, or cut the selected edges", {{"cuts", T_INT, POS, 0}}},
     {"bevel", op_bevel, 0, "bevel the selected edges", {{"width", T_NUM, PR, 0}, {"segments", T_INT, 0, 0}, {"angle", T_NUM, 0, 0}}},
     {"bridge", op_bridge, 0, "connect two edge loops or two face regions", {{0, 0, 0, 0}}},
-    {"fill", op_fill, 0, "close boundary loops with a face", {{0, 0, 0, 0}}},
+    {"fill", op_fill, 0, "close boundary loops with a face, or the gap a chain of edges leaves", {{0, 0, 0, 0}}},
     {"gridFill", op_grid_fill, 0, "close a boundary loop with a grid of quads", {{0, 0, 0, 0}}},
     {"delete", op_delete, 0, "delete the selection", {{"only", T_ENUM, POS, "faces|edges|verts"}}},
     {"dissolve", op_dissolve, 0, "remove the selected elements, merging the faces around them", {{0, 0, 0, 0}}},
@@ -9672,7 +9672,8 @@ static int loop_reversed(mesh *m, pl_arena *A, const int *vs, int n) {
     }
 }
 
-/* Close loops of selected border/loose edges with one face each. */
+/* Close loops of selected border/loose edges with one face each, and open chains with an edge between
+ * their ends. Vertices only name the edges between them, so those with two faces aren't meant. */
 void op_fill(pl_ctx *c, const value *a, const uint8_t *g) {
     mesh *m = &c->m;
     pl_arena *A = &c->scratch;
@@ -9680,19 +9681,26 @@ void op_fill(pl_ctx *c, const value *a, const uint8_t *g) {
     int *pairs = PL_NEW(A, int, 2 * es.n + 2), i, nch, k, f0 = m->nf;
     chain *ch;
     memset(&made, 0, sizeof made);
-    if (es.n == 0) pl_fail(c, "selection", "fill needs selected edges forming closed loops");
-    for (i = 0; i < es.n; i++) {
+    if (es.n == 0) pl_fail(c, "selection", "fill needs selected edges round a hole");
+    for (i = k = 0; i < es.n; i++) {
         int e = es.a[i];
-        if (mesh_edge_nfaces(m, e) > 1) pl_fail(c, "topology", "fill: a selected edge already has two faces");
-        pairs[2 * i] = m->ev[2 * e];
-        pairs[2 * i + 1] = m->ev[2 * e + 1];
+        if (mesh_edge_nfaces(m, e) > 1) {
+            if (m->selkind == K_VERT) continue;
+            pl_fail(c, "topology", "fill: a selected edge already has two faces");
+        }
+        pairs[2 * k] = m->ev[2 * e];
+        pairs[2 * k++ + 1] = m->ev[2 * e + 1];
     }
-    nch = chains_from_edges(A, pairs, es.n, &ch);
+    if (k == 0) pl_fail(c, "topology", "fill: every edge between the selected vertices already has two faces");
+    nch = chains_from_edges(A, pairs, k, &ch);
     if (nch < 0) pl_fail(c, "topology", "fill: the selected edges branch");
     for (k = 0; k < nch; k++) {
         int n = ch[k].verts.n, *vs = ch[k].verts.a, rev = 0;
         int *fv = PL_NEW(A, int, n);
-        if (!ch[k].closed || n < 3) pl_fail(c, "topology", "fill: the selected edges must form closed loops");
+        int close = n < 3 ? -1 : mesh_edge(m, vs[n - 1], vs[0]);
+        if (n < 3) pl_fail(c, "topology", "fill: a face needs three corners, and two of the selected are by themselves");
+        if (!ch[k].closed && close >= 0 && mesh_edge_nfaces(m, close) > 1)
+            pl_fail(c, "topology", "fill: the edge between the ends of the selected ones already has two faces");
         /* orientation: opposite to the faces already on the loop's edges; for loose loops, the
          * winding whose normal's largest component is positive */
         rev = loop_reversed(m, A, vs, n);

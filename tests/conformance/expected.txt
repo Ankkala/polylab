@@ -9,7 +9,7 @@ a78e21fab5f53c41  tests/conformance/connect.plob
 2234958a6051fc13  tests/conformance/cutmaps.plob
 29a115657ea83f0a  tests/conformance/dissolve.plob
 62a446ed36e6def5  tests/conformance/each.plob
-804cccee2a245748  tests/conformance/edit.plob
+0f1501020cc62fec  tests/conformance/edit.plob
 46263bfbf0409e87  tests/conformance/extrude.plob
 45131f7cc9f2420e  tests/conformance/fan.plob
 77e37bbb633cc393  tests/conformance/filebake.plob
