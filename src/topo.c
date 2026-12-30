@@ -204,11 +204,20 @@ void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, c
 
 /* Split face f between its corners ka and kb: f keeps corners ka..kb, the new face (appended, same
  * attributes) gets kb..ka, both with their corners' UVs and colors. Returns the new face. */
-int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) { return mesh_split_face_by(m, A, f, ka, kb, NULL, 0); }
+int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) { return mesh_split_face_by(m, A, f, ka, kb, NULL, 0, NULL); }
+
+void facepic_take(const mesh *m, pl_arena *A, int f, facepic *q) {
+    int k, n = m->fn[f];
+    q->co = PL_NEW(A, v3, n);
+    q->tri = PL_NEW(A, int, 3 * n);
+    for (k = 0; k < n; k++) q->co[k] = m->co[mesh_fv(m, f, k)];
+    q->at = mesh_save_cattrs(m, A, f);
+    q->nt = triangulate_face(m, f, q->tri, A);
+}
 
 /* The same by way of the vertices mid, n of them inside the face from ka to kb: both faces get them,
- * with the UVs and colors the face has there. The lower of ka and kb is where f starts. */
-int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n) {
+ * with the UVs and colors the picture q has there. The lower of ka and kb is where f starts. */
+int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n, const facepic *q) {
     int fn = m->fn[f], i, t, k, n1, n2, nf, back = n && ka > kb;
     pl_mark mk = pl_arena_mark(A);
     int *p1 = PL_NEW(A, int, fn + n + 1), *p2 = PL_NEW(A, int, fn + n + 1), *s1 = PL_NEW(A, int, fn + n + 1), *s2 = PL_NEW(A, int, fn + n + 1);
@@ -218,28 +227,26 @@ int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *m
         ka = kb;
         kb = i;
     }
-    if (n) {
-        int *tri = PL_NEW(A, int, 3 * fn), nt = triangulate_face(m, f, tri, A);
-        s = cattrs_grow(A, &s, fn + n);
-        for (i = 0; i < n; i++) {
-            v3 p = m->co[mid[i]];
-            int best = -1;
-            double bd = 0;
-            for (t = 0; t < nt; t++) {
-                double d = point_tri_dist2(p, m->co[mesh_fv(m, f, tri[3 * t])], m->co[mesh_fv(m, f, tri[3 * t + 1])], m->co[mesh_fv(m, f, tri[3 * t + 2])]);
-                if (best < 0 || d < bd) {
-                    best = t;
-                    bd = d;
-                }
-            }
-            if (best >= 0) {
-                const int *q = tri + 3 * best;
-                v3 a = m->co[mesh_fv(m, f, q[0])], b = m->co[mesh_fv(m, f, q[1])], c = m->co[mesh_fv(m, f, q[2])];
-                v3 nn = v3_cross(v3_sub(b, a), v3_sub(c, a));
-                double l2 = v3_len2(nn);
-                cattrs_mix(&s, fn + i, q[0], q[1], q[2], v3_dot(v3_cross(v3_sub(a, c), v3_sub(p, c)), nn) / l2, v3_dot(v3_cross(v3_sub(b, a), v3_sub(p, a)), nn) / l2);
-            }
+    if (n) s = cattrs_grow(A, &s, fn + n);
+    for (i = 0; i < n; i++) {
+        v3 p = m->co[mid[i]], u, v, w, nn;
+        const int *best = NULL;
+        double bd = 0, l2;
+        for (t = 0; t < q->nt; t++) {
+            const int *c = q->tri + 3 * t;
+            double d = point_tri_dist2(p, q->co[c[0]], q->co[c[1]], q->co[c[2]]);
+            if (best && d >= bd) continue;
+            best = c;
+            bd = d;
         }
+        if (!best) continue;
+        u = q->co[best[0]];
+        v = q->co[best[1]];
+        w = q->co[best[2]];
+        nn = v3_cross(v3_sub(v, u), v3_sub(w, u));
+        l2 = v3_len2(nn);
+        cattrs_mix(&s, fn + i, &q->at, best[0], best[1], best[2], v3_dot(v3_cross(v3_sub(u, w), v3_sub(p, w)), nn) / l2,
+                   v3_dot(v3_cross(v3_sub(v, u), v3_sub(p, u)), nn) / l2);
     }
     n1 = 0;
     for (i = ka;; i = (i + 1) % fn) {

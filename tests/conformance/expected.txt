@@ -15,7 +15,7 @@ a78e21fab5f53c41  tests/conformance/connect.plob
 77e37bbb633cc393  tests/conformance/filebake.plob
 c349c66b14bbcf25  tests/conformance/flipbook.plob
 7deac8fe388d8eb7  tests/conformance/inset.plob
-4be540a24c6eaa45  tests/conformance/knife.plob
+9b61e8cd223cacf8  tests/conformance/knife.plob
 dd86d65d906c2329  tests/conformance/language.plob
 d6c61f7ad228de94  tests/conformance/loft.plob
 bbc13b096df97fa3  tests/conformance/loopcut.plob

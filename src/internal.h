@@ -260,7 +260,7 @@ PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
 PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
 PLOB_INTERNAL cattrs cattrs_grow(pl_arena *A, const cattrs *s, int n);        /* with room for n corners; not a fan */
 PLOB_INTERNAL void cattrs_lerp(cattrs *s, int k, int a, int b, double t);     /* corner k: between corners a and b */
-PLOB_INTERNAL void cattrs_mix(cattrs *s, int k, int a, int b, int c, double wb, double wc); /* corner k: a + (b - a) wb + (c - a) wc */
+PLOB_INTERNAL void cattrs_mix(cattrs *s, int k, const cattrs *q, int a, int b, int c, double wb, double wc); /* corner k of s: q's a + (b - a) wb + (c - a) wc */
 PLOB_INTERNAL void cattrs_mean(cattrs *s, int k, int n);                      /* corner k: the mean of corners 0 .. n-1 */
 PLOB_INTERNAL void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k); /* corner k becomes the first */
 PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */

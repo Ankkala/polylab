@@ -190,10 +190,10 @@ kb. The new face, corners `kb, kb+1, …, ka` (indices mod n), is appended with 
 f's corner list becomes corners `ka, ka+1, …, kb`. If f has UVs, both faces keep those of their
 corners, and *has-UV*.
 
-**SplitFaceBy(f, ka, kb, M)** does the same by way of the vertices M = [m0, …, mn-1] inside the
-face, in order from corner ka to kb. If kb < ka, ka and kb swap and M is reversed first. The new
+**SplitFaceBy(f, ka, kb, M, Q)** does the same by way of the vertices M = [m0, …, mn-1] inside the
+face, in order from corner ka to kb; Q is the face whose picture f has. If kb < ka, ka and kb swap and M is reversed first. The new
 face is the corners `kb, kb+1, …, ka` and then M; f becomes the corners `ka, ka+1, …, kb` and then M
-reversed. If f has UVs, its layers and its colors at m_i are those of f's triangulation
+reversed. If f has UVs, its layers and its colors at m_i are those of Q's triangulation
 ([output.md](output.md)) there: of its triangle (a, b, c) with the smallest `tridist2(P(m_i), …)` (2.18;
 the first of equals), with `n = cross(b - a, c - a)`, `l2 = len2(n)`,
 `wb = dot(cross(a - c, p - c), n) / l2` and `wc = dot(cross(b - a, p - a), n) / l2`:
@@ -1831,8 +1831,8 @@ distances are within 0.001. Every line is cut in the order given, its points in 
    with a vertex to w of the next, with the points M between them inside a face (`topology` if u = w):
    **Cut(u, w, M)**. If M is empty and a candidate has u and w as neighbouring corners, the line runs along
    that edge and nothing is cut. Otherwise every candidate f, ascending, with corners at both (the first at
-   each) and, for each point of M, `facedist2 <= 0.001²`, is split by SplitFaceBy(f, u's corner, w's, M)
-   (2.8), the lower corner first when M is empty; the vertices of M are appended before the first split.
+   each) and, for each point of M, `facedist2 <= 0.001²`, is split by SplitFaceBy(f, u's corner, w's, M, Q)
+   (2.8), Q the face it was cut from as that was before the step, the lower corner first when M is empty; the vertices of M are appended before the first split.
 3. If no candidate was split so: with points in M the step fails with `topology`. Without, the line **crosses**
    an edge on the way: over the candidates f with a corner at u, ascending, and their edges (a, b) in corner
    order, neither end u, with `d1 = P(w) - P(u)`, `d2 = P(b) - P(a)`, `r = P(a) - P(u)`, `n = cross(d1, d2)` (skipped

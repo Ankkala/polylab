@@ -876,7 +876,7 @@ PLOB_INTERNAL cattrs mesh_save_cattrs(const mesh *m, pl_arena *A, int f);
 PLOB_INTERNAL void mesh_put_cattrs(mesh *m, int g, const cattrs *s, const int *src);
 PLOB_INTERNAL cattrs cattrs_grow(pl_arena *A, const cattrs *s, int n);        /* with room for n corners; not a fan */
 PLOB_INTERNAL void cattrs_lerp(cattrs *s, int k, int a, int b, double t);     /* corner k: between corners a and b */
-PLOB_INTERNAL void cattrs_mix(cattrs *s, int k, int a, int b, int c, double wb, double wc); /* corner k: a + (b - a) wb + (c - a) wc */
+PLOB_INTERNAL void cattrs_mix(cattrs *s, int k, const cattrs *q, int a, int b, int c, double wb, double wc); /* corner k of s: q's a + (b - a) wb + (c - a) wc */
 PLOB_INTERNAL void cattrs_mean(cattrs *s, int k, int n);                      /* corner k: the mean of corners 0 .. n-1 */
 PLOB_INTERNAL void mesh_start_face_at(mesh *m, pl_arena *A, int f, int k); /* corner k becomes the first */
 PLOB_INTERNAL void mesh_swap_corners(mesh *m, int ca, int cb); /* the attributes of two corners (pool indices) */
@@ -1573,7 +1573,13 @@ typedef struct bedge {
 PLOB_INTERNAL int region_boundary(mesh *m, pl_arena *A, const uint8_t *in, const int *faces, int n, bedge **out);
 PLOB_INTERNAL void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, const double *ts, int n);
 PLOB_INTERNAL int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb);
-PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n);
+typedef struct facepic { /* a face's picture: its corners, their attributes and its triangles */
+    v3 *co;
+    cattrs at;
+    int *tri, nt;
+} facepic;
+PLOB_INTERNAL void facepic_take(const mesh *m, pl_arena *A, int f, facepic *q);
+PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n, const facepic *q);
 PLOB_INTERNAL void mesh_remap_verts(mesh *m, pl_arena *A, const int *target);
 PLOB_INTERNAL void mesh_clean_wires(mesh *m, pl_arena *A);
 PLOB_INTERNAL void mesh_drop_unused_in(mesh *m, pl_arena *A, const uint8_t *cand);
@@ -3144,14 +3150,14 @@ void cattrs_lerp(cattrs *s, int k, int a, int b, double t) {
     }
 }
 
-void cattrs_mix(cattrs *s, int k, int a, int b, int c, double wb, double wc) {
+static double mix3(const double *v, int a, int b, int c, double wb, double wc) { return v[a] + (v[b] - v[a]) * wb + (v[c] - v[a]) * wc; }
+
+void cattrs_mix(cattrs *s, int k, const cattrs *q, int a, int b, int c, double wb, double wc) {
     int j, l;
-    for (j = 0; j < 2; j++) s->uv[2 * k + j] = s->uv[2 * a + j] + (s->uv[2 * b + j] - s->uv[2 * a + j]) * wb + (s->uv[2 * c + j] - s->uv[2 * a + j]) * wc;
-    for (j = 0; j < 4; j++) s->col[4 * k + j] = s->col[4 * a + j] + (s->col[4 * b + j] - s->col[4 * a + j]) * wb + (s->col[4 * c + j] - s->col[4 * a + j]) * wc;
-    for (l = 1; l < s->nuvl; l++) {
-        double *uv = s->luv + 2 * s->n * l;
-        for (j = 0; j < 2; j++) uv[2 * k + j] = uv[2 * a + j] + (uv[2 * b + j] - uv[2 * a + j]) * wb + (uv[2 * c + j] - uv[2 * a + j]) * wc;
-    }
+    for (j = 0; j < 2; j++) s->uv[2 * k + j] = mix3(q->uv + j, 2 * a, 2 * b, 2 * c, wb, wc);
+    for (j = 0; j < 4; j++) s->col[4 * k + j] = mix3(q->col + j, 4 * a, 4 * b, 4 * c, wb, wc);
+    for (l = 1; l < s->nuvl && l < q->nuvl; l++)
+        for (j = 0; j < 2; j++) s->luv[2 * s->n * l + 2 * k + j] = mix3(q->luv + 2 * q->n * l + j, 2 * a, 2 * b, 2 * c, wb, wc);
 }
 
 static double column_mean(const double *v, int stride, int n) {
@@ -8717,11 +8723,20 @@ void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, c
 
 /* Split face f between its corners ka and kb: f keeps corners ka..kb, the new face (appended, same
  * attributes) gets kb..ka, both with their corners' UVs and colors. Returns the new face. */
-int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) { return mesh_split_face_by(m, A, f, ka, kb, NULL, 0); }
+int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb) { return mesh_split_face_by(m, A, f, ka, kb, NULL, 0, NULL); }
+
+void facepic_take(const mesh *m, pl_arena *A, int f, facepic *q) {
+    int k, n = m->fn[f];
+    q->co = PL_NEW(A, v3, n);
+    q->tri = PL_NEW(A, int, 3 * n);
+    for (k = 0; k < n; k++) q->co[k] = m->co[mesh_fv(m, f, k)];
+    q->at = mesh_save_cattrs(m, A, f);
+    q->nt = triangulate_face(m, f, q->tri, A);
+}
 
 /* The same by way of the vertices mid, n of them inside the face from ka to kb: both faces get them,
- * with the UVs and colors the face has there. The lower of ka and kb is where f starts. */
-int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n) {
+ * with the UVs and colors the picture q has there. The lower of ka and kb is where f starts. */
+int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n, const facepic *q) {
     int fn = m->fn[f], i, t, k, n1, n2, nf, back = n && ka > kb;
     pl_mark mk = pl_arena_mark(A);
     int *p1 = PL_NEW(A, int, fn + n + 1), *p2 = PL_NEW(A, int, fn + n + 1), *s1 = PL_NEW(A, int, fn + n + 1), *s2 = PL_NEW(A, int, fn + n + 1);
@@ -8731,28 +8746,26 @@ int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *m
         ka = kb;
         kb = i;
     }
-    if (n) {
-        int *tri = PL_NEW(A, int, 3 * fn), nt = triangulate_face(m, f, tri, A);
-        s = cattrs_grow(A, &s, fn + n);
-        for (i = 0; i < n; i++) {
-            v3 p = m->co[mid[i]];
-            int best = -1;
-            double bd = 0;
-            for (t = 0; t < nt; t++) {
-                double d = point_tri_dist2(p, m->co[mesh_fv(m, f, tri[3 * t])], m->co[mesh_fv(m, f, tri[3 * t + 1])], m->co[mesh_fv(m, f, tri[3 * t + 2])]);
-                if (best < 0 || d < bd) {
-                    best = t;
-                    bd = d;
-                }
-            }
-            if (best >= 0) {
-                const int *q = tri + 3 * best;
-                v3 a = m->co[mesh_fv(m, f, q[0])], b = m->co[mesh_fv(m, f, q[1])], c = m->co[mesh_fv(m, f, q[2])];
-                v3 nn = v3_cross(v3_sub(b, a), v3_sub(c, a));
-                double l2 = v3_len2(nn);
-                cattrs_mix(&s, fn + i, q[0], q[1], q[2], v3_dot(v3_cross(v3_sub(a, c), v3_sub(p, c)), nn) / l2, v3_dot(v3_cross(v3_sub(b, a), v3_sub(p, a)), nn) / l2);
-            }
+    if (n) s = cattrs_grow(A, &s, fn + n);
+    for (i = 0; i < n; i++) {
+        v3 p = m->co[mid[i]], u, v, w, nn;
+        const int *best = NULL;
+        double bd = 0, l2;
+        for (t = 0; t < q->nt; t++) {
+            const int *c = q->tri + 3 * t;
+            double d = point_tri_dist2(p, q->co[c[0]], q->co[c[1]], q->co[c[2]]);
+            if (best && d >= bd) continue;
+            best = c;
+            bd = d;
         }
+        if (!best) continue;
+        u = q->co[best[0]];
+        v = q->co[best[1]];
+        w = q->co[best[2]];
+        nn = v3_cross(v3_sub(v, u), v3_sub(w, u));
+        l2 = v3_len2(nn);
+        cattrs_mix(&s, fn + i, &q->at, best[0], best[1], best[2], v3_dot(v3_cross(v3_sub(u, w), v3_sub(p, w)), nn) / l2,
+                   v3_dot(v3_cross(v3_sub(v, u), v3_sub(p, u)), nn) / l2);
     }
     n1 = 0;
     for (i = ka;; i = (i + 1) % fn) {
@@ -13099,6 +13112,8 @@ typedef struct knife {
     pl_ctx *c;
     ivec cand; /* by face: may be cut */
     ivec seg;  /* the lines' edges so far, vertex pairs */
+    ivec from; /* by face: the one it was before the step */
+    facepic *pic; /* the pictures of those, when a line has points inside a face */
 } knife;
 
 /* The vertex of the candidate faces at p, or a new one in the edge of theirs it lies on; -1 when it
@@ -13173,9 +13188,10 @@ static int knife_cut(knife *k, int u, int w, const v3 *mid, int n) {
             if (i < n) continue;
             if (!made)
                 for (i = 0; i < n; i++) vs[i] = mesh_add_vert(m, mid[i]);
-            if (n || ku < kw) mesh_split_face_by(m, A, f, ku, kw, vs, n);
-            else mesh_split_face(m, A, f, kw, ku);
+            if (n) mesh_split_face_by(m, A, f, ku, kw, vs, n, &k->pic[k->from.a[f]]);
+            else mesh_split_face(m, A, f, ku < kw ? ku : kw, ku < kw ? kw : ku);
             iv_push(A, &k->cand, 1);
+            iv_push(A, &k->from, k->from.a[f]);
             made = 1;
         }
     if (!made) return 0;
@@ -13225,10 +13241,19 @@ void op_knife(pl_ctx *c, const value *a, const uint8_t *g) {
     knife k;
     memset(&k, 0, sizeof k);
     k.c = c;
-    for (f = 0; f < m->nf; f++) iv_push(A, &k.cand, !selected);
+    for (f = 0; f < m->nf; f++) {
+        iv_push(A, &k.cand, !selected);
+        iv_push(A, &k.from, f);
+    }
     if (selected) {
         ivec fs = need_faces(c, "knife");
         for (i = 0; i < fs.n; i++) k.cand.a[fs.a[i]] = 1;
+    }
+    for (l = 0; l < lines->u.l->n && !k.pic; l++) {
+        if (lines->u.l->items[l].u.l->n < 3) continue;
+        k.pic = PL_NEW(A, facepic, m->nf + 1);
+        for (f = 0; f < m->nf; f++)
+            if (k.cand.a[f]) facepic_take(m, A, f, &k.pic[f]);
     }
     for (l = 0; l < lines->u.l->n; l++) {
         const vlist *line = lines->u.l->items[l].u.l;

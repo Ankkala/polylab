@@ -11,7 +11,13 @@ typedef struct bedge {
 PLOB_INTERNAL int region_boundary(mesh *m, pl_arena *A, const uint8_t *in, const int *faces, int n, bedge **out);
 PLOB_INTERNAL void mesh_insert_edge_verts(mesh *m, pl_arena *A, int a, int b, const int *vs, const double *ts, int n);
 PLOB_INTERNAL int mesh_split_face(mesh *m, pl_arena *A, int f, int ka, int kb);
-PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n);
+typedef struct facepic { /* a face's picture: its corners, their attributes and its triangles */
+    v3 *co;
+    cattrs at;
+    int *tri, nt;
+} facepic;
+PLOB_INTERNAL void facepic_take(const mesh *m, pl_arena *A, int f, facepic *q);
+PLOB_INTERNAL int mesh_split_face_by(mesh *m, pl_arena *A, int f, int ka, int kb, const int *mid, int n, const facepic *q);
 PLOB_INTERNAL void mesh_remap_verts(mesh *m, pl_arena *A, const int *target);
 PLOB_INTERNAL void mesh_clean_wires(mesh *m, pl_arena *A);
 PLOB_INTERNAL void mesh_drop_unused_in(mesh *m, pl_arena *A, const uint8_t *cand);

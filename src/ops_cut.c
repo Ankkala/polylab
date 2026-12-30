@@ -780,6 +780,8 @@ typedef struct knife {
     pl_ctx *c;
     ivec cand; /* by face: may be cut */
     ivec seg;  /* the lines' edges so far, vertex pairs */
+    ivec from; /* by face: the one it was before the step */
+    facepic *pic; /* the pictures of those, when a line has points inside a face */
 } knife;
 
 /* The vertex of the candidate faces at p, or a new one in the edge of theirs it lies on; -1 when it
@@ -854,9 +856,10 @@ static int knife_cut(knife *k, int u, int w, const v3 *mid, int n) {
             if (i < n) continue;
             if (!made)
                 for (i = 0; i < n; i++) vs[i] = mesh_add_vert(m, mid[i]);
-            if (n || ku < kw) mesh_split_face_by(m, A, f, ku, kw, vs, n);
-            else mesh_split_face(m, A, f, kw, ku);
+            if (n) mesh_split_face_by(m, A, f, ku, kw, vs, n, &k->pic[k->from.a[f]]);
+            else mesh_split_face(m, A, f, ku < kw ? ku : kw, ku < kw ? kw : ku);
             iv_push(A, &k->cand, 1);
+            iv_push(A, &k->from, k->from.a[f]);
             made = 1;
         }
     if (!made) return 0;
@@ -906,10 +909,19 @@ void op_knife(pl_ctx *c, const value *a, const uint8_t *g) {
     knife k;
     memset(&k, 0, sizeof k);
     k.c = c;
-    for (f = 0; f < m->nf; f++) iv_push(A, &k.cand, !selected);
+    for (f = 0; f < m->nf; f++) {
+        iv_push(A, &k.cand, !selected);
+        iv_push(A, &k.from, f);
+    }
     if (selected) {
         ivec fs = need_faces(c, "knife");
         for (i = 0; i < fs.n; i++) k.cand.a[fs.a[i]] = 1;
+    }
+    for (l = 0; l < lines->u.l->n && !k.pic; l++) {
+        if (lines->u.l->items[l].u.l->n < 3) continue;
+        k.pic = PL_NEW(A, facepic, m->nf + 1);
+        for (f = 0; f < m->nf; f++)
+            if (k.cand.a[f]) facepic_take(m, A, f, &k.pic[f]);
     }
     for (l = 0; l < lines->u.l->n; l++) {
         const vlist *line = lines->u.l->items[l].u.l;
