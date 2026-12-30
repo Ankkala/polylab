@@ -1645,6 +1645,9 @@ int main(void) {
     expect_error("expect count", "plob3d 0.1\nadd.cube\nselect.faces '+z', expect: 2\n", "expect", 3);
     expect_error("empty selection", "plob3d 0.1\nadd.cube\nselect.faces where: f => f.z > 5\n", "empty-selection", 3);
     expect_error("unknown tag", "plob3d 0.1\nadd.cube\nselect.tagged 'nope'\n", "unknown-tag", 3);
+    /* select.last after steps that make nothing */
+    expect_ok("select.last after a transform", "plob3d 0.1\nadd.plane\nextrude 1\nscale 0.5\nselect.last 'sides', expect: 4\npaint 0.5\nuv.box\nselect.last 'sides', expect: 4\n", 8, 5);
+    expect_error("select.last after a cut", "plob3d 0.1\nadd.plane\nextrude 1\nknife [[-0.5, 0, 1], [0.5, 0, 1]]\nselect.last 'sides'\n", "unknown-group", 5);
     /* collapse: along the selected edges, not the ones between them */
     expect_ok("collapse two edges of a face", "plob3d 0.1\nadd.cube size: 2\nselect.edges axis: 'x', where: e => e.z > 0, expect: 2\ncollapse\nselect.verts near: [[0, -1, 1], [0, 1, 1]], expect: 2\n", 6, 5);
     expect_ok("collapse the vertices of a face", "plob3d 0.1\nadd.cube size: 2\nselect.verts where: v => v.z > 0, expect: 4\ncollapse\n", 5, 5);

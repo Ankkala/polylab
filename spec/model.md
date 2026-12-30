@@ -150,9 +150,12 @@ Loading parses the file, evaluates every `let` and argument, and checks the type
 ([expressions.md](expressions.md)). Load errors stop everything. Otherwise the operation
 statements are the **steps**, numbered from 1 in file order. Step *k* runs as follows:
 
-1. **Groups**: unless the operation is a `select.*` operation, `material`, `tag`, `untag`,
-   `smooth`, `flat`, `fan` or `symmetry`, the groups are cleared. So `select.last` can read the groups
-   of the last modeling operation even after a selection or attribute step.
+1. **Groups** are cleared, unless the operation neither makes nor removes elements: a selection
+   (`select.*`), a transform (`move`, `scale`, `rotate`, `align`, `snap`, `moveTo`, `push`, `randomize`,
+   `twist`, `taper`, `bend`), an attribute (`tag`, `untag`, `paint`, `smooth`, `flat`, `fan`, `markSharp`,
+   `markSeam`, `crease`, every `material` and `uv` operation) or a setting (`symmetry`, `marker`,
+   `cursorTo`, `cursorToSelected`, `texture`, `expect`, `allow`, `seed`). So `select.last` can read what an
+   extrusion made after its top was scaled and its sides were mapped.
 2. **The operation** runs ([operations.md](operations.md)). If it fails, the run stops with its
    error and the geometry is left as it was at the failure. Tools show the state after step
    *k − 1*.

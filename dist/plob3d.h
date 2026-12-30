@@ -6752,6 +6752,19 @@ static void uvl_restore(pl_ctx *c) {
     c->uvl_swapped = 0;
 }
 
+/* Steps that neither make nor remove elements leave the groups of the one before that did
+ * (spec/model.md, "Running a step"). */
+static int keeps_groups(const char *name) {
+    static const char *const keep[] = {"move", "scale", "rotate", "align", "snap", "moveTo", "push", "randomize", "twist", "taper", "bend",
+                                       "tag", "untag", "paint", "smooth", "flat", "fan", "markSharp", "markSeam", "crease", "symmetry",
+                                       "marker", "cursorTo", "cursorToSelected", "texture", "expect", "allow", "seed"};
+    size_t i;
+    if (!strncmp(name, "select.", 7) || !strncmp(name, "uv.", 3) || !strncmp(name, "material", 8)) return 1;
+    for (i = 0; i < sizeof keep / sizeof keep[0]; i++)
+        if (!strcmp(name, keep[i])) return 1;
+    return 0;
+}
+
 static int run_step(pl_ctx *c, const stmt *s) {
     int n;
     const opdef *d = &ops_table(&n)[s->op];
@@ -6763,10 +6776,8 @@ static int run_step(pl_ctx *c, const stmt *s) {
         pl_arena_free(&c->scratch);
         return 0;
     }
-    /* groups from the previous step stay readable by select.last; anything else clears them */
-    if (strcmp(d->name, "select.last") != 0 && strncmp(d->name, "select.", 7) != 0 && strcmp(d->name, "material") != 0 &&
-        strcmp(d->name, "tag") != 0 && strcmp(d->name, "untag") != 0 && strcmp(d->name, "smooth") != 0 && strcmp(d->name, "fan") != 0 &&
-        strcmp(d->name, "flat") != 0 && strcmp(d->name, "symmetry") != 0)
+    /* what the last step that made or removed elements made stays readable by select.last */
+    if (!keeps_groups(d->name))
         pl_clear_groups(c);
     if (c->objs[c->curobj].kind == PL_OBJ_INSTANCE && !pl_instance_allows(d->name))
         pl_fail(c, "instance", "'%s' is an instance: move, rotate or scale it, or import the model to edit its geometry",
