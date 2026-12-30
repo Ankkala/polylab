@@ -38,6 +38,7 @@ PLOB_INTERNAL void op_cursor_to_selected(pl_ctx *c, const value *a, const uint8_
 PLOB_INTERNAL void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_face(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_grid(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cube(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cylinder(pl_ctx *c, const value *a, const uint8_t *g);

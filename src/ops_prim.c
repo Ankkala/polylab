@@ -81,6 +81,47 @@ void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
     finish(c, v0, f0, c->m.nw);
 }
 
+/* The surface between outlines of as many points each, the quads between one and the next; an outline
+ * of one point is a tip, triangles. */
+void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    const value *rings = opt(c, "outlines");
+    int v0 = m->nv, f0 = m->nf, closed = opt_bool(c, "closed", 1), nr = rings->u.l->n, n = 1, i, k, at;
+    if (nr < 2) pl_fail(c, "arguments", "add.loft takes at least two outlines");
+    for (i = 0; i < nr; i++) {
+        int p = rings->u.l->items[i].u.l->n;
+        if (p == 1) {
+            if (i > 0 && rings->u.l->items[i - 1].u.l->n == 1) pl_fail(c, "arguments", "add.loft: two outlines of one point in a row");
+            continue;
+        }
+        if (n > 1 && p != n) pl_fail(c, "arguments", "add.loft: outline %d has %d points, the ones before %d", i + 1, p, n);
+        n = p;
+    }
+    if (n < (closed ? 3 : 2)) pl_fail(c, "arguments", "add.loft: an outline needs at least %d points", closed ? 3 : 2);
+    for (i = 0; i < nr; i++)
+        for (k = 0; k < rings->u.l->items[i].u.l->n; k++) mesh_add_vert(m, av_vec3(&rings->u.l->items[i].u.l->items[k]));
+    for (i = 0, at = v0; i + 1 < nr; i++) {
+        int p = rings->u.l->items[i].u.l->n, q = rings->u.l->items[i + 1].u.l->n, next = at + p;
+        for (k = 0; k < (closed ? n : n - 1); k++) {
+            int k1 = (k + 1) % n, f[4];
+            if (p == 1) { /* from a tip */
+                f[0] = at;
+                f[1] = next + k1;
+                f[2] = next + k;
+                mesh_add_face(m, f, 3, -1);
+            } else {
+                f[0] = at + k;
+                f[1] = at + k1;
+                f[2] = q == 1 ? next : next + k1;
+                f[3] = next + k;
+                mesh_add_face(m, f, q == 1 ? 3 : 4, -1);
+            }
+        }
+        at = next;
+    }
+    finish(c, v0, f0, m->nw);
+}
+
 void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g) {
     const value *faces = opt(c, "faces");
     int v0 = c->m.nv, f0 = c->m.nf, i;

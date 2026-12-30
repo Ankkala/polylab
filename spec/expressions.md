@@ -145,7 +145,7 @@ fit is the load error `type`, naming the parameter and the expected form.
 | points | a 3-vector (taken as a list of one) or a non-empty list of 3-vectors |
 | faces | a non-empty list of non-empty lists of 3-vectors |
 | outlines | a non-empty list of non-empty lists of 2-vectors |
-| outline or outlines | a non-empty list of 2-vectors (taken as a list of one outline), or outlines |
+| outline or outlines | an outline (taken as a list of one), or a non-empty list of outlines. An outline is a non-empty list of 2-vectors, or a rectangle `[x0, y0, x1, y1]`, which stands for `[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]`: from its first corner, along x first |
 | rectangle or rectangles | a list of 4 numbers (taken as a list of one), or a non-empty list of them |
 | colors | a non-empty list whose items are each a number (a gray) or a list of 3 numbers |
 | predicate | a function of one parameter |

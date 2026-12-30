@@ -876,7 +876,7 @@ static const char *type_desc(const pdef *pd) {
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
     case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
-    case T_OUTLINE_OR_LIST: return "an outline, a list of 2D points [[x, y], ...], or a list of outlines";
+    case T_OUTLINE_OR_LIST: return "an outline, a list of 2D points [[x, y], ...] or a rectangle [x0, y0, x1, y1], or a list of them";
     case T_RECTS: return "a rectangle [x0, y0, x1, y1] or a list of rectangles";
     case T_COLORS: return "a list of colors, each a number (a gray) or [r, g, b]";
     case T_PATH: return "a path, as a string literal";
@@ -884,6 +884,19 @@ static const char *type_desc(const pdef *pd) {
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
     default: return "a value";
     }
+}
+
+/* A rectangle [x0, y0, x1, y1] as the outline from its corner (x0, y0), along x first */
+static value rect_outline(pl_arena *A, const value *r) {
+    static const int cx[4] = {0, 2, 2, 0}, cy[4] = {1, 1, 3, 3};
+    value o = vlist_of(A, 4);
+    int k;
+    for (k = 0; k < 4; k++) {
+        o.u.l->items[k] = vlist_of(A, 2);
+        o.u.l->items[k].u.l->items[0] = r[cx[k]];
+        o.u.l->items[k].u.l->items[1] = r[cy[k]];
+    }
+    return o;
 }
 
 static int type_ok(const pdef *pd, value *v, pl_arena *A) {
@@ -967,15 +980,25 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         for (i = 0; i < v->u.l->n; i++)
             if (v->u.l->items[i].k != V_NUM && !is_vecn(v->u.l->items[i], 3)) return 0;
         return 1;
-    case T_FACES:
-    case T_OUTLINES:
     case T_OUTLINE_OR_LIST:
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
-        if (pd->type == T_OUTLINE_OR_LIST && is_vecn(v->u.l->items[0], 2)) { /* one outline: a list of one */
+        if (is_vecn(*v, 4) || is_vecn(v->u.l->items[0], 2)) { /* one outline: a list of one */
             value w = vlist_of(A, 1);
             w.u.l->items[0] = *v;
             *v = w;
         }
+        {
+            value w = vlist_of(A, v->u.l->n);
+            for (i = 0; i < v->u.l->n; i++) {
+                value o = v->u.l->items[i];
+                w.u.l->items[i] = is_vecn(o, 4) ? rect_outline(A, o.u.l->items) : o;
+            }
+            *v = w;
+        }
+        /* fall through */
+    case T_FACES:
+    case T_OUTLINES:
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
         for (i = 0; i < v->u.l->n; i++) {
             const value *o = &v->u.l->items[i];
             int j;

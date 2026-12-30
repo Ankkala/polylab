@@ -675,6 +675,28 @@ A face for each list of points, in order, each made as `add.face` makes one, wit
 of corners, `add.faces map(range(8), k => [low[k], low[(k + 1) % 8], high[(k + 1) % 8], high[k]])`.
 Fails with `arguments` if one has fewer than 3 or more than 1000 points.
 
+### add.loft
+
+`add.loft outlines, closed:, at:, rotate:, tag:, material:`
+
+| parameter | type | default | flags |
+| --- | --- | --- | --- |
+| outlines | list of outlines (lists of points) | | pos, req |
+| closed | boolean | true | |
+
+A surface through outlines, one after the other, as other modelers' *loft* makes: a tower's walls from the
+ground up, a tube, a hull through its cross-sections. Each outline has the same number n of points, the
+k-th of one joined to the k-th of the next; an outline of one point is a **tip** the surface closes to, at
+an end (a pointed roof) or between two. Fails with `arguments` for fewer than 2 outlines, for outlines of
+different lengths, for two tips in a row, and unless n ≥ 3, or n ≥ 2 with closed false.
+
+Vertices: the points of every outline in order. Faces, for each outline and the next in order, and each
+k = 0 … n-1 (n-2 with closed false), k' = (k + 1) mod n: with a the vertices of the outline, b those of
+the next, `[a_k, a_k', b_k', b_k]`; to a tip b `[a_k, a_k', b]`; from a tip a `[a, b_k', b_k]`. They face
+outward when the outlines run counter-clockwise seen from the end the surface goes to: an outline drawn
+counter-clockwise seen from above, then higher ones, are an extrusion's sides, in the same order. The
+ends are open.
+
 ### add.grid
 
 `add.grid size:, divisions:, at:, rotate:, tag:`
@@ -2448,12 +2470,14 @@ new topology: faces split differently than the reference still match it.
 
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
-| pixels | list of 3 to 16 [x, y], or a list of such outlines | – | |
-| uv | list of 3 to 16 [u, v], or a list of such outlines | – | |
+| pixels | outline of 3 to 16 [x, y], or [x0, y0, x1, y1], or a list of them | – | |
+| uv | outline of 3 to 16 [u, v], or [u0, v0, u1, v1], or a list of them | – | |
 | fan | boolean | false | |
 
 Every face of L shows the same picture, laid on it corner by corner (as Blender's *Reset UVs* gives
-every face the whole image): corner k of each face gets point k of the outline. A list of more than one
+every face the whole image): corner k of each face gets point k of the outline. A rectangle
+`[x0, y0, x1, y1]` is the outline of its corners from (x0, y0) on, along x first: for an upright wall
+whose first corner is at its bottom left, `[left, bottom, right, top]`. A list of more than one
 outline has one for each face of L, in ascending order (`arguments` on a count mismatch): each face
 shows a picture of its own. Exactly one of
 `pixels` (pixel-edge coordinates in the texture of each face's material, which must have a declared

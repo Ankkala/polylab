@@ -1459,6 +1459,7 @@ PLOB_INTERNAL void op_cursor_to_selected(pl_ctx *c, const value *a, const uint8_
 PLOB_INTERNAL void op_add_plane(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_face(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g);
+PLOB_INTERNAL void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_grid(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cube(pl_ctx *c, const value *a, const uint8_t *g);
 PLOB_INTERNAL void op_add_cylinder(pl_ctx *c, const value *a, const uint8_t *g);
@@ -5535,7 +5536,7 @@ static const char *type_desc(const pdef *pd) {
     case T_VEC2S: return "a list of 2D points [[x, y], ...]";
     case T_FACES: return "a list of faces, each a list of points [[[x, y, z], ...], ...]";
     case T_OUTLINES: return "a list of outlines, each a list of 2D points [[[x, y], ...], ...]";
-    case T_OUTLINE_OR_LIST: return "an outline, a list of 2D points [[x, y], ...], or a list of outlines";
+    case T_OUTLINE_OR_LIST: return "an outline, a list of 2D points [[x, y], ...] or a rectangle [x0, y0, x1, y1], or a list of them";
     case T_RECTS: return "a rectangle [x0, y0, x1, y1] or a list of rectangles";
     case T_COLORS: return "a list of colors, each a number (a gray) or [r, g, b]";
     case T_PATH: return "a path, as a string literal";
@@ -5543,6 +5544,19 @@ static const char *type_desc(const pdef *pd) {
     case T_PAIRS: return "a list of pairs of tag names, e.g. [['arm', 'leg']]";
     default: return "a value";
     }
+}
+
+/* A rectangle [x0, y0, x1, y1] as the outline from its corner (x0, y0), along x first */
+static value rect_outline(pl_arena *A, const value *r) {
+    static const int cx[4] = {0, 2, 2, 0}, cy[4] = {1, 1, 3, 3};
+    value o = vlist_of(A, 4);
+    int k;
+    for (k = 0; k < 4; k++) {
+        o.u.l->items[k] = vlist_of(A, 2);
+        o.u.l->items[k].u.l->items[0] = r[cx[k]];
+        o.u.l->items[k].u.l->items[1] = r[cy[k]];
+    }
+    return o;
 }
 
 static int type_ok(const pdef *pd, value *v, pl_arena *A) {
@@ -5626,15 +5640,25 @@ static int type_ok(const pdef *pd, value *v, pl_arena *A) {
         for (i = 0; i < v->u.l->n; i++)
             if (v->u.l->items[i].k != V_NUM && !is_vecn(v->u.l->items[i], 3)) return 0;
         return 1;
-    case T_FACES:
-    case T_OUTLINES:
     case T_OUTLINE_OR_LIST:
         if (v->k != V_LIST || v->u.l->n == 0) return 0;
-        if (pd->type == T_OUTLINE_OR_LIST && is_vecn(v->u.l->items[0], 2)) { /* one outline: a list of one */
+        if (is_vecn(*v, 4) || is_vecn(v->u.l->items[0], 2)) { /* one outline: a list of one */
             value w = vlist_of(A, 1);
             w.u.l->items[0] = *v;
             *v = w;
         }
+        {
+            value w = vlist_of(A, v->u.l->n);
+            for (i = 0; i < v->u.l->n; i++) {
+                value o = v->u.l->items[i];
+                w.u.l->items[i] = is_vecn(o, 4) ? rect_outline(A, o.u.l->items) : o;
+            }
+            *v = w;
+        }
+        /* fall through */
+    case T_FACES:
+    case T_OUTLINES:
+        if (v->k != V_LIST || v->u.l->n == 0) return 0;
         for (i = 0; i < v->u.l->n; i++) {
             const value *o = &v->u.l->items[i];
             int j;
@@ -6061,6 +6085,8 @@ static const opdef OPS[] = {
     {"add.plane", op_add_plane, 0, "a quad facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, PLACE}},
     {"add.face", op_add_face, 0, "one face through the given corners", {{"corners", T_POINTS, PR, 0}, PLACE}},
     {"add.faces", op_add_faces, 0, "a face for each list of corners", {{"faces", T_FACES, PR, 0}, PLACE}},
+    {"add.loft", op_add_loft, 0, "a surface through outlines, one after the other; an outline of one point closes it to a tip",
+        {{"outlines", T_FACES, PR, 0}, {"closed", T_BOOL, 0, 0}, PLACE}},
     {"add.grid", op_add_grid, 0, "a grid of quads facing +Z", {{"size", T_NUM_OR_VEC2, 0, 0}, {"divisions", T_INT_OR_VEC2, 0, 0}, PLACE}},
     {"add.cube", op_add_cube, 0, "a box", {{"size", T_NUM_OR_VEC3, 0, 0}, {"divisions", T_INT_OR_VEC3, 0, 0}, PLACE}},
     {"add.cylinder", op_add_cylinder, 0, "a cylinder", {{"segments", T_INT, 0, 0}, {"radius", T_NUM, 0, 0}, {"depth", T_NUM, 0, 0},
@@ -6248,7 +6274,7 @@ static const char *type_name(const pdef *p) {
     case T_RECT: return "[x0, y0, x1, y1]";
     case T_VEC2S: return "[[x, y], ...]";
     case T_OUTLINES: return "[[[x, y], ...], ...]";
-    case T_OUTLINE_OR_LIST: return "[[x, y], ...] | list of outlines";
+    case T_OUTLINE_OR_LIST: return "[[x, y], ...] | [x0, y0, x1, y1] | list of them";
     case T_RECTS: return "[x0, y0, x1, y1] | list of rectangles";
     case T_COLORS: return "list of numbers or [r, g, b]";
     case T_FACES: return "[[[x, y, z], ...], ...]";
@@ -10644,6 +10670,47 @@ void op_add_face(pl_ctx *c, const value *a, const uint8_t *g) {
     int v0 = c->m.nv, f0 = c->m.nf;
     face_through(c, opt(c, "corners"), "add.face");
     finish(c, v0, f0, c->m.nw);
+}
+
+/* The surface between outlines of as many points each, the quads between one and the next; an outline
+ * of one point is a tip, triangles. */
+void op_add_loft(pl_ctx *c, const value *a, const uint8_t *g) {
+    mesh *m = &c->m;
+    const value *rings = opt(c, "outlines");
+    int v0 = m->nv, f0 = m->nf, closed = opt_bool(c, "closed", 1), nr = rings->u.l->n, n = 1, i, k, at;
+    if (nr < 2) pl_fail(c, "arguments", "add.loft takes at least two outlines");
+    for (i = 0; i < nr; i++) {
+        int p = rings->u.l->items[i].u.l->n;
+        if (p == 1) {
+            if (i > 0 && rings->u.l->items[i - 1].u.l->n == 1) pl_fail(c, "arguments", "add.loft: two outlines of one point in a row");
+            continue;
+        }
+        if (n > 1 && p != n) pl_fail(c, "arguments", "add.loft: outline %d has %d points, the ones before %d", i + 1, p, n);
+        n = p;
+    }
+    if (n < (closed ? 3 : 2)) pl_fail(c, "arguments", "add.loft: an outline needs at least %d points", closed ? 3 : 2);
+    for (i = 0; i < nr; i++)
+        for (k = 0; k < rings->u.l->items[i].u.l->n; k++) mesh_add_vert(m, av_vec3(&rings->u.l->items[i].u.l->items[k]));
+    for (i = 0, at = v0; i + 1 < nr; i++) {
+        int p = rings->u.l->items[i].u.l->n, q = rings->u.l->items[i + 1].u.l->n, next = at + p;
+        for (k = 0; k < (closed ? n : n - 1); k++) {
+            int k1 = (k + 1) % n, f[4];
+            if (p == 1) { /* from a tip */
+                f[0] = at;
+                f[1] = next + k1;
+                f[2] = next + k;
+                mesh_add_face(m, f, 3, -1);
+            } else {
+                f[0] = at + k;
+                f[1] = at + k1;
+                f[2] = q == 1 ? next : next + k1;
+                f[3] = next + k;
+                mesh_add_face(m, f, q == 1 ? 3 : 4, -1);
+            }
+        }
+        at = next;
+    }
+    finish(c, v0, f0, m->nw);
 }
 
 void op_add_faces(pl_ctx *c, const value *a, const uint8_t *g) {
