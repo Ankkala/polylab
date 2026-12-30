@@ -178,6 +178,23 @@ static void nearest(pl_ctx *c, int kind, const uint8_t *cand, int n, const value
     pl_arena_reset(A, mk);
 }
 
+/* When p is on an element that isn't a candidate, and off the nearest of those: a mistake more often than not. */
+static void warn_unselected(pl_ctx *c, const char *op, int kind, const uint8_t *cand, const uint8_t *hit, int n, v3 p) {
+    int i, on = -1;
+    double d = -1;
+    plob_diag *w;
+    for (i = 0; i < n && d < 0; i++)
+        if (hit[i]) d = elem_dist2(c, kind, i, p);
+    if (d <= 1e-12) return;
+    for (i = 0; i < n && on < 0; i++)
+        if (!cand[i] && elem_dist2(c, kind, i, p) <= 1e-12) on = i;
+    if (on < 0) return;
+    w = pl_diag(c, PLOB_WARNING, "near-unselected",
+                "%s near: the %s at [%g, %g, %g] isn't selected; this works on the nearest selected one, %.3g away (select.none for any)", op,
+                kind == K_VERT ? "vertex" : "face", p.x, p.y, p.z, dm_sqrt(d));
+    pl_diag_elems(c, w, kind, &on, 1);
+}
+
 /* The faces or vertices of `el` nearest each of the points, one point's after another's, and in `of`
  * whose each is; one can't be nearest to two of them. */
 ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec *el, const value *pts, ivec *of) {
@@ -197,6 +214,7 @@ ivec pl_near_each(pl_ctx *c, const char *op, int kind, const ivec *el, const val
         l.n = 1;
         one.u.l = &l;
         nearest(c, kind, cand, n, &one, hit, 1);
+        warn_unselected(c, op, kind, cand, hit, n, av_vec3(&l.items[0]));
         for (i = 0; i < n; i++) {
             if (!hit[i]) continue;
             if (taken[i]) {

@@ -1085,6 +1085,10 @@ the selection kind is *vert* and it isn't empty. V is then those vertices, and a
 point, in the points' order: how one drags a few points of a shape to where they go. Fails with `arguments` if
 a vertex is nearest to two of the points. The selection is unchanged.
 
+A point meant for an element that isn't selected takes a selected one far from it. So `near` that chooses
+among the selected elements, here and in `paint`, reports the warning `near-unselected` for each point
+whose distance (2.18) to some unselected element is at most 1e-6 but to every selected one is more.
+
 `move`, `scale` and `rotate` take:
 
 | parameter | type | default | flags |

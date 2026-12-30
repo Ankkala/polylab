@@ -1755,6 +1755,13 @@ int main(void) {
 
     /* warnings */
     expect_warning("open model with expect closed", "plob3d 0.1\nexpect closed: true\nadd.plane\n", "boundary");
+    expect_warning("near: a vertex that isn't selected", "plob3d 0.1\nadd.cube size: 2\nselect.verts where: v => v.z > 0\nmove z: 1, near: [1, 1, -1]\n",
+                   "near-unselected");
+    expect_warning("near: a face that isn't selected", "plob3d 0.1\nadd.cube size: 2\nselect.faces '+z'\npaint 0.5, near: [0, 0, -1]\n", "near-unselected");
+    expect_no_warning("near: a selected vertex", "plob3d 0.1\nadd.cube size: 2\nselect.verts where: v => v.z > 0\nmove z: 1, near: [1, 1, 1]\n",
+                      "near-unselected");
+    expect_no_warning("near: a vertex roughly there", "plob3d 0.1\nadd.cube size: 2\nselect.verts where: v => v.z > 0\nmove z: 1, near: [1, 1, -0.9]\n",
+                      "near-unselected");
     expect_warning("budget", "plob3d 0.1\nexpect maxTris: 4\nadd.cube\n", "budget");
     expect_warning("loose edges", "plob3d 0.1\nadd.circle\n", "wire");
     expect_warning("inverted", "plob3d 0.1\nadd.cube\nflip\n", "inverted");
