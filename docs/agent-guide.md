@@ -351,6 +351,7 @@ instance 'crate_2', of: 'props/crate.plob', at: [3.2, 0, 0], params: { size: 0.8
 rotate 'z', 15                                     # an instance moves as a whole
 object 'cart', import: 'props/cart.plob', at: [0, 4, 0], prefix: 'cart_'   # copied in, editable
 object 'wheel', import: 'props/cart.plob#wheel'                          # one object of it
+object 'collision', import: 'props/cart.plob#collision', export: false   # a helper of it, a helper here too
 ```
 
 - **Instance** when the prop stays a prop: a crate in a level. It is an object with a transform;
@@ -361,7 +362,8 @@ object 'wheel', import: 'props/cart.plob#wheel'                          # one o
 - **Import** when you want to change the copy: it becomes this file's geometry, placed by `at`,
   `rotate`, `scale`. Its materials and textures come along; `prefix:` renames them when the names
   clash with this file's (`redefined`). Markers come along (a nested instance's as
-  `lower.top`), and the copied faces are left selected.
+  `lower.top`), and the copied faces are left selected. Helpers (`export: false`) stay behind unless
+  you import them by name.
 - **Variants** of a model (the same vehicle standing still, firing, wrecked) import it and change what
   differs: `object 'tank', import: 'tank.plob'`, then select by material or tag and assign another
   material, delete or move parts, or import a shared effect next to it. A fix to the model reaches all of

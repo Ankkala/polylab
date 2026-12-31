@@ -351,7 +351,7 @@ static void test_models_using_models(void) {
     static const char *CRATE = "plob3d 0.1\nparam size = 1, range: [0.5, 2]\nmaterial.define 'wood', color: [0.6, 0.4, 0.2]\n"
                                "add.cube size: size\nmaterial 'wood'\nmarker 'top', at: [0, 0, size / 2], dir: '+z'\n";
     static const char *PAIR = "plob3d 0.1\nobject 'a'\nadd.cube size: 1\nobject 'b'\nadd.cube size: 0.5, at: [3, 0, 0]\n"
-                              "object 'helper', export: false\nadd.cube size: 9\n";
+                              "object 'helper', export: false\nadd.cube size: 9\nobject 'empty', export: false\n";
     static const struct {
         const char *what, *src, *code;
     } errs[] = {
@@ -364,7 +364,7 @@ static void test_models_using_models(void) {
         {"missing model", "plob3d 0.1\ninstance 'c', of: 'nope.plob'\n", "unresolved"},
         {"cycle", "plob3d 0.1\ninstance 'x', of: 'loop_a.plob'\n", "cycle"},
         {"unknown param", "plob3d 0.1\ninstance 'c', of: 'crate.plob', params: { sise: 2 }\n", "reference"},
-        {"import an unexported object", "plob3d 0.1\nobject 'h', import: 'pair.plob#helper'\n", "arguments"},
+        {"import an empty object", "plob3d 0.1\nobject 'h', import: 'pair.plob#empty'\n", "topology"},
         {"import a missing object", "plob3d 0.1\nobject 'h', import: 'pair.plob#c'\n", "unknown-object"},
         {"material clash", "plob3d 0.1\nmaterial.define 'wood', color: [1, 0, 0]\nobject 'i', import: 'crate.plob'\n", "redefined"},
         {"same name twice", "plob3d 0.1\ninstance 'c', of: 'crate.plob'\ninstance 'c', of: 'crate.plob'\n", "redefined"},
@@ -428,7 +428,8 @@ static void test_models_using_models(void) {
     plob_program_free(p);
     /* imports: copied, placed, markers and materials along; '#' picks an object; prefix renames */
     r = run_files("plob3d 0.1\nmaterial.define 'wood', color: [1, 0, 0]\nobject 'i', import: 'crate.plob', at: [0, 0, 1], scale: 2, prefix: 'crate_'\n"
-                  "object 'j', import: 'pair.plob#b', rotate: [0, 0, 180]\n",
+                  "object 'j', import: 'pair.plob#b', rotate: [0, 0, 180]\nobject 'whole', import: 'pair.plob'\n"
+                  "object 'h', import: 'pair.plob#helper', export: false\nobject 'h2', import: 'pair.plob#helper'\n",
                   &p);
     {
         int oi = find_object(r, "i"), oj = find_object(r, "j"), k, found = 0;
@@ -457,6 +458,17 @@ static void test_models_using_models(void) {
             if (m.nverts != 8 || !(xmin < -3.2 && xmin > -3.3)) {
                 printf("FAIL import of one object: %d vertices, x from %g\n", m.nverts, xmin);
                 failures++;
+            }
+            /* a helper (export: false) comes only by name, and is one here only if this file says so */
+            {
+                int ow = find_object(r, "whole"), oh = find_object(r, "h"), oh2 = find_object(r, "h2");
+                plob_mesh mh;
+                plob_result_object_mesh(r, ow, &m);
+                plob_result_object_mesh(r, oh, &mh);
+                if (m.nverts != 16 || mh.nverts != 8 || mh.positions[0] != -4.5 || plob_result_object(r, oh).exported || !plob_result_object(r, oh2).exported) {
+                    printf("FAIL import of a helper: %d and %d vertices\n", m.nverts, mh.nverts);
+                    failures++;
+                }
             }
         }
     }

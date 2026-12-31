@@ -436,7 +436,7 @@ isn't a selection or attribute step or `symmetry`).
 
 1. The model is run (**Referenced models**, below) with `params`.
 2. Its exported objects in order, or the one named after `#` (`unknown-object` if it has none of
-   that name, `arguments` if it isn't exported), are appended to the new object's mesh, each
+   that name), exported or not, are appended to the new object's mesh, each
    under the **placement** `P = [R·diag(s) at]`: `R` the rotation of `rotate` (X, then Y, then Z,
    as for primitives), `s` the scale (`arguments` if a component is 0). A point p becomes
    `P·p`, computed row by row as `P_i0·x + P_i1·y + P_i2·z + P_i3`. An instance in the model is
@@ -453,7 +453,8 @@ isn't a selection or attribute step or `symmetry`).
    `norm(A·dir)` with A the 3x3 part, and its properties as they are (`redefined` if the object
    already has a marker of the name).
    A marker of a model placed by an instance within it is named `instance.marker`.
-5. The copied faces are selected. Imports and their materials are part of the result like any
+5. The copied faces are selected. Whether the new object is exported is up to its own `export`,
+   not the copied object's. Imports and their materials are part of the result like any
    geometry: the result hash covers the copy, not the reference.
 
 ### instance

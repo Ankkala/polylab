@@ -120,8 +120,8 @@ object 'hull', import: 'parts/hull.plob#low'               # one object of it
 ```
 
 - The referenced file runs to its end. Its exported objects, or the one named after `#`, are
-  copied into the new object: vertices, faces, UVs, attributes, tags, and its markers. Objects
-  made with `export: false` can't be imported.
+  copied into the new object: vertices, faces, UVs, attributes, tags, and its markers. An object
+  made with `export: false`, a helper such as a collision shape, is copied only when it's named.
 - `at:`, `rotate:` and `scale:` place the copy. They apply to the geometry and the markers alike.
 - Materials and textures come along under their names. A name that already exists with a
   different definition is an error (`redefined`); `prefix: 'crate_'` renames them on the way in.
@@ -256,7 +256,8 @@ resolved from a directory, pinning both hashes.
 
 - Transforms are stored as matrices; non-uniform scale and mirroring are allowed (above).
 - Instance overrides are parameters only, at first.
-- `export: false` objects can't be imported or instanced.
+- `export: false` objects aren't instanced, and are imported only by name (at first they couldn't be:
+  a variant had to make its base's collision shape again).
 - One model version and one material version per run, for 0.x.
 
 ## Postponed

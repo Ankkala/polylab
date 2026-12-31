@@ -22119,7 +22119,7 @@ static const plob_value *copy_value(pl_arena *A, const plob_value *v, int n) {
     return o;
 }
 
-/* Append the referenced run's objects (all exported ones, or the one named) under M, instances
+/* Append the referenced run's objects (all exported ones, or the one named, exported or not) under M, instances
  * within it flattened into geometry; their markers come along (a nested instance's under its
  * name: `lower.top`). */
 static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const double *M, const char *only, int *found, int *added,
@@ -22139,8 +22139,8 @@ static void append_model(import_ctx *I, const pl_ctx *rc, const char *rid, const
     }
     for (k = 0; k < rc->nobjs; k++) {
         const pl_object *o = &rc->objs[k];
+        /* a helper (export: false) comes only when it's asked for by name */
         if (only ? strcmp(o->name, only) != 0 : !o->exported) continue;
-        if (only && !o->exported) pl_fail(c, "arguments", "object '%s' of the model isn't exported (export: false), so it can't be imported", only);
         (*found)++;
         if (o->kind == PL_OBJ_INSTANCE) {
             double C[12];
@@ -22235,6 +22235,7 @@ void pl_import(pl_ctx *c, int obj, const char *spec) {
         select_new_faces(c, f0);
     }
     if (hash && !found) pl_fail(c, "unknown-object", "model '%s' has no object '%s'", path, hash + 1);
+    if (hash && !added) pl_fail(c, "topology", "object '%s' of model '%s' has no geometry to import", hash + 1, path);
     if (!added) pl_fail(c, "topology", "model '%s' exports no geometry to import", path);
 }
 
