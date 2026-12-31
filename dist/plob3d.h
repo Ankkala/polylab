@@ -1355,6 +1355,7 @@ PLOB_INTERNAL plob_refs *pl_refs_begin(plob_refs *rc, const program *root); /* r
 PLOB_INTERNAL int pl_instance_allows(const char *opname);
 PLOB_INTERNAL int pl_instance_transform(pl_ctx *c, const char *opname);
 PLOB_INTERNAL void pl_import(pl_ctx *c, int obj, const char *path);
+PLOB_INTERNAL void pl_append_objects(pl_ctx *c, const int *srcs, int n);
 PLOB_INTERNAL void pl_object_identity(double *xf);
 PLOB_INTERNAL int pl_add_object(pl_ctx *c, const char *name);
 /* run a referenced program inside a run (engine.c) */
@@ -6209,7 +6210,7 @@ static const opdef OPS[] = {
         {{"axis", T_ENUM, PR, "x|y|z|none"}, {"at", T_NUM, 0, 0}}},
     {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0},
         {"props", T_REC, 0, 0}}},
-    {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0},
+    {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STRS, 0, 0}, {"export", T_BOOL, 0, 0},
         {"import", T_PATH, 0, 0}, {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"scale", T_NUM_OR_VEC3, 0, 0}, {"prefix", T_STR, 0, 0},
         {"params", T_REC, 0, 0}}},
     {"instance", op_instance, 0, "place a model: a reference with a transform, not a copy", {{"name", T_STR, PR, 0}, {"of", T_PATH, REQ, 0},
@@ -6653,10 +6654,11 @@ void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv)
     *tv = t >= 0 ? c->textures[t].tile[1] : 1;
 }
 
-/* object 'name' [from: 'other' | import: 'file.plob#object', at:, rotate:, scale:, prefix:, params:] [export: false] */
+/* object 'name' [from: 'other' or a list of them | import: 'file.plob#object', at:, rotate:, scale:, prefix:, params:] [export: false] */
 void op_object(pl_ctx *c, const value *a, const uint8_t *g) {
-    const char *name = opt_str(c, "name", "main"), *from = opt_str(c, "from", NULL), *imp = opt_str(c, "import", NULL);
-    int i, found = -1, src = -1;
+    const char *name = opt_str(c, "name", "main"), *imp = opt_str(c, "import", NULL);
+    const value *from = opt(c, "from");
+    int i, k, found = -1, nsrc = from ? from->u.l->n : 0, *srcs = PL_NEW(&c->scratch, int, nsrc + 1);
     static const char *const place[] = {"at", "rotate", "scale", "prefix", "params"};
     for (i = 0; i < c->nobjs; i++)
         if (!strcmp(c->objs[i].name, name)) found = i;
@@ -6672,21 +6674,28 @@ void op_object(pl_ctx *c, const value *a, const uint8_t *g) {
         return;
     }
     if (from) {
-        for (i = 0; i < c->nobjs; i++)
-            if (!strcmp(c->objs[i].name, from)) src = i;
-        if (src < 0) pl_fail(c, "unknown-object", "there is no object '%s' to copy", from);
+        if (!nsrc) pl_fail(c, "arguments", "from: has no object to copy");
+        for (k = 0; k < nsrc; k++) {
+            srcs[k] = -1;
+            for (i = 0; i < c->nobjs; i++)
+                if (!strcmp(c->objs[i].name, from->u.l->items[k].u.s)) srcs[k] = i;
+            if (srcs[k] < 0) pl_fail(c, "unknown-object", "there is no object '%s' to copy", from->u.l->items[k].u.s);
+            if (nsrc > 1 && c->objs[srcs[k]].kind == PL_OBJ_INSTANCE)
+                pl_fail(c, "instance", "'%s' is an instance, with no geometry of its own to copy together with others", from->u.l->items[k].u.s);
+        }
         if (found >= 0) pl_fail(c, "redefined", "object '%s' already exists; `from:` creates a new object", name);
     }
     if (found < 0) {
         found = pl_add_object(c, name);
-        if (src >= 0) {
+        if (nsrc == 1) {
             mesh_init(&c->objs[found].m);
-            mesh_copy(&c->objs[found].m, pl_object_mesh(c, src));
+            mesh_copy(&c->objs[found].m, pl_object_mesh(c, srcs[0]));
         }
     } else if (opt(c, "export") && c->objs[found].exported != opt_bool(c, "export", 1))
         pl_fail(c, "redefined", "object '%s' already exists; give `export:` where it is created", name);
     if (opt(c, "export")) c->objs[found].exported = opt_bool(c, "export", 1);
     pl_switch_object(c, found);
+    if (nsrc > 1) pl_append_objects(c, srcs, nsrc);
 }
 
 /* texture 'name', file:, size:, tile: */
@@ -22100,6 +22109,23 @@ static void append_mesh(import_ctx *I, const mesh *m, const double *M, int *adde
     for (i = 0; i < m->nw; i++) mesh_add_wire(d, vmap[m->wire[2 * i]], vmap[m->wire[2 * i + 1]]);
     for (i = 0; i < m->nea; i++) mesh_set_edge_flags(d, vmap[m->ea[i].a], vmap[m->ea[i].b], m->ea[i].flags, 0);
     (void)v0;
+}
+
+/* Copies of this run's objects, one after another, appended to the current one; their faces are selected. */
+void pl_append_objects(pl_ctx *c, const int *srcs, int n) {
+    static const double id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    import_ctx I;
+    int i, added = 0, f0 = c->m.nf;
+    memset(&I, 0, sizeof I);
+    I.c = c;
+    I.rc = c; /* its own materials and tags, as they are */
+    I.prefix = "";
+    I.matmap = PL_NEW(&c->scratch, int, c->nmats + 1);
+    I.tagmap = PL_NEW(&c->scratch, int, c->ntags + 1);
+    for (i = 0; i < c->nmats; i++) I.matmap[i] = i;
+    for (i = 0; i < c->ntags; i++) I.tagmap[i] = i;
+    for (i = 0; i < n; i++) append_mesh(&I, pl_object_mesh(c, srcs[i]), id, &added);
+    select_new_faces(c, f0);
 }
 
 /* Property values (a marker's), copied to an arena. */

@@ -729,6 +729,7 @@ PLOB_INTERNAL plob_refs *pl_refs_begin(plob_refs *rc, const program *root); /* r
 PLOB_INTERNAL int pl_instance_allows(const char *opname);
 PLOB_INTERNAL int pl_instance_transform(pl_ctx *c, const char *opname);
 PLOB_INTERNAL void pl_import(pl_ctx *c, int obj, const char *path);
+PLOB_INTERNAL void pl_append_objects(pl_ctx *c, const int *srcs, int n);
 PLOB_INTERNAL void pl_object_identity(double *xf);
 PLOB_INTERNAL int pl_add_object(pl_ctx *c, const char *name);
 /* run a referenced program inside a run (engine.c) */

@@ -364,6 +364,9 @@ static void test_models_using_models(void) {
         {"missing model", "plob3d 0.1\ninstance 'c', of: 'nope.plob'\n", "unresolved"},
         {"cycle", "plob3d 0.1\ninstance 'x', of: 'loop_a.plob'\n", "cycle"},
         {"unknown param", "plob3d 0.1\ninstance 'c', of: 'crate.plob', params: { sise: 2 }\n", "reference"},
+        {"copy a missing object of several", "plob3d 0.1\nobject 'a'\nadd.cube\nobject 'b', from: ['a', 'c']\n", "unknown-object"},
+        {"copy none", "plob3d 0.1\nobject 'a'\nadd.cube\nobject 'b', from: []\n", "arguments"},
+        {"copy an instance with others", "plob3d 0.1\nobject 'a'\nadd.cube\ninstance 'c', of: 'crate.plob'\nobject 'b', from: ['a', 'c']\n", "instance"},
         {"import an empty object", "plob3d 0.1\nobject 'h', import: 'pair.plob#empty'\n", "topology"},
         {"import a missing object", "plob3d 0.1\nobject 'h', import: 'pair.plob#c'\n", "unknown-object"},
         {"material clash", "plob3d 0.1\nmaterial.define 'wood', color: [1, 0, 0]\nobject 'i', import: 'crate.plob'\n", "redefined"},
@@ -470,6 +473,35 @@ static void test_models_using_models(void) {
                     failures++;
                 }
             }
+        }
+    }
+    plob_result_free(r);
+    plob_program_free(p);
+}
+
+/* Copies of several objects in one: everything of theirs, one after another; the originals stay */
+static void test_copy_objects(void) {
+    static const char *SRC =
+        "plob3d 0.1\nmaterial.define 'red', color: [1, 0, 0]\nobject 'a'\nadd.plane size: 2, tag: 'floor'\nuv.planar\nobject 'b'\n"
+        "add.cube size: 1, at: [3, 0, 0], material: 'red', tag: 'box'\nselect.edges axis: 'z'\nmarkSharp\nselect.none\n"
+        "object 'both', from: ['b', 'a'], export: false\nmove z: 1\nobject 'one', from: ['a']\n";
+    plob_program *p = plob_load(SRC, strlen(SRC), "t.plob");
+    plob_result *r = plob_run(p, PLOB_ALL_STEPS);
+    int both = find_object(r, "both"), b = find_object(r, "b"), one = find_object(r, "one");
+    plob_mesh m, mb, mo;
+    if (!plob_result_ok(r) || both < 0) {
+        printf("FAIL copies of several objects: %s\n", first_error_code(r));
+        failures++;
+    } else {
+        plob_result_object_mesh(r, both, &m);
+        plob_result_object_mesh(r, b, &mb);
+        plob_result_object_mesh(r, one, &mo);
+        if (m.nverts != 12 || m.nfaces != 7 || m.positions[2] != 0.5 || mb.positions[2] != -0.5 || mb.nfaces != 6 || mo.nfaces != 1 ||
+            plob_result_object(r, both).exported || strcmp(m.materials[m.face_material[0]], "red") || !(m.face_flags[6] & PLOB_FACE_HAS_UV) ||
+            (m.face_flags[0] & PLOB_FACE_HAS_UV) || plob_result_object_edge_flags(r, both, 0, 4) != PLOB_EDGE_SHARP ||
+            plob_result_object_edge_flags(r, both, 0, 1) || !plob_result_object_face_has_tag(r, both, 6, 0) || plob_result_object_face_has_tag(r, both, 0, 0)) {
+            printf("FAIL copies of several objects: %d vertices, %d faces\n", m.nverts, m.nfaces);
+            failures++;
         }
     }
     plob_result_free(r);
@@ -1823,6 +1855,7 @@ int main(void) {
     test_symmetrize();
     test_parts_meeting_on_plane();
     test_subdivide_edges();
+    test_copy_objects();
     test_delete_uv_layers();
     test_dissolve();
     test_add_faces();

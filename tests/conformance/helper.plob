@@ -1,8 +1,11 @@
 plob3d 0.1
-# A helper object (export: false) imported by its name, and a whole model, which comes without its helpers.
+# A helper object (export: false) imported by its name, a whole model, which comes without its helpers, and copies of
+# several objects in one.
 object 'crate', import: 'props/crate.plob', params: { size: 0.8 }
 object 'collision', import: 'props/crate.plob#collision', params: { size: 0.8 }, export: false
 object 'solid', import: 'props/crate.plob#collision', at: [2, 0, 0], rotate: [0, 0, 30], scale: [1, 1, -1]
 object 'lid', from: 'collision', export: false
 select.faces normal: '-z'
 delete
+object 'all', from: ['lid', 'crate', 'solid'], export: false
+move x: 4

@@ -201,10 +201,11 @@ void pl_face_tile(const pl_ctx *c, const mesh *m, int f, double *tu, double *tv)
     *tv = t >= 0 ? c->textures[t].tile[1] : 1;
 }
 
-/* object 'name' [from: 'other' | import: 'file.plob#object', at:, rotate:, scale:, prefix:, params:] [export: false] */
+/* object 'name' [from: 'other' or a list of them | import: 'file.plob#object', at:, rotate:, scale:, prefix:, params:] [export: false] */
 void op_object(pl_ctx *c, const value *a, const uint8_t *g) {
-    const char *name = opt_str(c, "name", "main"), *from = opt_str(c, "from", NULL), *imp = opt_str(c, "import", NULL);
-    int i, found = -1, src = -1;
+    const char *name = opt_str(c, "name", "main"), *imp = opt_str(c, "import", NULL);
+    const value *from = opt(c, "from");
+    int i, k, found = -1, nsrc = from ? from->u.l->n : 0, *srcs = PL_NEW(&c->scratch, int, nsrc + 1);
     static const char *const place[] = {"at", "rotate", "scale", "prefix", "params"};
     for (i = 0; i < c->nobjs; i++)
         if (!strcmp(c->objs[i].name, name)) found = i;
@@ -220,21 +221,28 @@ void op_object(pl_ctx *c, const value *a, const uint8_t *g) {
         return;
     }
     if (from) {
-        for (i = 0; i < c->nobjs; i++)
-            if (!strcmp(c->objs[i].name, from)) src = i;
-        if (src < 0) pl_fail(c, "unknown-object", "there is no object '%s' to copy", from);
+        if (!nsrc) pl_fail(c, "arguments", "from: has no object to copy");
+        for (k = 0; k < nsrc; k++) {
+            srcs[k] = -1;
+            for (i = 0; i < c->nobjs; i++)
+                if (!strcmp(c->objs[i].name, from->u.l->items[k].u.s)) srcs[k] = i;
+            if (srcs[k] < 0) pl_fail(c, "unknown-object", "there is no object '%s' to copy", from->u.l->items[k].u.s);
+            if (nsrc > 1 && c->objs[srcs[k]].kind == PL_OBJ_INSTANCE)
+                pl_fail(c, "instance", "'%s' is an instance, with no geometry of its own to copy together with others", from->u.l->items[k].u.s);
+        }
         if (found >= 0) pl_fail(c, "redefined", "object '%s' already exists; `from:` creates a new object", name);
     }
     if (found < 0) {
         found = pl_add_object(c, name);
-        if (src >= 0) {
+        if (nsrc == 1) {
             mesh_init(&c->objs[found].m);
-            mesh_copy(&c->objs[found].m, pl_object_mesh(c, src));
+            mesh_copy(&c->objs[found].m, pl_object_mesh(c, srcs[0]));
         }
     } else if (opt(c, "export") && c->objs[found].exported != opt_bool(c, "export", 1))
         pl_fail(c, "redefined", "object '%s' already exists; give `export:` where it is created", name);
     if (opt(c, "export")) c->objs[found].exported = opt_bool(c, "export", 1);
     pl_switch_object(c, found);
+    if (nsrc > 1) pl_append_objects(c, srcs, nsrc);
 }
 
 /* texture 'name', file:, size:, tile: */

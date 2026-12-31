@@ -24,7 +24,7 @@ static const opdef OPS[] = {
         {{"axis", T_ENUM, PR, "x|y|z|none"}, {"at", T_NUM, 0, 0}}},
     {"marker", op_marker, 0, "a named point (attachment point, pivot)", {{"name", T_STR, PR, 0}, {"at", T_POINT_OR_CURSOR, REQ, 0}, {"dir", T_DIR, 0, 0},
         {"props", T_REC, 0, 0}}},
-    {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STR, 0, 0}, {"export", T_BOOL, 0, 0},
+    {"object", op_object, 0, "switch to (or create) a named object", {{"name", T_STR, PR, 0}, {"from", T_STRS, 0, 0}, {"export", T_BOOL, 0, 0},
         {"import", T_PATH, 0, 0}, {"at", T_VEC3, 0, 0}, {"rotate", T_VEC3, 0, 0}, {"scale", T_NUM_OR_VEC3, 0, 0}, {"prefix", T_STR, 0, 0},
         {"params", T_REC, 0, 0}}},
     {"instance", op_instance, 0, "place a model: a reference with a transform, not a copy", {{"name", T_STR, PR, 0}, {"of", T_PATH, REQ, 0},

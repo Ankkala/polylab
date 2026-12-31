@@ -467,6 +467,23 @@ static void append_mesh(import_ctx *I, const mesh *m, const double *M, int *adde
     (void)v0;
 }
 
+/* Copies of this run's objects, one after another, appended to the current one; their faces are selected. */
+void pl_append_objects(pl_ctx *c, const int *srcs, int n) {
+    static const double id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    import_ctx I;
+    int i, added = 0, f0 = c->m.nf;
+    memset(&I, 0, sizeof I);
+    I.c = c;
+    I.rc = c; /* its own materials and tags, as they are */
+    I.prefix = "";
+    I.matmap = PL_NEW(&c->scratch, int, c->nmats + 1);
+    I.tagmap = PL_NEW(&c->scratch, int, c->ntags + 1);
+    for (i = 0; i < c->nmats; i++) I.matmap[i] = i;
+    for (i = 0; i < c->ntags; i++) I.tagmap[i] = i;
+    for (i = 0; i < n; i++) append_mesh(&I, pl_object_mesh(c, srcs[i]), id, &added);
+    select_new_faces(c, f0);
+}
+
 /* Property values (a marker's), copied to an arena. */
 static const plob_value *copy_value(pl_arena *A, const plob_value *v, int n) {
     plob_value *o = PL_NEW(A, plob_value, n + 1);

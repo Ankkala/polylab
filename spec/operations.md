@@ -413,7 +413,7 @@ whole file; one more fails with `arguments`.
 | parameter | type | default | flags |
 | --- | --- | --- | --- |
 | name | string | | pos, req |
-| from | string (object name) | – | |
+| from | string or list of strings (object names) | – | |
 | export | boolean | true (for a new object) | |
 | import | path (a model, optionally `#object`) | – | |
 | at | [x, y, z] | (0, 0, 0) | |
@@ -425,7 +425,11 @@ whole file; one more fails with `arguments`.
 Makes the object `name` current (model.md, Objects), creating it if it doesn't exist: a new
 object is appended to the object list, empty, or with a copy of the mesh of `from` (which must
 exist: `unknown-object`; and then `name` must be new: `redefined`). The copy includes UVs,
-attributes and the source's selection. `export` sets whether the object is part of exported
+attributes and the source's selection. With a list of several, the new object gets a copy of each,
+one after another in the list's order (as Blender's *Join* puts objects into one, but the originals
+stay): each one's vertices, then its faces, then its loose edges and edge attributes, all of them as
+they are; the copied faces are selected. None of several may be an instance (`instance`), and an empty
+list fails (`arguments`). `export` sets whether the object is part of exported
 geometry; for an existing object it must not differ from its current setting (`redefined`).
 The previous object keeps its mesh and selection; the groups are cleared (as by every step that
 isn't a selection or attribute step or `symmetry`).

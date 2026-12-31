@@ -174,6 +174,7 @@ material.define 'fire', texture: 'page', alpha: 'add'     # additive: adds its c
 material.animate 'fire', pixels: true, frames: [         # a looping flipbook over the texture page
     { duration: 0.1 }, { duration: 0.1, offset: [32, 0] }, { duration: 0.1, offset: [64, 0] }]
 object 'high', from: 'low', export: false                # a second mesh: here a copy to add detail to
+object 'hull', from: ['body', 'turret'], export: false   # copies of several in one mesh: a collision shape, say
 object 'low'                                             # switch back
 ```
 
