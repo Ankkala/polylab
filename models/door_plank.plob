@@ -17,12 +17,12 @@ select.tagged 'planks'
 array count: N, offset: [PW, 0, 0]
 material 'wood'
 
-# Battens on the back, and a diagonal brace between them
+# Battens on the back, and a diagonal brace between them, let a millimeter into the planks
 add.cube size: [2 * HALF - 0.05, 0.03, 0.14], at: [0, T / 2 + 0.015, Z1], tag: 'battens'
 duplicate
 move [0, 0, Z2 - Z1]
 let bx = HALF - 0.12
-add.cube size: [0.11, 0.028, hypot(2 * bx, Z2 - Z1)], rotate: [0, atan2d(2 * bx, Z2 - Z1), 0], at: [0, T / 2 + 0.014, (Z1 + Z2) / 2], tag: 'brace'
+add.cube size: [0.11, 0.029, hypot(2 * bx, Z2 - Z1)], rotate: [0, atan2d(2 * bx, Z2 - Z1), 0], at: [0, T / 2 + 0.0135, (Z1 + Z2) / 2], tag: 'brace'
 # square the brace ends off horizontally so they tuck into the battens
 select.faces tag: 'brace', where: f => f.z > (Z1 + Z2) / 2 and f.normal.z > 0.5, expect: 1
 align z: Z2

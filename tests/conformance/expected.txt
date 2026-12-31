@@ -54,12 +54,12 @@ c574bfa83c175a40  tests/conformance/uv.plob
 62125aefb752ac6c  models/car.plob
 df61404dbbaa8e10  models/chair.plob
 19d5c04e42075d92  models/chest.plob
-14e7a5aefcf44cc4  models/chest_jak.plob
+07b9ea169e96cd1c  models/chest_jak.plob
 f4bbe2cab47efc85  models/door_panel.plob
-259ee951aecda2fc  models/door_plank.plob
+ef1b6279cc2b8b34  models/door_plank.plob
 f08e4f48f5006456  models/door_porthole.plob
 62b148a54b5956d9  models/house.plob
-5046bc6e56a2a093  models/mech.plob
+a6b74c87f784c902  models/mech.plob
 f7abc6a83b090ba2  models/palm.plob
 d570bbd81d0b5f80  models/stool.plob
 7fe24a92abdfe3cd  models/table.plob

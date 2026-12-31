@@ -130,9 +130,9 @@ scale [1, 1, 0.45]
 mirror 'x', selected: true
 
 # Brass plates wrapping the corner posts, each with a rivet: one at the top of a corner,
-# mirrored to all four corners, then copied down to the bottom
+# mirrored to all four corners, then copied down to the bottom; 2 mm short of the body's top and bottom
 let cx = W / 2 - C * sqrt(0.5) / 2, cy = D / 2 - C * sqrt(0.5) / 2
-add.cube size: [C * 1.25, 0.008, 0.1], rotate: [0, 0, -45], at: [cx, cy, TOP - 0.05], tag: 'plate'
+add.cube size: [C * 1.25, 0.008, 0.096], rotate: [0, 0, -45], at: [cx, cy, TOP - 0.05], tag: 'plate'
 material 'brass'
 add.uvSphere segments: 8, rings: 4, radius: 0.022, at: [cx + 0.004, cy + 0.004, TOP - 0.05], tag: 'rivet'
 select.tagged 'plate', add: true

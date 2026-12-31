@@ -547,10 +547,10 @@ bevel 0.014, angle: 30
 add.cube size: [0.05, 0.19, 0.15], at: [AX + 0.075, -0.015, 0.965], tag: 'handplate'
 material 'white'
 bevel 0.018, segments: 2, angle: 30
-# Knuckle joint across the roots of the fingers
-add.cylinder axis: 'y', segments: 12, radius: 0.032, depth: 0.18, cap: 'fan', at: [AX + 0.025, -0.015, 0.882], tag: 'knuckle'
+# Knuckle joint across the roots of the fingers, its ends standing 2 mm out of the palm
+add.cylinder axis: 'y', segments: 12, radius: 0.032, depth: 0.184, cap: 'fan', at: [AX + 0.025, -0.015, 0.882], tag: 'knuckle'
 material 'dark'
-bevel 0.006, angle: 30
+bevel 0.006, angle: 40                       # its rims: its sides meet at 30
 # One finger built upright at the origin, curled, then turned to hang from the palm and arrayed
 add.cube size: [0.052, 0.05, 0.17], divisions: [1, 1, 4], at: [0, 0, 0.085], tag: 'finger'
 material 'dark'
