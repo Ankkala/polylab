@@ -1806,6 +1806,7 @@ static void test_warnings(void) {
         {"another object's", "object 'a'\nadd.plane size: 2\nobject 'b'\nadd.plane\nobject 'a'\nselect.none\n", {{"overlap", 4, 0, 1, 0}}},
         {"another object's, moved off", "object 'a'\nadd.plane size: 2\nobject 'b'\nadd.plane\nobject 'a'\nmove z: 1\n", {{"overlap", 4, 1, 1, 1}}},
         {"a bake source's", "object 'a'\nadd.plane size: 2\nobject 'b', export: false\nadd.plane\n", {{0}}},
+        {"a helper's own, never drawn", "object 'a', export: false\nadd.plane size: 2\nadd.plane\n", {{0}}},
         {"boxes through each other are parts", "add.cube\nadd.cube at: [0.5, 0.5, 0.5]\n", {{0}}},
         {"a part through itself", "add.grid divisions: 3\nselect.faces near: [0.4, 0, 0]\nextrude [-0.6, 0, 0.3]\nselect.faces near: [-0.4, 0, 0]\nextrude [0.6, 0.1, 0.3]\n",
          {{"self-intersection", 5, 0, 6, 0}}},

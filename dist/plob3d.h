@@ -17268,7 +17268,7 @@ static int boxes_meet(const double *alo, const double *ahi, const double *blo, c
 static void contacts(contact_ctx *s, int i, int k, int lo, int hi) {
     const tree *T = s->T;
     const tri3 *x = &T->t[i];
-    int j, cur = s->c->curobj;
+    int j, cur = s->c->curobj, drawn = s->c->objs[cur].exported; /* a helper's faces don't flicker */
     if (!boxes_meet(x->lo, x->hi, T->node[k].lo, T->node[k].hi)) return;
     if (hi - lo > LEAF) {
         int mid = lo + (hi - lo) / 2;
@@ -17284,7 +17284,7 @@ static void contacts(contact_ctx *s, int i, int k, int lo, int hi) {
         if (y->obj == cur && y->island == x->island && !(s->crossing[x->face] && s->crossing[y->face]) && !share_vertex(x, y) &&
             tri_tri(a->p[0], a->p[1], a->p[2], b->p[0], b->p[1], b->p[2]))
             s->crossing[x->face] = s->crossing[y->face] = 1;
-        if (overlap(a, b)) {
+        if (drawn && overlap(a, b)) {
             face_pair *p;
             PL_ARENA_RESERVE(&s->c->scratch, face_pair, s->v, s->cap, s->n + 1);
             p = &s->v[s->n++];

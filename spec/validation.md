@@ -20,7 +20,7 @@ The checks run in this order. The second group runs only when the first found no
 | warning | `coincident` | two vertices of the same island within 1e-6 of each other in every coordinate. The lower-indexed vertex of each pair is reported. |
 | warning | `inverted` | a closed island (every one of its edges has exactly two faces) whose signed volume is negative. The signed volume sums, over its faces in ascending order and each face's fan triangles (p0, pk, pk+1), the value `dot(p0, cross(pk, pk+1))`. The island's lowest face is reported. |
 | warning | `self-intersection` | two triangles of the same island that share no vertex cross each other (below). Every face involved is reported. |
-| warning | `overlap` | two triangles of different faces, facing the same way, share a piece of one plane without being the same triangle (below): drawn, they flicker (z-fighting). Every such face of the current object is reported. The faces of the other exported objects that aren't instances are compared with too, when the current object is exported itself. |
+| warning | `overlap` | two triangles of different faces, facing the same way, share a piece of one plane without being the same triangle (below): drawn, they flicker (z-fighting). Every such face of the current object is reported, if it is exported: a helper (`export: false`), such as a collision shape, isn't drawn with the model. The faces of the other exported objects that aren't instances are compared with too. |
 
 **Crossing triangles.** Faces are triangulated as in [output.md](output.md). Two triangles that
 share no vertex *cross* when their interiors intersect, decided by Möller's interval test
